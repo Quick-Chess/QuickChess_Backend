@@ -1,0 +1,3 @@
+# Keep LF line endings in every checkout (Prettier and .editorconfig expect LF), even when
+# git is set to convert to CRLF on Windows.
+* text=auto eol=lf

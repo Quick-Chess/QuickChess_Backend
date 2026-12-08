@@ -1,0 +1,286 @@
+/**
+ * The shapes of a chess game. No HTTP, no WebSocket, no storage — just data.
+ */
+
+export type Color = 'white' | 'black';
+
+/**
+ * waiting  → created, one seat still empty (the link has been shared, nobody joined yet)
+ * active   → both seats taken, the game is being played
+ * finished → the game is over; `result` says how
+ */
+export type GameStatus = 'waiting' | 'active' | 'finished';
+
+/**
+ * Why a game ended.
+ *
+ * Win/loss:  checkmate, resignation, timeout,
+ *            no_first_move (White didn't play the opening move within 60 s),
+ *            disconnected (a player was away from the game for 1 minute: connection lost,
+ *              tab closed, or the page hidden — another tab or app — during the game)
+ * Draw:     stalemate, insufficient_material, threefold_repetition, fifty_move_rule,
+ *            draw_agreed, timeout (when the side with time left cannot checkmate)
+ */
+export type GameEndReason =
+  | 'checkmate'
+  | 'resignation'
+  | 'timeout'
+  | 'no_first_move'
+  | 'disconnected'
+  | 'stalemate'
+  | 'insufficient_material'
+  | 'threefold_repetition'
+  | 'fifty_move_rule'
+  | 'draw_agreed';
+
+export interface GameResult {
+  /** null = a draw (see `reason`). */
+  winner: Color | null;
+  reason: GameEndReason;
+}
+
+/**
+ * How long White has for the opening move once both players are in; missing it loses.
+ * (Only White's opening move: after it, nobody is forced to move quickly.)
+ */
+export const FIRST_MOVE_TIMEOUT_MS = 60 * 1000;
+
+/**
+ * A player with no open connection to an active game for this long loses. Browsers close
+ * their connection while the game page is hidden (another tab, the app minimised), so this
+ * also covers leaving the game for another tab or app.
+ */
+export const DISCONNECT_TIMEOUT_MS = 60 * 1000;
+
+/**
+ * The clocks, as the server stores them.
+ *
+ * Nothing ticks: `whiteMs`/`blackMs` are the time left at the moment `runningSince`, and the
+ * running player's real time left is computed when needed (see clock.ts).
+ */
+export interface Clock {
+  whiteMs: number;
+  blackMs: number;
+  /** Whose clock is running; null = both stopped (before White's first move, after the end). */
+  running: Color | null;
+  /** When the running clock was started (milliseconds since 1970), null when stopped. */
+  runningSince: number | null;
+}
+
+/**
+ * The clocks as sent to browsers: the time left at the moment the message was created.
+ * The browser counts the `running` one down locally until the next update.
+ */
+export interface ClockView {
+  whiteMs: number;
+  blackMs: number;
+  running: Color | null;
+}
+
+/** Guest (no account, forgotten on server restart) or a logged-in user. */
+export type PlayerKind = 'guest' | 'user';
+
+/** A player as other people may see them (no token). */
+export interface Player {
+  /** The guest's guestId, or the user's account id. */
+  playerId: string;
+  /** "Guest-4821", or the user's username. */
+  name: string;
+  kind: PlayerKind;
+}
+
+/** Time per player, in milliseconds. */
+export interface TimeControl {
+  initialMs: number;
+  /** Added to a player's clock after each of their moves (0 = no increment). */
+  incrementMs: number;
+}
+
+/** A square name, e.g. "e4". */
+export type Square = string;
+
+/** Piece a pawn becomes on the last rank: queen, rook, bishop, knight. */
+export type PromotionPiece = 'q' | 'r' | 'b' | 'n';
+
+/** What a player asks for: move the piece on `from` to `to`. */
+export interface MoveRequest {
+  from: Square;
+  to: Square;
+  /** Required only when a pawn reaches the last rank. */
+  promotion?: PromotionPiece;
+}
+
+/** A legal move as the chess rules describe it. */
+export interface ChessMove {
+  color: Color;
+  from: Square;
+  to: Square;
+  promotion?: PromotionPiece;
+  /** Standard Algebraic Notation, the usual way to write a move: "e4", "Nf3", "exd5", "O-O", "e8=Q+". */
+  san: string;
+}
+
+/** A move that was played in a game. */
+export interface PlayedMove extends ChessMove {
+  /** The mover's clock right after the move (increment included). Saved with the game. */
+  clockMsLeft: number;
+}
+
+/**
+ * After a game ends, it stays in server memory only for the rematch window: until
+ * REMATCH_WINDOW_MS has passed or either player has left the game (no open connection),
+ * whichever comes first. Then it exists only in the database (if it was saved).
+ */
+export const REMATCH_WINDOW_MS = 60 * 1000;
+
+/**
+ * "Play again": after a game ends, either player may offer a new game against the same
+ * opponent. If the opponent accepts, a new game starts at once with the colors swapped.
+ */
+export interface RematchState {
+  /** Who offered and is waiting for an answer; null = no open offer. */
+  offeredBy: Color | null;
+  /** Who declined the last offer (so the offerer can be told); null = nobody. */
+  declinedBy: Color | null;
+  /** The new game's id once accepted; both browsers go there. */
+  nextGameId: string | null;
+  /**
+   * true = the rematch window is over (time is up, or a player left): no more offers. The
+   * game's last update, sent just before it is removed from server memory.
+   */
+  closed: boolean;
+}
+
+export interface Game {
+  /** Short shareable id, e.g. "k7Fq2xPa". */
+  gameId: string;
+  status: GameStatus;
+  /** null = seat still empty. */
+  white: Player | null;
+  black: Player | null;
+  timeControl: TimeControl;
+  /** The board position in FEN notation (the standard one-line text format for a position). */
+  fen: string;
+  /** Whose move it is. White moves first. */
+  turn: Color;
+  /** Every move played so far, in order. */
+  moves: PlayedMove[];
+  clock: Clock;
+  /**
+   * Before the opening move: by when (milliseconds since 1970) White must play it, or lose.
+   * null otherwise.
+   */
+  firstMoveDeadline: number | null;
+  /**
+   * Per player: by when (milliseconds since 1970) a disconnected player must be back, or lose;
+   * null while connected. Kept up to date by the WebSocket layer (syncPresence).
+   */
+  disconnectDeadline: { white: number | null; black: number | null };
+  /** Who has offered a draw that the opponent has not answered yet; null = no offer. */
+  drawOffer: Color | null;
+  /** null until the game is finished. */
+  result: GameResult | null;
+  /** After the end: an offer to play again (see RematchState). */
+  rematch: RematchState;
+  /** The game this one is a rematch of; null if it isn't one. */
+  rematchOf: string | null;
+  createdAt: Date;
+  /** When the second player joined; null while waiting. */
+  startedAt: Date | null;
+  /** When the game finished; null until then. */
+  endedAt: Date | null;
+}
+
+/**
+ * A game as sent to browsers (HTTP and WebSocket): the same, with times as of now
+ * (like the clocks, `firstMoveMsLeft` is counted down by the browser until the next update).
+ */
+export type GameView = Omit<Game, 'clock' | 'firstMoveDeadline' | 'disconnectDeadline'> & {
+  clock: ClockView;
+  /** Time left for White's opening move (or lose); null when not applicable. */
+  firstMoveMsLeft: number | null;
+  /** Per player: time left to reconnect (or lose); null while connected. */
+  disconnectMsLeft: { white: number | null; black: number | null };
+};
+
+/**
+ * One line in "your current games" (the lobby): a game in server memory that is waiting for an
+ * opponent or being played. Finished games are in "past games" (PastGameSummary).
+ */
+export interface GameSummary {
+  gameId: string;
+  status: GameStatus;
+  yourColor: Color;
+  /** null while nobody has joined. */
+  opponent: Player | null;
+  movesPlayed: number;
+  createdAt: Date;
+}
+
+/** A player of a saved game: name and kind only (a guest's id is not saved). */
+export interface SavedPlayer {
+  name: string;
+  kind: PlayerKind;
+}
+
+/** The game's result from one player's side. */
+export type Outcome = 'win' | 'loss' | 'draw';
+
+/** One line in "past games": a finished game saved in the database, from the account's side. */
+export interface PastGameSummary {
+  gameId: string;
+  yourColor: Color;
+  opponent: SavedPlayer;
+  result: GameResult;
+  outcome: Outcome;
+  movesPlayed: number;
+  /** Whether the moves were saved (only when both players had accounts). */
+  hasMoves: boolean;
+  endedAt: Date;
+}
+
+/** One page of past games, newest first. */
+export interface PastGamesPage {
+  games: PastGameSummary[];
+  /** 1-based. A page past the end has no games. */
+  page: number;
+  pageSize: number;
+  /** Games matching the filter, over all pages. */
+  total: number;
+  totalPages: number;
+}
+
+/** A saved game with everything needed to replay it. */
+export interface PastGame {
+  gameId: string;
+  white: SavedPlayer;
+  black: SavedPlayer;
+  yourColor: Color;
+  result: GameResult;
+  outcome: Outcome;
+  timeControl: TimeControl;
+  /** The clocks when the game ended. */
+  finalClock: { whiteMs: number; blackMs: number };
+  finalFen: string;
+  movesPlayed: number;
+  /** Every move, in order; empty when they weren't saved (a game against a guest). */
+  moves: PlayedMove[];
+  rematchOf: string | null;
+  createdAt: Date;
+  startedAt: Date;
+  endedAt: Date;
+}
+
+/** An account's results over its saved games. */
+export interface PlayerStats {
+  played: number;
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+/** The standard starting position. */
+export const STARTING_FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+/** The only time control for now: 10 minutes per player, no increment. */
+export const DEFAULT_TIME_CONTROL: TimeControl = { initialMs: 10 * 60 * 1000, incrementMs: 0 };

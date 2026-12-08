@@ -1,0 +1,8 @@
+{
+  // Production build: compiles ONLY src/ into dist/ (dist/server.js, dist/app.js, ...).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "src"
+  },
+  "include": ["src/**/*.ts"]
+}

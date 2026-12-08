@@ -1,0 +1,87 @@
+/**
+ * Concrete error classes for common failure cases.
+ *
+ * Each class fixes the HTTP status and a default code; callers supply the message
+ * and optionally a more specific code:
+ *
+ *   throw new NotFoundError('Game not found', { code: 'GAME_NOT_FOUND' });
+ *
+ * Adding a new kind of error = add one class here. Nothing else changes —
+ * the error handler (middlewares/error-handler.ts) reads statusCode/code from the instance.
+ */
+import { AppError, type AppErrorOptions } from './app-error.js';
+
+/** 400 — the request is malformed (bad JSON, missing header, wrong format). */
+export class BadRequestError extends AppError {
+  constructor(message = 'Bad request', options: AppErrorOptions = {}) {
+    super(message, 400, { code: 'BAD_REQUEST', ...options });
+  }
+}
+
+/** One problem with one input field — used in ValidationError.details. */
+export interface FieldIssue {
+  /** Which field has the problem, e.g. "playerName" or "moves.1" (2nd item of moves). */
+  path: string;
+  message: string;
+}
+
+/** 400 — the request is well-formed but its data fails validation rules. */
+export class ValidationError extends AppError {
+  // `issues` (the list of field problems) becomes the error's `details`.
+  constructor(
+    message = 'Validation failed',
+    issues: FieldIssue[] = [],
+    options: AppErrorOptions = {},
+  ) {
+    super(message, 400, { code: 'VALIDATION_ERROR', ...options, details: issues });
+  }
+}
+
+/** 401 — not authenticated (no / invalid credentials). */
+export class UnauthorizedError extends AppError {
+  constructor(message = 'Authentication required', options: AppErrorOptions = {}) {
+    super(message, 401, { code: 'UNAUTHORIZED', ...options });
+  }
+}
+
+/** 403 — authenticated, but not allowed to do this. */
+export class ForbiddenError extends AppError {
+  constructor(
+    message = 'You do not have permission to perform this action',
+    options: AppErrorOptions = {},
+  ) {
+    super(message, 403, { code: 'FORBIDDEN', ...options });
+  }
+}
+
+/** 404 — the resource (or route) does not exist. */
+export class NotFoundError extends AppError {
+  constructor(message = 'Resource not found', options: AppErrorOptions = {}) {
+    super(message, 404, { code: 'NOT_FOUND', ...options });
+  }
+}
+
+/** 409 — conflicts with current state (duplicate email, version mismatch). */
+export class ConflictError extends AppError {
+  constructor(message = 'Resource conflict', options: AppErrorOptions = {}) {
+    super(message, 409, { code: 'CONFLICT', ...options });
+  }
+}
+
+/** 429 — rate limit exceeded. */
+export class TooManyRequestsError extends AppError {
+  constructor(message = 'Too many requests', options: AppErrorOptions = {}) {
+    super(message, 429, { code: 'TOO_MANY_REQUESTS', ...options });
+  }
+}
+
+/**
+ * 500 — something went wrong that is NOT the client's fault.
+ * Non-operational: its message is never shown to clients.
+ */
+export class InternalError extends AppError {
+  constructor(message = 'Internal server error', options: AppErrorOptions = {}) {
+    // isOperational is set AFTER ...options, so it is always false, whatever is passed in.
+    super(message, 500, { code: 'INTERNAL_ERROR', ...options, isOperational: false });
+  }
+}

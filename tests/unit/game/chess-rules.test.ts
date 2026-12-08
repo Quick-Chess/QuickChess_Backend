@@ -1,0 +1,150 @@
+﻿import { describe, expect, it } from '@jest/globals';
+import { canCheckmate, tryMove } from '../../../src/game/chess-rules.js';
+import { STARTING_FEN, type MoveRequest } from '../../../src/game/types.js';
+
+// White pawn on e7 about to promote; kings on e1 (white) and a2 (black).
+const PROMOTION_FEN = '8/4P3/8/8/8/8/k7/4K3 w - - 0 1';
+
+/** "e2e4" → { from: 'e2', to: 'e4' } */
+function moves(...list: string[]): MoveRequest[] {
+  return list.map((m) => ({ from: m.slice(0, 2), to: m.slice(2, 4) }));
+}
+
+describe('canCheckmate', () => {
+  it('full army → yes', () => {
+    expect(canCheckmate(STARTING_FEN, 'white')).toBe(true);
+  });
+
+  it('lone king → no', () => {
+    // White: king only. Black: king + queen.
+    expect(canCheckmate('4k3/8/8/8/8/8/8/q3K3 w - - 0 1', 'white')).toBe(false);
+  });
+
+  it('king + one knight against a lone king → no', () => {
+    expect(canCheckmate('4k3/8/8/8/8/8/8/1N2K3 w - - 0 1', 'white')).toBe(false);
+  });
+
+  it('king + one bishop against king + pawn → yes (the pawn can block its own king)', () => {
+    expect(canCheckmate('4k3/4p3/8/8/8/8/8/2B1K3 w - - 0 1', 'white')).toBe(true);
+  });
+
+  it('king + pawn → yes (it can promote)', () => {
+    expect(canCheckmate('4k3/8/8/8/8/8/4P3/4K3 w - - 0 1', 'white')).toBe(true);
+  });
+});
+
+describe('tryMove', () => {
+  it('a legal move → new position, the move in SAN, the other side to move, no ending', () => {
+    const result = tryMove(STARTING_FEN, [], { from: 'e2', to: 'e4' });
+
+    expect(result).toEqual({
+      legal: true,
+      move: { color: 'white', from: 'e2', to: 'e4', san: 'e4' },
+      fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+      turn: 'black',
+      ending: null,
+    });
+  });
+
+  it('the move is played after the history', () => {
+    const result = tryMove(STARTING_FEN, moves('e2e4', 'e7e5'), { from: 'g1', to: 'f3' });
+
+    expect(result).toMatchObject({
+      legal: true,
+      move: { color: 'white', san: 'Nf3' },
+      fen: 'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2',
+    });
+  });
+
+  it('an illegal move → legal: false with a reason', () => {
+    expect(tryMove(STARTING_FEN, [], { from: 'e2', to: 'e5' })).toEqual({
+      legal: false,
+      reason: 'e2-e5 is not a legal move',
+    });
+  });
+
+  it('moving from an empty square is illegal', () => {
+    expect(tryMove(STARTING_FEN, [], { from: 'e4', to: 'e5' }).legal).toBe(false);
+  });
+
+  it("moving the opponent's piece is illegal", () => {
+    expect(tryMove(STARTING_FEN, [], { from: 'e7', to: 'e5' }).legal).toBe(false);
+  });
+
+  it('a pawn reaching the last rank without a promotion piece is refused with a clear reason', () => {
+    expect(tryMove(PROMOTION_FEN, [], { from: 'e7', to: 'e8' })).toEqual({
+      legal: false,
+      reason: 'This move needs a promotion piece (q, r, b or n)',
+    });
+  });
+
+  it('promotion to the chosen piece', () => {
+    const result = tryMove(PROMOTION_FEN, [], { from: 'e7', to: 'e8', promotion: 'n' });
+
+    expect(result).toMatchObject({
+      legal: true,
+      move: { from: 'e7', to: 'e8', promotion: 'n', san: 'e8=N' },
+    });
+  });
+
+  it('a promotion piece on an ordinary move is ignored', () => {
+    const result = tryMove(STARTING_FEN, [], { from: 'e2', to: 'e4', promotion: 'q' });
+
+    expect(result).toMatchObject({ legal: true, move: { san: 'e4' } });
+    expect(result.legal && result.move.promotion).toBeFalsy();
+  });
+});
+
+describe('tryMove — game endings', () => {
+  it('checkmate → the mover wins', () => {
+    // Fool's mate: 1. f3 e5 2. g4 Qh4#
+    const result = tryMove(STARTING_FEN, moves('f2f3', 'e7e5', 'g2g4'), {
+      from: 'd8',
+      to: 'h4',
+    });
+
+    expect(result).toMatchObject({
+      legal: true,
+      move: { san: 'Qh4#' },
+      ending: { winner: 'black', reason: 'checkmate' },
+    });
+  });
+
+  it('stalemate → draw', () => {
+    // White: Kg6, Qe7. Black: Kh8. Qf7 leaves Black no legal move, not in check.
+    const result = tryMove('7k/4Q3/6K1/8/8/8/8/8 w - - 0 1', [], { from: 'e7', to: 'f7' });
+
+    expect(result).toMatchObject({ ending: { winner: null, reason: 'stalemate' } });
+  });
+
+  it('insufficient material → draw', () => {
+    // White king takes the last pawn: king against king.
+    const result = tryMove('4k3/8/8/8/8/8/3p4/4K3 w - - 0 1', [], { from: 'e1', to: 'd2' });
+
+    expect(result).toMatchObject({ ending: { winner: null, reason: 'insufficient_material' } });
+  });
+
+  it('threefold repetition → draw (needs the history, not just the position)', () => {
+    // Knights out and back twice: the starting position appears for the third time.
+    const history = moves('g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1');
+
+    const result = tryMove(STARTING_FEN, history, { from: 'f6', to: 'g8' });
+
+    expect(result).toMatchObject({ ending: { winner: null, reason: 'threefold_repetition' } });
+  });
+
+  it('the same position only twice → no ending', () => {
+    const history = moves('g1f3', 'g8f6', 'f3g1');
+
+    expect(tryMove(STARTING_FEN, history, { from: 'f6', to: 'g8' })).toMatchObject({
+      ending: null,
+    });
+  });
+
+  it('fifty-move rule → draw', () => {
+    // 99 half-moves without a capture or pawn move; one more quiet move makes 100.
+    const result = tryMove('4k3/8/8/8/8/8/8/R3K3 w - - 99 80', [], { from: 'a1', to: 'a2' });
+
+    expect(result).toMatchObject({ ending: { winner: null, reason: 'fifty_move_rule' } });
+  });
+});
