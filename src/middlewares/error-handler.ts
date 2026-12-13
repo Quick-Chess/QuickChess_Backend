@@ -11,12 +11,15 @@ import { ZodError } from 'zod';
 import {
   AppError,
   BadRequestError,
+  InternalError,
   ValidationError,
-  toAppError,
-  toErrorResponse,
+  buildErrorResponse,
+  buildFieldIssues,
 } from '../lib/errors/index.js';
-import { logger } from '../lib/logger/index.js';
+import { logger as rootLogger } from '../lib/logger/index.js';
 import { getRequestId } from '../lib/request-context/index.js';
+
+const logger = rootLogger.child({ service: 'http' });
 
 /**
  * Express's own middleware (e.g. the JSON body parser) throws errors shaped like
@@ -48,18 +51,12 @@ function isClientHttpError(error: unknown): error is HttpLikeError {
   return typeof status === 'number' && status >= 400 && status < 500 && expose === true;
 }
 
-function normalize(error: unknown): AppError {
+function convertToAppError(error: unknown): AppError {
   if (error instanceof AppError) return error;
 
   // A controller called schema.parse(...) and the input was wrong → 400 with a list of problems.
   if (error instanceof ZodError) {
-    const issues = error.issues.map((issue) => ({
-      // ['moves', 1] → "moves.1". An empty path means the whole body is wrong
-      // (missing, or not a JSON object) → report it as "body" instead of "".
-      path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'body',
-      message: issue.message,
-    }));
-    return new ValidationError('Request validation failed', issues);
+    return new ValidationError('Request validation failed', buildFieldIssues(error, 'body'));
   }
 
   // Express could not decode part of the URL, e.g. /games/%E0 → the client's fault.
@@ -75,12 +72,15 @@ function normalize(error: unknown): AppError {
     });
   }
 
-  return toAppError(error); // anything else = a bug → generic 500
+  // Anything else is a bug (also a thrown string, number, plain object) → generic 500. The
+  // original is kept as `cause`, so the log shows what happened. (A thrown null or undefined
+  // never gets here: Express takes it as "no error".)
+  return new InternalError('Internal server error', { cause: error });
 }
 
 // Express recognizes error handlers by their 4 parameters — `_next` must stay.
 export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
-  const appError = normalize(error);
+  const appError = convertToAppError(error);
 
   // Hand the error code to the request logger, so the request's ONE log line includes it:
   //   "request completed" { url: '/games/abc', status: 404, code: 'GAME_NOT_FOUND' }
@@ -98,5 +98,5 @@ export const errorHandler: ErrorRequestHandler = (error, req, res, _next) => {
     return;
   }
 
-  res.status(appError.statusCode).json(toErrorResponse(appError, getRequestId()));
+  res.status(appError.statusCode).json(buildErrorResponse(appError, getRequestId()));
 };

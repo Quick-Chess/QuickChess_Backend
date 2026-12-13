@@ -9,6 +9,7 @@
  * Adding a new kind of error = add one class here. Nothing else changes —
  * the error handler (middlewares/error-handler.ts) reads statusCode/code from the instance.
  */
+import type { ZodError } from 'zod';
 import { AppError, type AppErrorOptions } from './app-error.js';
 
 /** 400 — the request is malformed (bad JSON, missing header, wrong format). */
@@ -20,14 +21,24 @@ export class BadRequestError extends AppError {
 
 /** One problem with one input field — used in ValidationError.details. */
 export interface FieldIssue {
-  /** Which field has the problem, e.g. "playerName" or "moves.1" (2nd item of moves). */
+  /** Which field has the problem, e.g. "username", or "body" for the whole body. */
   path: string;
   message: string;
 }
 
+/**
+ * zod's problems as FieldIssues: ['moves', 1] → "moves.1". An empty path means the whole input
+ * is wrong (missing, or not a JSON object), reported as `wholeInputName` ("body", "message").
+ */
+export function buildFieldIssues(error: ZodError, wholeInputName: string): FieldIssue[] {
+  return error.issues.map((issue) => ({
+    path: issue.path.length > 0 ? issue.path.map(String).join('.') : wholeInputName,
+    message: issue.message,
+  }));
+}
+
 /** 400 — the request is well-formed but its data fails validation rules. */
 export class ValidationError extends AppError {
-  // `issues` (the list of field problems) becomes the error's `details`.
   constructor(
     message = 'Validation failed',
     issues: FieldIssue[] = [],
@@ -68,10 +79,10 @@ export class ConflictError extends AppError {
   }
 }
 
-/** 429 — rate limit exceeded. */
-export class TooManyRequestsError extends AppError {
-  constructor(message = 'Too many requests', options: AppErrorOptions = {}) {
-    super(message, 429, { code: 'TOO_MANY_REQUESTS', ...options });
+/** 503 — the server can't take this on right now (e.g. at its live game limit); try later. */
+export class ServiceUnavailableError extends AppError {
+  constructor(message = 'Service unavailable', options: AppErrorOptions = {}) {
+    super(message, 503, { code: 'SERVICE_UNAVAILABLE', ...options });
   }
 }
 

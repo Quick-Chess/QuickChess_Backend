@@ -1,26 +1,31 @@
 /**
  * Logs one line per request when the response is done:
- *   "request completed" { method, url, status, durationMs }   (+ reqId, automatically)
+ *   "request completed" { method, url, status, durationMs }   (+ reqId and player, automatically)
  *   (+ code, e.g. 'INVALID_CREDENTIALS', when the request failed — set by the error handler)
  *
  * Level follows the outcome: 5xx → error, 4xx → warn, otherwise info.
  * If the client disconnects before we respond, it's logged as "request aborted".
- * Successful /health checks log at debug (hidden by default): load balancers call them
- * every few seconds, and they would bury the real traffic.
+ * Successful /health checks are not logged: they can be called every few seconds and would
+ * bury the real traffic. Same for the admin dashboard: looking at the logs would add to them.
  */
 import type { RequestHandler } from 'express';
-import { logger, type LogContext } from '../lib/logger/index.js';
+import { logger as rootLogger, type LogContext } from '../lib/logger/index.js';
+
+const logger = rootLogger.child({ service: 'http' });
 
 export const requestLogger: RequestHandler = (req, res, next) => {
   const start = Date.now();
 
   // 'close' fires both on normal completion and on client disconnect.
   res.once('close', () => {
+    const succeeded = res.writableFinished && res.statusCode < 400;
+    if (succeeded && isUnloggedPath(req.originalUrl)) return;
+
     const fields: LogContext = {
       method: req.method,
       url: req.originalUrl,
       status: res.statusCode,
-      // Real client IP only if TRUST_PROXY is set correctly. Note: IPs can count as
+      // Behind nginx this is nginx's IP, not the player's. Note: IPs can count as
       // personal data (e.g. GDPR) — check your retention policy for logs.
       ip: req.ip,
       durationMs: Date.now() - start,
@@ -34,8 +39,6 @@ export const requestLogger: RequestHandler = (req, res, next) => {
       logger.error('request completed', fields);
     } else if (res.statusCode >= 400) {
       logger.warn('request completed', fields);
-    } else if (req.originalUrl.startsWith('/health')) {
-      logger.debug('request completed', fields);
     } else {
       logger.info('request completed', fields);
     }
@@ -43,3 +46,8 @@ export const requestLogger: RequestHandler = (req, res, next) => {
 
   next();
 };
+
+/** Successful requests to these paths are not logged (see the top of this file). */
+function isUnloggedPath(url: string): boolean {
+  return url.startsWith('/health') || url.startsWith('/admin');
+}

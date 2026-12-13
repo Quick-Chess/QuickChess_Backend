@@ -7,37 +7,37 @@
 import type { RequestHandler } from 'express';
 import { getPlayer } from '../middlewares/require-player.js';
 import * as gamesService from '../services/games.service.js';
-import { createGameBody, gameIdParams } from '../validators/games.validators.js';
+import { createGameSchema, gameIdSchema } from '../validators/games.validators.js';
 
-/** POST /games { color? } (requires a guest or login token) → 201 { ...game, yourColor } */
+/** POST /games { color? } (logged in) → 201 { ...game, yourColor } */
 export const createGame: RequestHandler = (req, res) => {
-  const { color } = createGameBody.parse(req.body);
+  const { color } = createGameSchema.parse(req.body);
   const player = getPlayer(res);
 
   const game = gamesService.createGame(player, color);
-  res.status(201).json(gamesService.viewFor(game, player.playerId));
+  res.status(201).json(gamesService.getGameViewForPlayer(game, player.playerId));
 };
 
 /**
- * POST /games/:id/join (requires a guest or login token) → 200 { ...game, yourColor }.
+ * POST /games/:id/join (logged in) → 200 { ...game, yourColor }.
  * Already a player in it → the same game, unchanged.
  * 404 GAME_NOT_FOUND, 409 GAME_FULL (both seats taken by others).
  */
 export const joinGame: RequestHandler = (req, res) => {
-  const { id } = gameIdParams.parse(req.params);
+  const { id: gameId } = gameIdSchema.parse(req.params);
   const player = getPlayer(res);
 
-  const game = gamesService.joinGame(id, player);
-  res.json(gamesService.viewFor(game, player.playerId));
+  const game = gamesService.joinGame(gameId, player);
+  res.json(gamesService.getGameViewForPlayer(game, player.playerId));
 };
 
 /**
- * DELETE /games/:id (requires the creator's token) → 204: cancel a game nobody has joined.
+ * DELETE /games/:id (the creator only) → 204: cancel a game nobody has joined.
  * 404 GAME_NOT_FOUND, 403 NOT_A_PLAYER, 409 GAME_NOT_WAITING (someone already joined).
  */
 export const cancelGame: RequestHandler = (req, res) => {
-  const { id } = gameIdParams.parse(req.params);
-  gamesService.cancelWaitingGame(id, getPlayer(res).playerId);
+  const { id: gameId } = gameIdSchema.parse(req.params);
+  gamesService.cancelWaitingGame(gameId, getPlayer(res).playerId);
   res.status(204).end();
 };
 
@@ -46,6 +46,6 @@ export const cancelGame: RequestHandler = (req, res) => {
  * 404 GAME_NOT_FOUND (never existed, cancelled, or finished and its rematch window is over).
  */
 export const getGame: RequestHandler = (req, res) => {
-  const { id } = gameIdParams.parse(req.params);
-  res.json(gamesService.viewOf(gamesService.getGame(id)));
+  const { id: gameId } = gameIdSchema.parse(req.params);
+  res.json(gamesService.getGameView(gamesService.getGame(gameId)));
 };

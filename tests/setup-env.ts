@@ -1,17 +1,25 @@
 /**
  * Test environment setup — runs before each test file, before any app code is imported.
  *
- * With NODE_ENV=test, src/config/env.ts does NOT load .env files, so a developer's
- * personal settings can't change test results. Every other setting uses its default.
+ * Every setting the app requires gets a test value here. src/config/env.ts also reads .env,
+ * but never replaces a value that is already set, so a developer's .env can't change test
+ * results (or reach the real database).
  */
+import { TEST_ORIGIN } from './support/request.js';
 
-// Jest sets NODE_ENV=test itself; make it explicit (this is what skips the .env files).
-process.env.NODE_ENV = 'test';
+Object.assign(process.env, {
+  PORT: '3000', // tests don't open this port: they use supertest or a random port
+  MAX_LIVE_GAMES: '10', // no test has more than a few games in memory at once
+  CORS_ORIGINS: TEST_ORIGIN,
+  // Tests never touch a database: this one points at a closed local port, nothing can be
+  // reached there. Accounts and saved games live in memory instead (setup-repositories.ts).
+  DATABASE_URL: 'postgresql://tests@127.0.0.1:1/no-database-in-tests',
+  JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters',
+  ACCESS_TOKEN_TTL: '15m',
+  REFRESH_TOKEN_TTL: '7d',
+});
 
-// Keep test output clean. Logger behavior is tested directly in its own test file.
-process.env.LOG_LEVEL = 'silent';
-
-// Tests never touch the real database (even if DATABASE_URL is set in the shell). The app
-// requires a URL, so this one points at a closed local port: nothing can be reached there.
-// Accounts and saved games live in memory instead (tests/setup-repositories.ts).
-process.env.DATABASE_URL = 'postgresql://tests@127.0.0.1:1/no-database-in-tests';
+// Keep test output clean: the app's log lines are not printed. Logger behavior is tested
+// directly in its own test file (which captures the output itself).
+console.log = () => {};
+console.error = () => {};

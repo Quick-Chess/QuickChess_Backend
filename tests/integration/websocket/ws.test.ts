@@ -6,21 +6,17 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/glo
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import request from 'supertest';
+import { request, TEST_ORIGIN } from '../../support/request.js';
 import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
-import { createLoginToken } from '../../../src/lib/auth/tokens.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
   attachWebSocketServer,
   type WebSocketServerHandle,
 } from '../../../src/websocket/ws-server.js';
-import { createUser } from '../../../src/repositories/users.repository.js';
 import { clearUsers } from '../../support/memory-repositories.js';
+import { createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { clearGames } from '../../../src/services/games.service.js';
-import { clearGuests } from '../../../src/services/guests.service.js';
-
-const AUTH_TIMEOUT_MS = 200;
 
 let server: Server;
 let wsServer: WebSocketServerHandle;
@@ -29,7 +25,7 @@ const openClients: WebSocket[] = [];
 
 beforeAll(async () => {
   server = createServer(createApp());
-  wsServer = attachWebSocketServer(server, { authTimeoutMs: AUTH_TIMEOUT_MS });
+  wsServer = attachWebSocketServer(server);
   server.listen(0); // 0 = any free port
   await once(server, 'listening');
   wsUrl = `ws://localhost:${(server.address() as AddressInfo).port}/ws`;
@@ -44,7 +40,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   clearGames();
-  clearGuests();
+  clearUsers();
 });
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -82,8 +78,12 @@ function messageQueue() {
   };
 }
 
-async function connect(): Promise<TestClient> {
-  const ws = new WebSocket(wsUrl);
+/** Connect with this session cookie (none: like a browser that isn't logged in). */
+async function connect(cookie?: string): Promise<TestClient> {
+  const ws = new WebSocket(wsUrl, {
+    origin: TEST_ORIGIN,
+    headers: cookie ? { Cookie: cookie } : {},
+  });
   openClients.push(ws);
 
   const main = messageQueue();
@@ -108,85 +108,55 @@ async function connect(): Promise<TestClient> {
   };
 }
 
-async function newGuest(): Promise<{ guestId: string; name: string; token: string }> {
-  return (await request(server).post('/guests')).body;
-}
-
-/** A connected client that already sent a valid auth. */
-async function authenticatedClient(token: string): Promise<TestClient> {
-  const client = await connect();
-  client.send({ type: 'auth', token });
+/** A connected client whose cookie was accepted. */
+async function authenticatedClient(player: TestPlayer): Promise<TestClient> {
+  const client = await connect(player.cookie);
   expect((await client.next()).type).toBe('authenticated');
   return client;
 }
 
-async function createGame(token: string, color: 'white' | 'black'): Promise<string> {
-  const res = await request(server)
-    .post('/games')
-    .set('Authorization', `Bearer ${token}`)
-    .send({ color });
+async function createGame(player: TestPlayer, color: 'white' | 'black'): Promise<string> {
+  const res = await request(server).post('/games').set('Cookie', player.cookie).send({ color });
   return res.body.gameId;
 }
 
 // ── tests ────────────────────────────────────────────────────────────────────
 
-describe('authentication', () => {
-  it('a valid guest token → "authenticated" with the player (no token in it)', async () => {
-    const alice = await newGuest();
+describe('authentication (the session cookie)', () => {
+  it('a valid cookie → "authenticated" with the player (no id or token in it)', async () => {
+    const alice = await createTestPlayer();
+
+    const client = await connect(alice.cookie);
+
+    expect(await client.next()).toEqual({ type: 'authenticated', player: { name: alice.name } });
+  });
+
+  it('no cookie → connection closed with 4401', async () => {
     const client = await connect();
 
-    client.send({ type: 'auth', token: alice.token });
-
-    const message = await client.next();
-    expect(message).toEqual({
-      type: 'authenticated',
-      player: { playerId: alice.guestId, name: alice.name, kind: 'guest' },
-    });
+    expect(await client.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
   });
 
   it('an unknown token → connection closed with 4401', async () => {
-    const client = await connect();
-
-    client.send({ type: 'auth', token: 'not-a-real-token' });
+    const client = await connect('qc_access=not-a-real-token');
 
     expect(await client.closed).toEqual({
       code: CLOSE_CODES.AUTH_FAILED,
-      reason: 'Unknown or expired token',
+      reason: 'Unknown or expired session',
     });
   });
 
-  it('any other first message → connection closed with 4401', async () => {
-    const client = await connect();
+  it('a bad access token next to a refresh token → 4409: renew, then connect again', async () => {
+    const client = await connect('qc_access=expired; qc_refresh=x');
 
-    client.send({ type: 'enter_game', gameId: 'ABCDEFGH' });
-
-    expect((await client.closed).code).toBe(CLOSE_CODES.AUTH_FAILED);
-  });
-
-  it('no auth in time → connection closed with 4408', async () => {
-    const client = await connect();
-
-    expect(await client.closed).toEqual({
-      code: CLOSE_CODES.AUTH_TIMEOUT,
-      reason: 'Authentication timed out',
-    });
-  });
-
-  it('a second auth → error ALREADY_AUTHENTICATED, connection stays open', async () => {
-    const alice = await newGuest();
-    const client = await authenticatedClient(alice.token);
-
-    client.send({ type: 'auth', token: alice.token });
-
-    expect(await client.next()).toMatchObject({ type: 'error', code: 'ALREADY_AUTHENTICATED' });
-    expect(client.ws.readyState).toBe(WebSocket.OPEN);
+    expect((await client.closed).code).toBe(CLOSE_CODES.TOKEN_EXPIRED);
   });
 });
 
 describe('bad messages after authentication', () => {
   it('invalid JSON → error INVALID_MESSAGE, connection stays open', async () => {
-    const alice = await newGuest();
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const client = await authenticatedClient(alice);
 
     client.send('this is not json');
 
@@ -195,8 +165,8 @@ describe('bad messages after authentication', () => {
   });
 
   it('unknown type → error INVALID_MESSAGE with details', async () => {
-    const alice = await newGuest();
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const client = await authenticatedClient(alice);
 
     client.send({ type: 'dance' });
 
@@ -210,9 +180,9 @@ describe('bad messages after authentication', () => {
 
 describe('enter_game', () => {
   it('a player entering their game → game_state with yourColor', async () => {
-    const alice = await newGuest();
-    const gameId = await createGame(alice.token, 'black');
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'black');
+    const client = await authenticatedClient(alice);
 
     client.send({ type: 'enter_game', gameId });
 
@@ -224,8 +194,8 @@ describe('enter_game', () => {
   });
 
   it('unknown game → error GAME_NOT_FOUND', async () => {
-    const alice = await newGuest();
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const client = await authenticatedClient(alice);
 
     client.send({ type: 'enter_game', gameId: 'ABCDEFGH' });
 
@@ -233,10 +203,10 @@ describe('enter_game', () => {
   });
 
   it("someone else's game → error NOT_A_PLAYER", async () => {
-    const alice = await newGuest();
-    const mallory = await newGuest();
-    const gameId = await createGame(alice.token, 'white');
-    const client = await authenticatedClient(mallory.token);
+    const alice = await createTestPlayer();
+    const mallory = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const client = await authenticatedClient(mallory);
 
     client.send({ type: 'enter_game', gameId });
 
@@ -246,21 +216,21 @@ describe('enter_game', () => {
 
 describe('live updates', () => {
   it('the creator is told when the opponent joins', async () => {
-    const alice = await newGuest();
-    const bob = await newGuest();
-    const gameId = await createGame(alice.token, 'white');
+    const alice = await createTestPlayer();
+    const bob = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
 
-    const aliceClient = await authenticatedClient(alice.token);
+    const aliceClient = await authenticatedClient(alice);
     aliceClient.send({ type: 'enter_game', gameId });
     expect((await aliceClient.next()).type).toBe('game_state'); // waiting
 
     // Bob joins over HTTP; Alice's open WebSocket receives the new state.
-    await request(server).post(`/games/${gameId}/join`).set('Authorization', `Bearer ${bob.token}`);
+    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
 
     expect(await aliceClient.next()).toMatchObject({
       type: 'game_state',
       yourColor: 'white',
-      game: { status: 'active', black: { playerId: bob.guestId, name: bob.name } },
+      game: { status: 'active', black: { name: bob.name } },
     });
   });
 });
@@ -270,17 +240,17 @@ describe('live updates', () => {
  * All presence messages of the setup are read, so tests start with empty presence queues.
  */
 async function playingPair() {
-  const alice = await newGuest();
-  const bob = await newGuest();
-  const gameId = await createGame(alice.token, 'white');
-  await request(server).post(`/games/${gameId}/join`).set('Authorization', `Bearer ${bob.token}`);
+  const alice = await createTestPlayer();
+  const bob = await createTestPlayer();
+  const gameId = await createGame(alice, 'white');
+  await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
 
-  const white = await authenticatedClient(alice.token);
+  const white = await authenticatedClient(alice);
   white.send({ type: 'enter_game', gameId });
   expect((await white.next()).type).toBe('game_state');
   expect(await white.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
 
-  const black = await authenticatedClient(bob.token);
+  const black = await authenticatedClient(bob);
   black.send({ type: 'enter_game', gameId });
   expect((await black.next()).type).toBe('game_state');
   expect(await black.nextPresence()).toEqual({ type: 'opponent_presence', connected: true });
@@ -384,9 +354,9 @@ describe('move', () => {
   });
 
   it('a move before the opponent joined → GAME_NOT_ACTIVE', async () => {
-    const alice = await newGuest();
-    const gameId = await createGame(alice.token, 'white');
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const client = await authenticatedClient(alice);
 
     client.send({ type: 'move', gameId, from: 'e2', to: 'e4' });
 
@@ -415,11 +385,11 @@ describe('move', () => {
   });
 
   it('a move without enter_game still returns the new state to the mover', async () => {
-    const alice = await newGuest();
-    const bob = await newGuest();
-    const gameId = await createGame(alice.token, 'white');
-    await request(server).post(`/games/${gameId}/join`).set('Authorization', `Bearer ${bob.token}`);
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const bob = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+    const client = await authenticatedClient(alice);
 
     client.send({ type: 'move', gameId, from: 'e2', to: 'e4' });
 
@@ -537,9 +507,9 @@ describe('draw offers', () => {
 
 describe('opponent presence and reconnecting', () => {
   it('entering alone → told the opponent is not connected', async () => {
-    const alice = await newGuest();
-    const gameId = await createGame(alice.token, 'white');
-    const client = await authenticatedClient(alice.token);
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const client = await authenticatedClient(alice);
 
     client.send({ type: 'enter_game', gameId });
     await client.next();
@@ -566,7 +536,7 @@ describe('opponent presence and reconnecting', () => {
     expect(away.game.disconnectMsLeft.black).toBeGreaterThan(59_000);
     expect(away.game.disconnectMsLeft.black).toBeLessThanOrEqual(60_000);
 
-    const blackAgain = await authenticatedClient(bob.token);
+    const blackAgain = await authenticatedClient(bob);
     blackAgain.send({ type: 'enter_game', gameId });
 
     expect(await blackAgain.next()).toMatchObject({
@@ -586,7 +556,7 @@ describe('opponent presence and reconnecting', () => {
     black.ws.close();
     await white.nextPresence(); // connected: false
 
-    const blackAgain = await authenticatedClient(bob.token);
+    const blackAgain = await authenticatedClient(bob);
     blackAgain.send({ type: 'enter_game', gameId });
 
     expect(await blackAgain.next()).toMatchObject({
@@ -604,7 +574,7 @@ describe('opponent presence and reconnecting', () => {
   it("a player's second tab changes nothing for the opponent", async () => {
     const { gameId, white, black, bob } = await playingPair();
 
-    const blackTab2 = await authenticatedClient(bob.token);
+    const blackTab2 = await authenticatedClient(bob);
     blackTab2.send({ type: 'enter_game', gameId });
     await blackTab2.next();
     await blackTab2.nextPresence();
@@ -652,7 +622,7 @@ describe('rematch over WebSocket', () => {
     const nextGameId = state.game.rematch.nextGameId;
     expect(nextGameId).toEqual(expect.any(String));
 
-    const aliceAgain = await authenticatedClient(alice.token);
+    const aliceAgain = await authenticatedClient(alice);
     aliceAgain.send({ type: 'enter_game', gameId: nextGameId });
     expect(await aliceAgain.next()).toMatchObject({
       type: 'game_state',
@@ -752,33 +722,5 @@ describe('rematch window over WebSocket', () => {
       game: { result: { winner: 'black', reason: 'resignation' } },
     });
     expect((await request(server).get(`/games/${gameId}`)).status).toBe(404);
-  });
-});
-
-describe('logged-in players', () => {
-  beforeEach(() => {
-    clearUsers();
-  });
-
-  it('a login token → "authenticated" as a user, and the account can play', async () => {
-    // Created directly (no bcrypt): this test is about the token, not the password.
-    const user = await createUser({
-      username: 'carol',
-      email: 'carol@example.com',
-      passwordHash: 'not-used',
-    });
-    const token = await createLoginToken(user.id);
-    const client = await connect();
-
-    client.send({ type: 'auth', token });
-
-    expect(await client.next()).toEqual({
-      type: 'authenticated',
-      player: { playerId: user.id, name: 'carol', kind: 'user' },
-    });
-
-    const gameId = await createGame(token, 'white');
-    client.send({ type: 'enter_game', gameId });
-    expect(await client.next()).toMatchObject({ type: 'game_state', yourColor: 'white' });
   });
 });

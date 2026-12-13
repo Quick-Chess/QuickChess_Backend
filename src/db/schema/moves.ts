@@ -1,8 +1,7 @@
 /**
  * moves — the moves of a saved game, one row per half-move ("ply": 1 = White's first move).
  *
- * Only for games where BOTH players had accounts. Moves that were taken back are not saved;
- * this is the final move list. Deleting a game deletes its moves.
+ * Deleting a game deletes its moves.
  */
 import { integer, pgTable, primaryKey, text } from 'drizzle-orm/pg-core';
 import { colorEnum } from './enums.js';

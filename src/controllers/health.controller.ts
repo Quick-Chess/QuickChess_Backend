@@ -1,9 +1,8 @@
 /**
- * Health checks — questions that hosting platforms, Docker and load balancers ask.
+ * Health checks.
  *
- *   GET /health        "Are you alive?"  → if not, the platform RESTARTS the app.
- *   GET /health/ready  "Are you ready to serve?" → 503 means "send no traffic to me for now":
- *                      the database can't be reached (restarting the app wouldn't help).
+ *   GET /health        is the server running?
+ *   GET /health/ready  can it serve requests? 503 when the database can't be reached.
  */
 import type { RequestHandler } from 'express';
 import { checkDatabaseConnection } from '../db/client.js';

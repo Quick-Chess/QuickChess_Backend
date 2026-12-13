@@ -1,12 +1,9 @@
 /**
- * games — one row per FINISHED game that had at least one logged-in player.
+ * games — one row per FINISHED game.
  *
- * Live games run in server memory; a game is written here once, when it ends (with its moves,
- * if both players had accounts; see moves.ts). Guest-vs-guest games are not saved.
- *
- * Players: a guest exists only in server memory, so it can't point to a row. Each side keeps
- * its name and kind; `*_user_id` is set only when that side was logged in. An account's
- * win/loss record = its rows by white_user_id / black_user_id, with `winner`.
+ * Live games run in server memory; a game is written here once, when it ends, with its moves
+ * (see moves.ts). An account's win/loss record = its rows by white_user_id / black_user_id,
+ * with `winner`. Each side also keeps the username it played under.
  */
 import {
   index,
@@ -17,7 +14,7 @@ import {
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core';
-import { colorEnum, gameEndReasonEnum, playerKindEnum } from './enums.js';
+import { colorEnum, gameEndReasonEnum } from './enums.js';
 import { users } from './users.js';
 
 export const games = pgTable(
@@ -28,10 +25,8 @@ export const games = pgTable(
     // If an account is ever deleted, its games stay (for the opponent's history), unlinked.
     whiteUserId: uuid().references(() => users.id, { onDelete: 'set null' }),
     whiteName: text().notNull(),
-    whiteKind: playerKindEnum().notNull(),
     blackUserId: uuid().references(() => users.id, { onDelete: 'set null' }),
     blackName: text().notNull(),
-    blackKind: playerKindEnum().notNull(),
 
     winner: colorEnum(), // null = draw
     endReason: gameEndReasonEnum().notNull(),
@@ -42,7 +37,7 @@ export const games = pgTable(
     blackMsLeft: integer().notNull(),
 
     finalFen: text().notNull(), // the final position
-    moveCount: integer().notNull(), // also for games whose moves aren't saved
+    moveCount: integer().notNull(), // for the past-games list, without reading the moves
 
     // The game this one was a rematch of (null if none, or if that game wasn't saved).
     rematchOf: text().references((): AnyPgColumn => games.id, { onDelete: 'set null' }),

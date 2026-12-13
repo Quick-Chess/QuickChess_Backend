@@ -1,5 +1,5 @@
 /**
- * users — one row per account. Same fields as the users JSON file it replaces.
+ * users — one row per account.
  *
  * username and email are stored lowercase (the validators lowercase them), so "Prakash" and
  * "prakash" are the same account. The unique constraints make the database refuse duplicates
@@ -25,4 +25,3 @@ export const users = pgTable('users', {
 });
 
 export type UserRow = typeof users.$inferSelect;
-export type NewUserRow = typeof users.$inferInsert;

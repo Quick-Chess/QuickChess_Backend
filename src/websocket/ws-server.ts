@@ -4,28 +4,37 @@
  * It shares the HTTP server's port, at the path /ws (ws://localhost:3000/ws).
  *
  * Life of a connection:
- *   1. browser connects
- *   2. browser sends { type: 'auth', token } → server answers 'authenticated'
- *      (no valid auth within AUTH_TIMEOUT_MS → connection closed)
+ *   1. browser connects; the connection request carries the session cookies and an Origin
+ *      header. A page from a site that isn't allowed is refused (HTTP 403, no connection).
+ *   2. the server checks the cookies → sends 'authenticated'
+ *      (no cookie, or a bad token → closed with AUTH_FAILED; access token expired but a
+ *      refresh token sent → closed with TOKEN_EXPIRED: renew over HTTP, then connect again)
  *   3. browser sends { type: 'enter_game', gameId } → server answers 'game_state' and
  *      'opponent_presence'
  *   4. from then on the server pushes 'game_state' whenever that game changes, and
  *      'opponent_presence' when the opponent connects or disconnects
  *   5. browser sends game actions (move, resign, draw offers, rematch)
  *
- * Reconnecting (page refresh, lost network) is the same as connecting the first time: auth,
- * then enter_game; the browser receives the full current state. Clocks keep running while a
- * player is disconnected.
+ * Reconnecting (page refresh, lost network) is the same as connecting the first time: wait
+ * for 'authenticated', then enter_game; the browser receives the full current state. Clocks
+ * keep running while a player is disconnected.
  *
  * Message format: see protocol.ts.
  */
 import type { Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { AppError, ForbiddenError } from '../lib/errors/index.js';
+import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
+import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
+import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameUpdated, onGameUpdated } from '../services/game-events.js';
 import * as gamesService from '../services/games.service.js';
-import { findPlayerByToken } from '../services/players.service.js';
+import {
+  SESSION_PROBLEM_MESSAGES,
+  authenticatePlayer,
+  getPlayerLogFields,
+} from '../services/players.service.js';
+import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
 import { GameRooms, type Connection } from './game-rooms.js';
 import {
@@ -36,7 +45,7 @@ import {
   type ServerMessage,
 } from './protocol.js';
 
-const logger = rootLogger.child({ module: 'websocket' });
+const logger = rootLogger.child({ service: 'websocket' });
 
 export const WEBSOCKET_PATH = '/ws';
 
@@ -44,8 +53,6 @@ export const WEBSOCKET_PATH = '/ws';
 const MAX_MESSAGE_BYTES = 16 * 1024;
 
 export interface WebSocketServerOptions {
-  /** How long a new connection has to authenticate. Default 5 seconds. */
-  authTimeoutMs?: number;
   /**
    * How often to check that connections are still alive. Default 10 seconds: a lost network is
    * noticed within 10–20 s, so the 1-minute disconnect rule starts close to when it happened.
@@ -58,42 +65,62 @@ export interface WebSocketServerHandle {
   close(): void;
 }
 
+// Every open connection, for the admin's live numbers.
+const openConnections = new Set<Connection>();
+
+/**
+ * Players with at least one open connection, and the connections. The browser connects only on
+ * the game page, so this counts players who have a game open (a player with 2 tabs counts once).
+ */
+export function countPlayersInGames(): { players: number; connections: number } {
+  const players = new Set<string>();
+  for (const { player } of openConnections) {
+    if (player) players.add(player.playerId);
+  }
+  return { players: players.size, connections: openConnections.size };
+}
+
 /** Start accepting WebSocket connections on the given HTTP server. */
 export function attachWebSocketServer(
   server: Server,
   options: WebSocketServerOptions = {},
 ): WebSocketServerHandle {
-  const authTimeoutMs = options.authTimeoutMs ?? 5_000;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
 
-  const wss = new WebSocketServer({ server, path: WEBSOCKET_PATH, maxPayload: MAX_MESSAGE_BYTES });
+  const wss = new WebSocketServer({
+    server,
+    path: WEBSOCKET_PATH,
+    maxPayload: MAX_MESSAGE_BYTES,
+    // CSRF for WebSockets: the browser sends the session cookie with ANY page's connection
+    // request, and CORS doesn't apply, so the page's origin is checked here.
+    verifyClient: ({ req }, done) => {
+      const allowed = isAllowedOrigin(req.headers.origin, req.headers.host);
+      if (allowed) done(true);
+      else done(false, 403, 'Origin not allowed');
+    },
+  });
   const connections = new Map<WebSocket, Connection>();
   const rooms = new GameRooms();
 
   let connectionCount = 0;
 
-  wss.on('connection', (socket) => {
+  wss.on('connection', (socket, req) => {
     const connection: Connection = { id: `c${++connectionCount}`, socket, isAlive: true };
     connections.set(socket, connection);
-
-    const authTimer = setTimeout(() => {
-      if (!connection.player) {
-        socket.close(CLOSE_CODES.AUTH_TIMEOUT, 'Authentication timed out');
-      }
-    }, authTimeoutMs);
+    openConnections.add(connection);
 
     socket.on('pong', () => {
       connection.isAlive = true;
     });
 
     socket.on('message', (data, isBinary) => {
-      handleMessage(connection, data, isBinary, authTimer);
+      handleMessage(connection, data, isBinary);
     });
 
     socket.on('close', () => {
-      clearTimeout(authTimer);
       leaveRoom(connection); // tells the opponent if this was the player's last connection
       connections.delete(socket);
+      openConnections.delete(connection);
     });
 
     socket.on('error', (error) => {
@@ -101,9 +128,11 @@ export function attachWebSocketServer(
       logger.warn('websocket error', {
         conn: connection.id,
         err: error,
-        player: connection.player?.name,
+        ...(connection.player && getPlayerLogFields(connection.player)),
       });
     });
+
+    void authenticate(connection, readSessionTokens(req.headers.cookie));
   });
 
   // ── Heartbeat ──────────────────────────────────────────────────────────────
@@ -138,26 +167,18 @@ export function attachWebSocketServer(
   });
 
   // ── Incoming messages ──────────────────────────────────────────────────────
-  function handleMessage(
-    connection: Connection,
-    data: RawData,
-    isBinary: boolean,
-    authTimer: NodeJS.Timeout,
-  ): void {
-    const message = parseMessage(data, isBinary);
-
-    // Before authentication, the ONLY acceptable message is a valid auth. Anything sent while
-    // the token is still being checked counts as "not authenticated" too: clients must wait
-    // for 'authenticated'.
+  function handleMessage(connection: Connection, data: RawData, isBinary: boolean): void {
+    // The cookie is still being checked: clients must wait for 'authenticated'.
     if (!connection.player) {
-      if (connection.authenticating || !message.success || message.data.type !== 'auth') {
-        connection.socket.close(CLOSE_CODES.AUTH_FAILED, 'Authenticate first');
-        return;
-      }
-      void authenticate(connection, message.data.token, authTimer);
+      send(connection, {
+        type: 'error',
+        code: 'NOT_AUTHENTICATED',
+        message: "Wait for 'authenticated' before sending messages",
+      });
       return;
     }
 
+    const message = parseMessage(data, isBinary);
     if (!message.success) {
       send(connection, {
         type: 'error',
@@ -174,7 +195,11 @@ export function attachWebSocketServer(
       if (error instanceof AppError && error.isOperational) {
         send(connection, { type: 'error', code: error.code, message: error.message });
       } else {
-        logger.error('unhandled websocket error', { err: error, type: message.data.type });
+        logger.error('unhandled websocket error', {
+          err: error,
+          type: message.data.type,
+          ...(connection.player && getPlayerLogFields(connection.player)),
+        });
         send(connection, {
           type: 'error',
           code: 'INTERNAL_ERROR',
@@ -184,52 +209,37 @@ export function attachWebSocketServer(
     }
   }
 
-  /** Accepts a guest token or a login token (checking a login token is asynchronous). */
-  async function authenticate(
-    connection: Connection,
-    token: string,
-    authTimer: NodeJS.Timeout,
-  ): Promise<void> {
-    connection.authenticating = true;
-    let player;
-    try {
-      player = await findPlayerByToken(token);
-    } catch (error) {
-      logger.error('websocket authentication failed', { err: error });
-    }
-    connection.authenticating = false;
-
-    if (!player) {
-      connection.socket.close(CLOSE_CODES.AUTH_FAILED, 'Unknown or expired token');
+  /**
+   * The session cookies → the connection's player. With an expired access token the browser
+   * must renew it first (over HTTP: only that can hand out new cookies).
+   */
+  async function authenticate(connection: Connection, tokens: SessionTokens): Promise<void> {
+    const session = await authenticatePlayer(tokens);
+    if ('problem' in session) {
+      const closeCode =
+        session.problem === 'TOKEN_EXPIRED' ? CLOSE_CODES.TOKEN_EXPIRED : CLOSE_CODES.AUTH_FAILED;
+      connection.socket.close(closeCode, SESSION_PROBLEM_MESSAGES[session.problem]);
       return;
     }
 
-    clearTimeout(authTimer);
-    connection.player = player;
-    send(connection, { type: 'authenticated', player });
+    connection.player = session.player;
+    send(connection, { type: 'authenticated', player: buildPlayerView(session.player) });
   }
 
   function handleAuthenticatedMessage(connection: Connection, message: ClientMessage): void {
     switch (message.type) {
-      case 'auth':
-        send(connection, {
-          type: 'error',
-          code: 'ALREADY_AUTHENTICATED',
-          message: 'This connection is already authenticated',
-        });
-        return;
-
       case 'enter_game': {
-        // Errors are thrown like the game actions' (handleMessage sends them to this connection).
-        const game = gamesService.getGame(message.gameId); // 404 GAME_NOT_FOUND
-        if (!gamesService.colorOf(game, connection.player!.playerId)) {
-          throw new ForbiddenError('You are not a player in this game', { code: 'NOT_A_PLAYER' });
-        }
+        // 404 GAME_NOT_FOUND / 403 NOT_A_PLAYER, thrown like the game actions' errors
+        // (handleMessage sends them to this connection).
+        const { game } = gamesService.verifyPlayerInGame(
+          message.gameId,
+          connection.player!.playerId,
+        );
         const alreadySent = enterRoom(connection, game.gameId);
         if (!alreadySent) sendGameState(connection, game);
         send(connection, {
           type: 'opponent_presence',
-          connected: opponentIsPresent(game.gameId, connection.player!.playerId),
+          connected: isOpponentPresent(game.gameId, connection.player!.playerId),
         });
         return;
       }
@@ -309,19 +319,14 @@ export function attachWebSocketServer(
    * from memory (see gamesService.closeFinishedGame).
    */
   function endRematchWindowIfPlayerLeft(gameId: string): void {
-    let game: Game;
-    try {
-      game = gamesService.getGame(gameId);
-    } catch {
-      return; // already removed
-    }
-    if (game.status !== 'finished') return;
-    const present = presentPlayers(game);
+    const game = gamesService.findGame(gameId);
+    if (game?.status !== 'finished') return; // already removed, or not over
+    const present = getPresentPlayers(game);
     if (!present.white || !present.black) gamesService.closeFinishedGame(gameId);
   }
 
   /** Which players of this game have at least one connection in its room. */
-  function presentPlayers(game: Game): Record<'white' | 'black', boolean> {
+  function getPresentPlayers(game: Game): Record<'white' | 'black', boolean> {
     return {
       white: game.white !== null && rooms.hasPlayer(game.gameId, game.white.playerId),
       black: game.black !== null && rooms.hasPlayer(game.gameId, game.black.playerId),
@@ -330,7 +335,7 @@ export function attachWebSocketServer(
 
   /** Update the game's reconnect deadlines (no message sent; see syncPresenceAndTell). */
   function syncPresenceOf(game: Game): boolean {
-    return gamesService.syncPresence(game, presentPlayers(game));
+    return gamesService.syncPresence(game, getPresentPlayers(game));
   }
 
   /**
@@ -338,13 +343,9 @@ export function attachWebSocketServer(
    * changed, send everyone the new state ("Black disconnected, 0:59 to come back" or cleared).
    */
   function syncPresenceAndTell(gameId: string): boolean {
-    let game: Game;
-    try {
-      game = gamesService.getGame(gameId);
-    } catch {
-      return false; // the game was removed (e.g. an old waiting game)
-    }
-    if (!syncPresenceOf(game)) return false;
+    const game = gamesService.findGame(gameId);
+    // No game: it was removed (e.g. an old waiting game).
+    if (!game || !syncPresenceOf(game)) return false;
     emitGameUpdated(game);
     return true;
   }
@@ -357,15 +358,16 @@ export function attachWebSocketServer(
   }
 
   /** Only the two players can enter a room, so anyone else in it is the opponent. */
-  function opponentIsPresent(gameId: string, playerId: string): boolean {
+  function isOpponentPresent(gameId: string, playerId: string): boolean {
     return rooms.connectionsIn(gameId).some((c) => c.player?.playerId !== playerId);
   }
 
   // ── Outgoing messages ──────────────────────────────────────────────────────
   function sendGameState(connection: Connection, game: Game): void {
-    const yourColor = connection.player && gamesService.colorOf(game, connection.player.playerId);
+    const yourColor =
+      connection.player && gamesService.getColorOf(game, connection.player.playerId);
     if (yourColor) {
-      send(connection, { type: 'game_state', game: gamesService.viewOf(game), yourColor });
+      send(connection, { type: 'game_state', game: gamesService.getGameView(game), yourColor });
     }
   }
 
@@ -389,7 +391,7 @@ function send(connection: Connection, message: ServerMessage): void {
 
 type ParseResult =
   | { success: true; data: ClientMessage }
-  | { success: false; error: string; details?: { path: string; message: string }[] };
+  | { success: false; error: string; details?: FieldIssue[] };
 
 /** Turn raw bytes into a validated ClientMessage (or a reason why not). */
 function parseMessage(data: RawData, isBinary: boolean): ParseResult {
@@ -407,10 +409,7 @@ function parseMessage(data: RawData, isBinary: boolean): ParseResult {
     return {
       success: false,
       error: 'Message failed validation',
-      details: result.error.issues.map((issue) => ({
-        path: issue.path.length > 0 ? issue.path.map(String).join('.') : 'message',
-        message: issue.message,
-      })),
+      details: buildFieldIssues(result.error, 'message'),
     };
   }
   return { success: true, data: result.data };

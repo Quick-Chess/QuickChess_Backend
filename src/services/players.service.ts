@@ -1,46 +1,43 @@
 /**
- * Players: whoever plays a game, a guest or a logged-in user.
+ * Players: the logged-in user behind a request or WebSocket connection.
  *
- * Games and the WebSocket accept either kind of token:
- *   guest token → looked up among the guests (in memory)
- *   login token → a signed JWT; checked, then the account is looked up (users table)
- * Both become the same `Player` shape, so the game code doesn't care which kind it is.
+ * The access token in the session cookie says who it is, so no database call is needed.
+ * One rule for both HTTP (middlewares/require-player.ts) and the WebSocket (ws-server.ts).
  */
 import type { Player } from '../game/types.js';
-import { verifyLoginToken } from '../lib/auth/tokens.js';
-import { UnauthorizedError } from '../lib/errors/index.js';
-import { findUserById } from '../repositories/users.repository.js';
-import { getUser, type PublicUser } from './auth.service.js';
-import { findGuestById, findGuestByToken, type Guest } from './guests.service.js';
+import type { SessionTokens } from '../lib/auth/session-cookies.js';
+import { readAccessToken } from '../lib/auth/tokens.js';
+import type { PlayerLogFields } from '../lib/request-context/index.js';
 
-/** What GET /me returns: who the token belongs to. */
-export type Profile = { kind: 'user'; user: PublicUser } | { kind: 'guest'; guest: Guest };
+/** Why there is no player. The values are the HTTP error codes. */
+export type SessionProblem = 'MISSING_TOKEN' | 'TOKEN_EXPIRED' | 'INVALID_TOKEN';
 
-export function guestPlayer(guest: Guest): Player {
-  return { playerId: guest.guestId, name: guest.name, kind: 'guest' };
+/** The 401 message (HTTP) and the close reason (WebSocket) for each problem. */
+export const SESSION_PROBLEM_MESSAGES: Record<SessionProblem, string> = {
+  MISSING_TOKEN: 'Not logged in',
+  TOKEN_EXPIRED: 'Access expired',
+  INVALID_TOKEN: 'Unknown or expired session',
+};
+
+/**
+ * The player these session tokens belong to, or why there is none:
+ *   no session cookie                             → MISSING_TOKEN: log in
+ *   no valid access token, but a refresh token    → TOKEN_EXPIRED: renew (POST /auth/refresh),
+ *                                                   then try again
+ *   anything else                                 → INVALID_TOKEN: log in
+ */
+export async function authenticatePlayer(
+  tokens: SessionTokens,
+): Promise<{ player: Player } | { problem: SessionProblem }> {
+  if (!tokens.access && !tokens.refresh) return { problem: 'MISSING_TOKEN' };
+
+  const tokenUser = tokens.access && (await readAccessToken(tokens.access));
+  if (tokenUser) return { player: { playerId: tokenUser.userId, name: tokenUser.username } };
+
+  return { problem: tokens.refresh ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN' };
 }
 
-/** The full account or guest behind `player` (GET /me). */
-export async function getProfile(player: Player): Promise<Profile> {
-  if (player.kind === 'user') return { kind: 'user', user: await getUser(player.playerId) };
-
-  const guest = findGuestById(player.playerId);
-  // Only if the guest vanished between the token check and here.
-  if (!guest) throw new UnauthorizedError('Unknown or expired token', { code: 'INVALID_TOKEN' });
-  return { kind: 'guest', guest };
-}
-
-/** The player this token belongs to, or undefined if it is unknown, expired or invalid. */
-export async function findPlayerByToken(token: string): Promise<Player | undefined> {
-  const guest = findGuestByToken(token);
-  if (guest) return guestPlayer(guest);
-
-  let userId: string;
-  try {
-    userId = await verifyLoginToken(token);
-  } catch {
-    return undefined;
-  }
-  const user = await findUserById(userId);
-  return user && { playerId: user.id, name: user.username, kind: 'user' };
+/** Who this player is, for log entries. */
+export function getPlayerLogFields({ playerId, name }: Player): PlayerLogFields {
+  return { userId: playerId, username: name };
 }

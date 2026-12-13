@@ -6,20 +6,24 @@
 import { createServer, type Server } from 'node:http';
 import { createApp } from './app.js';
 import { env } from './config/env.js';
-import { logger } from './lib/logger/index.js';
+import { logger as rootLogger } from './lib/logger/index.js';
 import {
   attachWebSocketServer,
   WEBSOCKET_PATH,
   type WebSocketServerHandle,
 } from './websocket/ws-server.js';
 import { checkDatabaseConnection, closeDatabase } from './db/client.js';
+import { waitForGameSaves } from './services/game-records.service.js';
 import { removeStaleWaitingGames } from './services/games.service.js';
+import { startSavingLogs, stopSavingLogs } from './services/logs.service.js';
+
+const logger = rootLogger.child({ service: 'server' });
 
 // How long running requests get to finish during shutdown before we force-exit.
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
-// How often to remove games that nobody joined (see WAITING_GAME_TTL_MS).
-const CLEANUP_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
+// How often the cleanup runs: a safety net for waiting games left over (see WAITING_GAME_TTL_MS).
+const CLEANUP_INTERVAL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 // Set when shutdown starts, so a second signal (e.g. SIGTERM arriving after Ctrl+C)
 // doesn't start a second shutdown.
@@ -27,19 +31,21 @@ let shuttingDown = false;
 
 // Last-resort safety nets. Reaching these means a bug escaped every other handler;
 // the process may be in an unknown state, so log loudly and exit (a supervisor restarts it).
-process.on('unhandledRejection', (reason) => {
-  logger.fatal('unhandled promise rejection', { err: reason });
-  process.exit(1);
-});
-process.on('uncaughtException', (error) => {
-  logger.fatal('uncaught exception', { err: error });
-  process.exit(1);
-});
+process.on('unhandledRejection', (reason) => crash('unhandled promise rejection', reason));
+process.on('uncaughtException', (error) => crash('uncaught exception', error));
+
+/** Log it, save the waiting log entries (2 seconds at most), and exit. */
+function crash(message: string, error: unknown): void {
+  logger.fatal(message, { err: error });
+  setTimeout(() => process.exit(1), 2_000);
+  void stopSavingLogs().finally(() => process.exit(1));
+}
 
 async function start(): Promise<void> {
   // The database first: without it nobody can sign up or log in, so don't start at all.
   // (A missing DATABASE_URL already stopped the start in config/env.ts.)
   await checkDatabaseConnection(); // fails at once if Neon can't be reached
+  startSavingLogs();
   logger.info('database connected');
 
   const app = createApp();
@@ -49,27 +55,27 @@ async function start(): Promise<void> {
 
   server.on('error', (error) => {
     // Typically EADDRINUSE (port taken) or EACCES (port needs privileges).
-    logger.fatal('HTTP server error', { err: error });
-    process.exit(1);
+    crash('HTTP server error', error);
   });
 
-  server.listen(env.PORT, env.HOST, () => {
-    const host = env.HOST === '0.0.0.0' ? 'localhost' : env.HOST;
+  // No address given: listens on all of the machine's addresses. On EC2 only nginx should reach
+  // it, so the security group must keep this port closed.
+  server.listen(env.PORT, () => {
     logger.info('server listening', {
-      url: `http://${host}:${env.PORT}`,
-      websocket: `ws://${host}:${env.PORT}${WEBSOCKET_PATH}`,
-      nodeEnv: env.NODE_ENV,
+      url: `http://localhost:${env.PORT}`,
+      websocket: `ws://localhost:${env.PORT}${WEBSOCKET_PATH}`,
     });
   });
 
-  // Games live in memory, so abandoned ones must be removed or memory keeps growing.
+  // Abandoned waiting games are normally removed within a minute (the creator-away rule); this
+  // catches any left over, so memory can't keep growing.
   const cleanup = setInterval(() => {
     const removed = removeStaleWaitingGames();
-    if (removed > 0) logger.info('removed games nobody joined', { removed });
+    if (removed > 0) logger.info('removed games still waiting after 4 hours', { removed });
   }, CLEANUP_INTERVAL_MS);
   cleanup.unref(); // this timer alone must not keep the process alive
 
-  // SIGTERM = the hosting platform asks us to stop (deploy, restart, scale down).
+  // SIGTERM = a request to stop (e.g. the service being stopped or restarted).
   // SIGINT  = Ctrl+C in the terminal.
   // `once`: pressing Ctrl+C a SECOND time skips the graceful path and kills the process.
   process.once('SIGTERM', () => shutdown(server, wsServer, 'SIGTERM'));
@@ -80,8 +86,9 @@ async function start(): Promise<void> {
  * Graceful shutdown:
  *   1. close every WebSocket connection (browsers see close code 1001 and can reconnect),
  *   2. stop accepting new HTTP connections and let running requests finish,
- *   3. close the database connections,
- *   4. exit.
+ *   3. wait for finished games still being saved, and save the waiting log entries,
+ *   4. close the database connections,
+ *   5. exit.
  * If requests are still running after SHUTDOWN_TIMEOUT_MS, exit anyway.
  */
 function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: string): void {
@@ -99,7 +106,9 @@ function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: strin
 
   // server.close() calls its callback once the last running request has finished.
   server.close(() => {
-    closeDatabase()
+    waitForGameSaves()
+      .then(stopSavingLogs)
+      .then(closeDatabase)
       .catch((error: unknown) => logger.error('closing the database failed', { err: error }))
       .finally(() => {
         logger.info('shutdown complete');
@@ -109,6 +118,5 @@ function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: strin
 }
 
 start().catch((error: unknown) => {
-  logger.fatal('server could not start', { err: error });
-  process.exit(1);
+  crash('server could not start', error);
 });

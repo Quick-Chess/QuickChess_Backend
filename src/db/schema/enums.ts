@@ -9,8 +9,6 @@ import type { GameEndReason } from '../../game/types.js';
 
 export const colorEnum = pgEnum('color', ['white', 'black']);
 
-export const playerKindEnum = pgEnum('player_kind', ['guest', 'user']);
-
 const END_REASONS = [
   'checkmate',
   'resignation',

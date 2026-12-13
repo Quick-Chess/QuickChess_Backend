@@ -1,8 +1,6 @@
 /**
- * Chess rules — the only file that uses the chess.js library.
- *
- * Everything else works with plain data (FEN strings and move objects), so chess.js could
- * be replaced without touching services or the WebSocket code.
+ * Chess rules — the only file that uses the chess.js library. Everything else works with plain
+ * data (FEN strings and move objects).
  */
 import { Chess, type Square as ChessSquare } from 'chess.js';
 import type { ChessMove, Color, GameResult, MoveRequest, PromotionPiece } from './types.js';
@@ -18,7 +16,7 @@ export type MoveResult =
     }
   | { legal: false; reason: string };
 
-function toColor(c: 'w' | 'b'): Color {
+function parseChessJsColor(c: 'w' | 'b'): Color {
   return c === 'w' ? 'white' : 'black';
 }
 
@@ -56,7 +54,7 @@ export function canCheckmate(fen: string, color: Color): boolean {
  *   fifty-move rule          → draw (50 moves by each side without a capture or pawn move)
  * All of these end the game automatically; nobody has to claim them.
  */
-function endingAfterMove(chess: Chess, mover: Color): GameResult | null {
+function getEndingAfterMove(chess: Chess, mover: Color): GameResult | null {
   if (chess.isCheckmate()) return { winner: mover, reason: 'checkmate' };
   if (chess.isStalemate()) return { winner: null, reason: 'stalemate' };
   if (chess.isInsufficientMaterial()) return { winner: null, reason: 'insufficient_material' };
@@ -71,7 +69,7 @@ function endingAfterMove(chess: Chess, mover: Color): GameResult | null {
  * Does not know about players or turns of the game; the caller checks those first.
  *
  * The whole game is replayed (not just the last position) because repetition draws depend on
- * earlier positions. A few hundred moves replay in well under a millisecond.
+ * earlier positions. A long game takes a few milliseconds.
  */
 export function tryMove(
   startFen: string,
@@ -105,15 +103,15 @@ export function tryMove(
     return {
       legal: true,
       move: {
-        color: toColor(move.color),
+        color: parseChessJsColor(move.color),
         from: move.from,
         to: move.to,
         ...(move.promotion && { promotion: move.promotion as PromotionPiece }),
         san: move.san,
       },
       fen: chess.fen(),
-      turn: toColor(chess.turn()),
-      ending: endingAfterMove(chess, toColor(move.color)),
+      turn: parseChessJsColor(chess.turn()),
+      ending: getEndingAfterMove(chess, parseChessJsColor(move.color)),
     };
   } catch {
     // chess.js throws on any illegal move (wrong piece movement, leaves own king in check,

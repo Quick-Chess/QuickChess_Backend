@@ -7,11 +7,21 @@
  * database. They test the services' rules; the SQL itself needs a real (test) database.
  */
 import { randomUUID } from 'node:crypto';
-import type { GameRow, NewGameRow, NewMoveRow, UserRow } from '../../src/db/schema/index.js';
+import type {
+  AdminUserRow,
+  GameRow,
+  NewGameRow,
+  NewMoveRow,
+  RefreshTokenRow,
+  UserRow,
+} from '../../src/db/schema/index.js';
+import type { AdminUsersRepository } from '../../src/repositories/admin-users.repository.js';
 import type { GamesRepository, ResultFilter } from '../../src/repositories/games.repository.js';
+import type { RefreshTokenKey } from '../../src/lib/auth/tokens.js';
+import type { RefreshTokensRepository } from '../../src/repositories/refresh-tokens.repository.js';
 import {
-  emailTaken,
-  usernameTaken,
+  createEmailTakenError,
+  createUsernameTakenError,
   type UsersRepository,
 } from '../../src/repositories/users.repository.js';
 
@@ -29,10 +39,13 @@ export const memoryUsersRepository: UsersRepository = {
   async findUserByEmail(email) {
     return [...accounts.values()].find((u) => u.email === email);
   },
+  async findUserByLogin(login) {
+    return [...accounts.values()].find((u) => u.username === login || u.email === login);
+  },
   async createUser(input) {
     const all = [...accounts.values()];
-    if (all.some((u) => u.username === input.username)) throw usernameTaken();
-    if (all.some((u) => u.email === input.email)) throw emailTaken();
+    if (all.some((u) => u.username === input.username)) throw createUsernameTakenError();
+    if (all.some((u) => u.email === input.email)) throw createEmailTakenError();
     const now = new Date();
     const user: UserRow = { id: randomUUID(), ...input, createdAt: now, updatedAt: now };
     accounts.set(user.id, user);
@@ -43,6 +56,58 @@ export const memoryUsersRepository: UsersRepository = {
 /** Forget every account. */
 export function clearUsers(): void {
   accounts.clear();
+}
+
+// ── Admin accounts ───────────────────────────────────────────────────────────
+
+const admins = new Map<string, AdminUserRow>();
+
+export const memoryAdminUsersRepository: AdminUsersRepository = {
+  async findAdminById(id) {
+    return admins.get(id);
+  },
+  async findAdminByLogin(login) {
+    return [...admins.values()].find((a) => a.username === login || a.email === login);
+  },
+  async createAdmin(input) {
+    const admin: AdminUserRow = { id: randomUUID(), createdAt: new Date(), ...input };
+    admins.set(admin.id, admin);
+  },
+};
+
+/** Forget every admin (also: "the admin was deleted"). */
+export function clearAdmins(): void {
+  admins.clear();
+}
+
+// ── Refresh tokens ───────────────────────────────────────────────────────────
+
+let logins: RefreshTokenRow[] = [];
+
+const findLogin = ({ userId, tokenId }: RefreshTokenKey, now: Date) =>
+  logins.find((r) => r.userId === userId && r.tokenId === tokenId && r.expiresAt > now);
+
+export const memoryRefreshTokensRepository: RefreshTokensRepository = {
+  async insert(key, expiresAt) {
+    logins.push({ ...key, expiresAt });
+  },
+  async renew(key, { newTokenId, now, expiresAt }) {
+    const row = findLogin(key, now);
+    if (!row) return undefined;
+    Object.assign(row, { tokenId: newTokenId, expiresAt });
+    return accounts.get(key.userId)?.username;
+  },
+  async remove({ userId, tokenId }) {
+    logins = logins.filter((r) => r.userId !== userId || r.tokenId !== tokenId);
+  },
+  async removeExpiredTokens(userId, now) {
+    logins = logins.filter((row) => row.userId !== userId || row.expiresAt > now);
+  },
+};
+
+/** The logins now stored. */
+export function savedLogins(): RefreshTokenRow[] {
+  return logins;
 }
 
 // ── Finished games ───────────────────────────────────────────────────────────
@@ -95,7 +160,7 @@ export const memoryGamesRepository: GamesRepository = {
     return { game, moves: found.moves.map((m) => ({ ...m, promotion: m.promotion ?? null })) };
   },
 
-  async statsOf(userId) {
+  async getStatsOf(userId) {
     const mine = rowsOf(userId);
     const wins = mine.filter((g) => outcomeIn(g, userId) === 'win').length;
     const draws = mine.filter((g) => g.winner === null).length;

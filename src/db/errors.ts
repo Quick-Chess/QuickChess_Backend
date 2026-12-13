@@ -14,7 +14,7 @@ export interface PgErrorInfo {
 }
 
 /** The Postgres error code (and constraint) inside `error`, if it is one. */
-export function pgErrorOf(error: unknown): PgErrorInfo | undefined {
+export function findPgError(error: unknown): PgErrorInfo | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < 5 && current instanceof Error; depth++) {
     const fields = current as Error & { code?: unknown; constraint?: unknown };

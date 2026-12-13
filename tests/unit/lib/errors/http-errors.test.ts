@@ -6,7 +6,6 @@ import {
   ForbiddenError,
   InternalError,
   NotFoundError,
-  TooManyRequestsError,
   UnauthorizedError,
   ValidationError,
 } from '../../../../src/lib/errors/index.js';
@@ -19,7 +18,6 @@ describe('error classes', () => {
     [ForbiddenError, 403, 'FORBIDDEN', true],
     [NotFoundError, 404, 'NOT_FOUND', true],
     [ConflictError, 409, 'CONFLICT', true],
-    [TooManyRequestsError, 429, 'TOO_MANY_REQUESTS', true],
     [InternalError, 500, 'INTERNAL_ERROR', false],
   ])('%p → status %i, code %s, operational %p', (ErrorClass, status, code, operational) => {
     const error = new ErrorClass();

@@ -11,72 +11,60 @@ function parseError(source: NodeJS.ProcessEnv): string {
   throw new Error('expected parseEnv to throw');
 }
 
-/** The one required variable; every test source starts from this. */
-const REQUIRED = { DATABASE_URL: 'postgresql://user@localhost/db' };
+/** A complete, valid set; every test source starts from this. */
+const VALID = {
+  PORT: '3000',
+  MAX_LIVE_GAMES: '5',
+  CORS_ORIGINS: 'http://localhost:5173',
+  DATABASE_URL: 'postgresql://user@localhost/db',
+  JWT_SECRET: 'a-secret-of-at-least-thirty-two-characters',
+  ACCESS_TOKEN_TTL: '15m',
+  REFRESH_TOKEN_TTL: '7d',
+};
 
 describe('parseEnv', () => {
-  it('applies defaults when only the required variable is set', () => {
-    const env = parseEnv({ ...REQUIRED });
-
-    expect(env).toMatchObject({
-      NODE_ENV: 'development',
-      HOST: '0.0.0.0',
+  it('reads a complete set, converting numbers and lists', () => {
+    expect(parseEnv({ ...VALID })).toEqual({
+      ...VALID,
       PORT: 3000,
-      TRUST_PROXY: false,
+      MAX_LIVE_GAMES: 5,
+      CORS_ORIGINS: [VALID.CORS_ORIGINS],
     });
-    expect(env.LOG_LEVEL).toBeUndefined();
   });
 
-  it('converts numeric strings to numbers', () => {
-    expect(parseEnv({ ...REQUIRED, PORT: '8080' })).toMatchObject({ PORT: 8080 });
-  });
-
-  it('treats blank values as "not set" and falls back to defaults', () => {
-    const env = parseEnv({ ...REQUIRED, PORT: '', LOG_LEVEL: '   ' });
-
-    expect(env.PORT).toBe(3000);
-    expect(env.LOG_LEVEL).toBeUndefined();
+  it.each(Object.keys(VALID))('%s missing or blank → refuses to start, naming it', (key) => {
+    expect(parseError({ ...VALID, [key]: undefined })).toContain(key);
+    expect(parseError({ ...VALID, [key]: '   ' })).toContain(key);
   });
 
   it('reports every invalid variable at once', () => {
-    const message = parseError({ ...REQUIRED, PORT: 'abc', NODE_ENV: 'staging' });
+    const message = parseError({ ...VALID, PORT: 'abc', ACCESS_TOKEN_TTL: '15' });
 
     expect(message).toContain('Invalid environment configuration');
     expect(message).toContain('PORT');
-    expect(message).toContain('NODE_ENV');
+    expect(message).toContain('ACCESS_TOKEN_TTL');
   });
 
-  it('DATABASE_URL missing or blank → refuses to start, naming it', () => {
-    expect(parseError({})).toContain('DATABASE_URL');
-    expect(parseError({ DATABASE_URL: '   ' })).toContain('DATABASE_URL');
+  it('refuses a JWT_SECRET shorter than 32 characters', () => {
+    expect(parseError({ ...VALID, JWT_SECRET: 'short' })).toContain('JWT_SECRET');
   });
 
   it('returns a frozen object', () => {
-    expect(Object.isFrozen(parseEnv({ ...REQUIRED }))).toBe(true);
+    expect(Object.isFrozen(parseEnv({ ...VALID }))).toBe(true);
   });
 
   describe('CORS_ORIGINS', () => {
     it('splits a comma-separated list and trims whitespace', () => {
       expect(
-        parseEnv({ ...REQUIRED, CORS_ORIGINS: ' http://a.com , http://b.com,, ' }).CORS_ORIGINS,
-      ).toEqual(['http://a.com', 'http://b.com']);
-    });
-  });
-
-  describe('TRUST_PROXY', () => {
-    it.each([
-      ['false', false],
-      ['true', true],
-      ['TRUE', true],
-      ['1', 1],
-      ['2', 2],
-      [' 1 ', 1],
-    ])('parses %j', (raw, expected) => {
-      expect(parseEnv({ ...REQUIRED, TRUST_PROXY: raw }).TRUST_PROXY).toEqual(expected);
+        parseEnv({ ...VALID, CORS_ORIGINS: ' http://a.com , https://b.com:8443,, ' }).CORS_ORIGINS,
+      ).toEqual(['http://a.com', 'https://b.com:8443']);
     });
 
-    it.each(['yes', '-1', '1.5', 'loopback', '10.0.0.0/8'])('rejects %j', (raw) => {
-      expect(parseError({ ...REQUIRED, TRUST_PROXY: raw })).toContain('TRUST_PROXY');
-    });
+    it.each(['*', 'a.com', 'http://a.com/', 'http://a.com/path', 'http://a.com,*', ' , '])(
+      'refuses %j',
+      (value) => {
+        expect(parseError({ ...VALID, CORS_ORIGINS: value })).toContain('CORS_ORIGINS');
+      },
+    );
   });
 });

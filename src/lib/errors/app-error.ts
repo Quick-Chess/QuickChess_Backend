@@ -27,7 +27,6 @@ export class AppError extends Error {
   readonly isOperational: boolean;
 
   constructor(message: string, statusCode = 500, options: AppErrorOptions = {}) {
-    // Native `cause` support (ES2022): stack traces and util.inspect show the chain.
     super(message, { cause: options.cause });
 
     // `new.target` is the class actually being constructed, so subclasses get

@@ -1,9 +1,8 @@
 /**
  * A dependency-free Logger implementation built on console.
  *
- * Two output formats:
- *   - json:   one JSON object per line → machine-readable (log collectors, production)
- *   - pretty: human-readable, colored  → local development
+ * Writes one JSON object per line (machine-readable: log collectors, journalctl, grep).
+ * Every entry is written: there is no level threshold.
  *
  * This is the ONLY file allowed to call console.* (enforced by ESLint).
  *
@@ -13,13 +12,9 @@
  * deeper inside plain objects, so log secrets under one of these names, never inside
  * another object.
  */
-import { inspect, styleText } from 'node:util';
-import type { LogContext, Logger, LogLevel } from './types.js';
+import type { LogContext, LogDetails, LogEntry, Logger, LogLevel } from './types.js';
 
 export interface ConsoleLoggerOptions {
-  /** Minimum level to output. 'silent' disables all output. */
-  level: LogLevel | 'silent';
-  format: 'pretty' | 'json';
   /** Fields attached to every line (used by child loggers). */
   bindings?: LogContext;
   /**
@@ -27,57 +22,46 @@ export interface ConsoleLoggerOptions {
    * request's reqId). The logger doesn't know or care where they come from.
    */
   contextProvider?: () => LogContext | undefined;
+  /** Also called with every entry (e.g. to save it). */
+  onEntry?: (entry: LogEntry) => void;
 }
 
-// Numeric weights let us compare levels: a line is printed if its weight >= threshold.
-const LEVEL_WEIGHT: Record<LogLevel, number> = {
-  trace: 10,
-  debug: 20,
-  info: 30,
-  warn: 40,
-  error: 50,
-  fatal: 60,
-};
+// These levels go to stderr, the others to stdout (lets ops route them separately).
+const STDERR_LEVELS = new Set<LogLevel>(['error', 'fatal']);
 
 const RESERVED_KEYS = new Set(['level', 'time', 'msg']);
 
 // Field names whose values must never appear in logs.
+// `cookie` = a request's Cookie header, which carries the session token.
 // `params` = the values of a failed database query, which database libraries (e.g. Drizzle)
-// attach to their errors. Unused until a database is added; kept so logs stay safe then.
+// attach to their errors (they can include a password hash).
 const SENSITIVE_KEYS = new Set([
   'password',
   'passwordHash',
   'accessToken',
   'refreshToken',
   'authorization',
+  'cookie',
   'params',
 ]);
 const REDACTED = '[redacted]';
 
 export function createConsoleLogger(options: ConsoleLoggerOptions): Logger {
-  const threshold = options.level === 'silent' ? Infinity : LEVEL_WEIGHT[options.level];
   const bindings = options.bindings ?? {};
 
   function write(level: LogLevel, message: string, context?: LogContext): void {
-    if (LEVEL_WEIGHT[level] < threshold) return; // cheap early exit for disabled levels
-
     // Precedence (later wins): dynamic context < child bindings < per-call context.
     const fields = hideSensitive(mergeFields([options.contextProvider?.(), bindings, context]));
     const time = new Date();
 
-    const line =
-      options.format === 'json'
-        ? formatJson(level, time, message, fields)
-        : formatPretty(level, time, message, fields);
-
-    // error/fatal → stderr, everything else → stdout (lets ops route them separately).
-    if (LEVEL_WEIGHT[level] >= LEVEL_WEIGHT.error) console.error(line);
+    const line = formatJson(level, time, message, fields);
+    if (STDERR_LEVELS.has(level)) console.error(line);
     else console.log(line);
+
+    options.onEntry?.({ loggedAt: time, details: buildLogDetails(level, message, fields) });
   }
 
   return {
-    trace: (message, context) => write('trace', message, context),
-    debug: (message, context) => write('debug', message, context),
     info: (message, context) => write('info', message, context),
     warn: (message, context) => write('warn', message, context),
     error: (message, context) => write('error', message, context),
@@ -171,26 +155,25 @@ function expandErrors(_key: string, value: unknown): unknown {
   return value;
 }
 
-type Color = 'gray' | 'blue' | 'green' | 'yellow' | 'red' | 'magenta';
+// Fields saying who and what an entry was for: grouped under `context` in a saved entry.
+const CONTEXT_KEYS = ['userId', 'username', 'gameId'];
 
-const LEVEL_COLOR: Record<LogLevel, Color> = {
-  trace: 'gray',
-  debug: 'blue',
-  info: 'green',
-  warn: 'yellow',
-  error: 'red',
-  fatal: 'magenta',
-};
+/** An entry's details as nested JSON, for saving (its time is saved separately). */
+function buildLogDetails(level: LogLevel, message: string, fields: LogContext): LogDetails {
+  const { service, reqId, ...others } = fields;
+  const context: LogContext = reqId === undefined ? {} : { requestId: reqId };
+  const data: LogContext = {};
+  for (const [key, value] of Object.entries(others)) {
+    (CONTEXT_KEYS.includes(key) ? context : data)[key] = value;
+  }
 
-function formatPretty(level: LogLevel, time: Date, msg: string, fields: LogContext): string {
-  const clock =
-    time.toTimeString().slice(0, 8) + '.' + String(time.getMilliseconds()).padStart(3, '0');
-  const label = styleText(LEVEL_COLOR[level], level.toUpperCase().padEnd(5));
-  const head = `${styleText('dim', clock)} ${label} ${msg}`;
-
-  if (Object.keys(fields).length === 0) return head;
-
-  // util.inspect handles Errors (with stack), circular refs, Maps, etc. out of the box.
-  const details = inspect(fields, { colors: process.stdout.isTTY, depth: 5, breakLength: 120 });
-  return `${head} ${details}`;
+  const entry = { level, service: String(service ?? 'app'), message };
+  try {
+    // To JSON and back: expands errors, and what is saved can't change afterwards.
+    // (Postgres refuses the character \u0000 in JSON.)
+    const json = JSON.stringify({ ...entry, context, data }, expandErrors);
+    return JSON.parse(json.replaceAll('\\u0000', '')) as LogDetails;
+  } catch {
+    return { ...entry, context: {}, data: {} }; // a field that can't become JSON
+  }
 }

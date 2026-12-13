@@ -3,6 +3,7 @@ import {
   createConsoleLogger,
   type ConsoleLoggerOptions,
 } from '../../../../src/lib/logger/console-logger.js';
+import type { LogEntry } from '../../../../src/lib/logger/types.js';
 
 // Capture what the logger writes instead of printing it.
 let stdout: ReturnType<typeof jest.spyOn>;
@@ -14,7 +15,7 @@ beforeEach(() => {
 });
 
 function jsonLogger(options: Partial<ConsoleLoggerOptions> = {}) {
-  return createConsoleLogger({ level: 'trace', format: 'json', ...options });
+  return createConsoleLogger(options);
 }
 
 /** Parse the n-th line written to a spied console method. */
@@ -29,26 +30,6 @@ describe('createConsoleLogger', () => {
     const entry = line(stdout);
     expect(entry).toMatchObject({ level: 'info', msg: 'game created', gameId: 42 });
     expect(new Date(entry.time as string).toString()).not.toBe('Invalid Date');
-  });
-
-  it('drops lines below the configured level', () => {
-    const logger = jsonLogger({ level: 'warn' });
-
-    logger.debug('hidden');
-    logger.info('hidden');
-    logger.warn('shown');
-
-    expect(stdout).toHaveBeenCalledTimes(1);
-    expect(line(stdout).msg).toBe('shown');
-  });
-
-  it("writes nothing at level 'silent'", () => {
-    const logger = jsonLogger({ level: 'silent' });
-    logger.fatal('nope');
-    logger.info('nope');
-
-    expect(stdout).not.toHaveBeenCalled();
-    expect(stderr).not.toHaveBeenCalled();
   });
 
   it('sends error and fatal to stderr, the rest to stdout', () => {
@@ -145,21 +126,108 @@ describe('createConsoleLogger', () => {
 
       expect(stderr.mock.calls[0]?.[0] as string).not.toContain('secret-hash');
     });
-
-    it('works in the pretty format too', () => {
-      createConsoleLogger({ level: 'info', format: 'pretty' }).error('failed', {
-        err: failedQueryError(),
-      });
-
-      expect(stderr.mock.calls[0]?.[0] as string).not.toContain('secret-hash');
-    });
   });
 
-  it('pretty format produces a readable line containing the message', () => {
-    createConsoleLogger({ level: 'info', format: 'pretty' }).info('hello world', { a: 1 });
+  // What is handed over for saving: one row of the `logs` table.
+  describe('the entry for saving (onEntry)', () => {
+    function savingLogger(options: Partial<ConsoleLoggerOptions> = {}) {
+      const entries: LogEntry[] = [];
+      const logger = jsonLogger({ ...options, onEntry: (entry) => entries.push(entry) });
+      return { logger, entries };
+    }
 
-    const output = stdout.mock.calls[0]?.[0] as string;
-    expect(output).toContain('hello world');
-    expect(output).toContain('INFO');
+    it('is handed over for every level, with the same time as the printed line', () => {
+      const { logger, entries } = savingLogger();
+      logger.info('a');
+      logger.warn('b');
+      logger.error('c');
+      logger.fatal('d');
+
+      expect(entries.map((entry) => entry.details.level)).toEqual([
+        'info',
+        'warn',
+        'error',
+        'fatal',
+      ]);
+      expect(entries[0]!.loggedAt).toBeInstanceOf(Date);
+      expect(entries[0]!.loggedAt.toISOString()).toBe(line(stdout).time);
+    });
+
+    it('keeps the time out of the JSON details (it has its own column)', () => {
+      const { logger, entries } = savingLogger();
+      logger.info('game created', { gameId: 'g1' });
+
+      expect(Object.keys(entries[0]!.details).sort()).toEqual([
+        'context',
+        'data',
+        'level',
+        'message',
+        'service',
+      ]);
+    });
+
+    it('puts who and what under context, everything else under data', () => {
+      const { logger, entries } = savingLogger({
+        contextProvider: () => ({ reqId: 'r1', userId: 'u1', username: 'dan' }),
+      });
+      logger.child({ service: 'games' }).info('game created', { gameId: 'g1', timeMs: 300_000 });
+
+      expect(entries[0]!.details).toEqual({
+        level: 'info',
+        service: 'games',
+        message: 'game created',
+        context: { requestId: 'r1', userId: 'u1', username: 'dan', gameId: 'g1' },
+        data: { timeMs: 300_000 },
+      });
+    });
+
+    it("uses service 'app' and an empty context when nothing is known", () => {
+      const { logger, entries } = savingLogger();
+      logger.info('server started');
+
+      expect(entries[0]!.details).toMatchObject({ service: 'app', context: {}, data: {} });
+    });
+
+    it('hides secrets and expands errors, like the printed line', () => {
+      const { logger, entries } = savingLogger();
+      logger.error('failed', { password: 'hunter2', err: new Error('boom') });
+
+      expect(entries[0]!.details.data).toMatchObject({
+        password: '[redacted]',
+        err: { name: 'Error', message: 'boom' },
+      });
+      expect(JSON.stringify(entries[0])).not.toContain('hunter2');
+    });
+
+    it('removes the character \\u0000, which Postgres refuses in JSON', () => {
+      const { logger, entries } = savingLogger();
+      logger.info('x', { note: 'a\u0000b' });
+
+      expect(entries[0]!.details.data).toEqual({ note: 'ab' });
+    });
+
+    it('still hands over the message when a field cannot become JSON', () => {
+      const circular: Record<string, unknown> = {};
+      circular.self = circular;
+      const { logger, entries } = savingLogger({ contextProvider: () => ({ reqId: 'r1' }) });
+      logger.info('circular', { loop: circular });
+
+      expect(entries[0]!.details).toEqual({
+        level: 'info',
+        service: 'app',
+        message: 'circular',
+        context: {},
+        data: {},
+      });
+    });
+
+    it('a saved entry does not change when the logged object changes afterwards', () => {
+      const { logger, entries } = savingLogger();
+      const board = { moves: 1 };
+      logger.info('x', { board });
+      board.moves = 2;
+
+      expect(entries[0]!.details.data).toEqual({ board: { moves: 1 } });
+    });
   });
 });

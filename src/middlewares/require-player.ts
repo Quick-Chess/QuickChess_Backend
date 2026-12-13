@@ -1,41 +1,38 @@
 /**
- * Protects a route: only a player (guest or logged-in user) may call it.
+ * Protects a route: only a logged-in user may call it.
  *
  *   router.post('/games', requirePlayer, createGame);
  *
- * Reads `Authorization: Bearer <guest token or login token>` and stores the player in
- * `res.locals` (Express's per-request storage object). Controllers read it with
- * getPlayer(res). Missing or unknown token → 401, and the controller never runs.
+ * Reads the session cookies (lib/auth/session-cookies.ts) and stores the player in `res.locals`
+ * (Express's per-request storage object). Controllers read it with getPlayer(res).
+ *
+ *   valid access token     → go on (no database call)
+ *   access token expired   → 401 TOKEN_EXPIRED: the page renews it (POST /auth/refresh)
+ *                            and repeats the request
+ *   none                   → 401: log in
  */
 import type { RequestHandler, Response } from 'express';
 import type { Player } from '../game/types.js';
+import { readSessionTokens } from '../lib/auth/session-cookies.js';
 import { InternalError, UnauthorizedError } from '../lib/errors/index.js';
-import { findPlayerByToken } from '../services/players.service.js';
-
-const BEARER_PREFIX = 'bearer ';
-
-/** The token from an `Authorization: Bearer <token>` header, or undefined. */
-export function readBearerToken(header: string | undefined): string | undefined {
-  if (!header?.toLowerCase().startsWith(BEARER_PREFIX)) return undefined;
-  const token = header.slice(BEARER_PREFIX.length).trim();
-  return token || undefined;
-}
+import { setRequestPlayer } from '../lib/request-context/index.js';
+import {
+  SESSION_PROBLEM_MESSAGES,
+  authenticatePlayer,
+  getPlayerLogFields,
+} from '../services/players.service.js';
 
 export const requirePlayer: RequestHandler = async (req, res, next) => {
-  const token = readBearerToken(req.headers.authorization);
-  if (!token) {
-    throw new UnauthorizedError('Missing or invalid Authorization header', {
-      code: 'MISSING_TOKEN',
+  const session = await authenticatePlayer(readSessionTokens(req.headers.cookie));
+  if ('problem' in session) {
+    throw new UnauthorizedError(SESSION_PROBLEM_MESSAGES[session.problem], {
+      code: session.problem,
     });
   }
 
-  const player = await findPlayerByToken(token);
-  if (!player) {
-    // Unknown guest token (e.g. after a server restart) or an expired/invalid login token.
-    throw new UnauthorizedError('Unknown or expired token', { code: 'INVALID_TOKEN' });
-  }
-
+  const { player } = session;
   res.locals.player = player;
+  setRequestPlayer(getPlayerLogFields(player)); // the logs of this request now say who it was
   next();
 };
 

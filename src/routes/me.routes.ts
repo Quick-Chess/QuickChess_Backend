@@ -8,10 +8,10 @@ import {
 } from '../controllers/me.controller.js';
 import { requirePlayer } from '../middlewares/require-player.js';
 
-/** The logged-in player's own data (guest or account): whoever the token belongs to. */
+/** The logged-in user's own data. */
 export const meRoutes: Router = Router();
 
-meRoutes.get('/', requirePlayer, getMe); // who am I? (also: is my saved token still valid?)
+meRoutes.get('/', requirePlayer, getMe); // who am I? (also: am I still logged in?)
 meRoutes.get('/games', requirePlayer, listMyCurrentGames); // your games waiting or in progress
 meRoutes.get('/stats', requirePlayer, getMyStats); // your wins / losses / draws
 meRoutes.get('/past-games', requirePlayer, listPastGames); // your finished games, by page

@@ -19,6 +19,7 @@ import {
   acceptDraw,
   acceptRematch,
   clearGames,
+  closeFinishedGame,
   createGame,
   joinGame,
   makeMove,
@@ -26,16 +27,12 @@ import {
   offerRematch,
   resign,
 } from '../../../src/services/games.service.js';
-import { clearGuests, createGuest } from '../../../src/services/guests.service.js';
-import { guestPlayer } from '../../../src/services/players.service.js';
 
-const account = (name: string): Player => ({ playerId: randomUUID(), name, kind: 'user' });
-const guest = (): Player => guestPlayer(createGuest());
+const account = (name: string): Player => ({ playerId: randomUUID(), name });
 
 beforeEach(() => {
   jest.useFakeTimers(); // each finished game ends 1 s after the previous one (a clear order)
   clearGames();
-  clearGuests();
   clearSavedGames();
 });
 afterEach(() => {
@@ -74,7 +71,7 @@ function onlySavedGame() {
 }
 
 describe('saving a finished game', () => {
-  it('account vs account → the game row and every move, with the clock after it', () => {
+  it('the game row and every move, with the clock after it', () => {
     const alice = account('alice');
     const bob = account('bob');
 
@@ -85,10 +82,8 @@ describe('saving a finished game', () => {
       id: gameId,
       whiteUserId: alice.playerId,
       whiteName: 'alice',
-      whiteKind: 'user',
       blackUserId: bob.playerId,
       blackName: 'bob',
-      blackKind: 'user',
       winner: 'black',
       endReason: 'resignation',
       initialMs: 600_000,
@@ -102,31 +97,6 @@ describe('saving a finished game', () => {
       expect.objectContaining({ gameId, ply: 2, color: 'black', san: 'e5', promotion: null }),
     ]);
     expect(moves[0]?.clockMsLeft).toEqual(expect.any(Number));
-  });
-
-  it('account vs guest → the game row only (no moves), the guest has no user id', () => {
-    const alice = account('alice');
-    const visitor = guest();
-
-    finishedGame(visitor, alice, 'draw', ['e2e4', 'e7e5']);
-
-    const { game, moves } = onlySavedGame();
-    expect(game).toMatchObject({
-      whiteUserId: null,
-      whiteName: visitor.name,
-      whiteKind: 'guest',
-      blackUserId: alice.playerId,
-      winner: null,
-      endReason: 'draw_agreed',
-      moveCount: 2,
-    });
-    expect(moves).toEqual([]);
-  });
-
-  it('guest vs guest → nothing is saved', () => {
-    finishedGame(guest(), guest(), 'white wins');
-
-    expect(savedGames()).toEqual([]);
   });
 
   it('a rematch is saved with a link to the game before it', () => {
@@ -149,10 +119,10 @@ describe('listPastGames', () => {
   it("the account's games, newest first, from its side", async () => {
     const alice = account('alice');
     const bob = account('bob');
-    const visitor = guest();
+    const dave = account('dave');
     const won = finishedGame(alice, bob, 'white wins');
     const drawn = finishedGame(bob, alice, 'draw');
-    const lost = finishedGame(visitor, alice, 'white wins', ['e2e4', 'e7e5']);
+    const lost = finishedGame(dave, alice, 'white wins', ['e2e4', 'e7e5']);
     finishedGame(bob, account('carol'), 'white wins'); // not alice's
 
     const page = await listPastGames(alice, { result: 'all', page: 1 });
@@ -168,21 +138,19 @@ describe('listPastGames', () => {
       {
         gameId: lost,
         yourColor: 'black',
-        opponent: { name: visitor.name, kind: 'guest' },
+        opponent: { name: 'dave' },
         result: { winner: 'white', reason: 'resignation' },
         outcome: 'loss',
         movesPlayed: 2,
-        hasMoves: false, // moves are not saved against a guest
         endedAt: expect.any(Date),
       },
       expect.objectContaining({
         gameId: drawn,
         yourColor: 'black',
-        opponent: { name: 'bob', kind: 'user' },
+        opponent: { name: 'bob' },
         outcome: 'draw',
-        hasMoves: true,
       }),
-      expect.objectContaining({ gameId: won, yourColor: 'white', outcome: 'win', hasMoves: true }),
+      expect.objectContaining({ gameId: won, yourColor: 'white', outcome: 'win' }),
     ]);
   });
 
@@ -209,8 +177,12 @@ describe('listPastGames', () => {
     const alice = account('alice');
     const bob = account('bob');
     const ids: string[] = [];
-    for (let i = 0; i <= PAST_GAMES_PAGE_SIZE; i++)
-      ids.push(finishedGame(alice, bob, 'white wins'));
+    for (let i = 0; i <= PAST_GAMES_PAGE_SIZE; i++) {
+      const gameId = finishedGame(alice, bob, 'white wins');
+      // The players leave: the game leaves memory and frees its slot (MAX_LIVE_GAMES).
+      closeFinishedGame(gameId);
+      ids.push(gameId);
+    }
     const newestFirst = [...ids].reverse();
 
     const first = await listPastGames(alice, { result: 'all', page: 1 });
@@ -234,13 +206,6 @@ describe('listPastGames', () => {
       totalPages: 0,
     });
   });
-
-  it('a guest → 403 ACCOUNT_REQUIRED', async () => {
-    await expect(listPastGames(guest(), { result: 'all', page: 1 })).rejects.toMatchObject({
-      statusCode: 403,
-      code: 'ACCOUNT_REQUIRED',
-    });
-  });
 });
 
 describe('getPastGame', () => {
@@ -253,8 +218,8 @@ describe('getPastGame', () => {
 
     expect(game).toMatchObject({
       gameId,
-      white: { name: 'alice', kind: 'user' },
-      black: { name: 'bob', kind: 'user' },
+      white: { name: 'alice' },
+      black: { name: 'bob' },
       yourColor: 'black',
       result: { winner: 'black', reason: 'resignation' },
       outcome: 'win',
@@ -273,30 +238,12 @@ describe('getPastGame', () => {
     }); // no `promotion` key when there was none
   });
 
-  it('against a guest → the game without moves', async () => {
-    const alice = account('alice');
-    const gameId = finishedGame(alice, guest(), 'white wins', ['e2e4', 'e7e5']);
-
-    const game = await getPastGame(alice, gameId);
-
-    expect(game).toMatchObject({ movesPlayed: 2, moves: [] });
-  });
-
   it("someone else's game and a missing game look the same: 404 GAME_NOT_FOUND", async () => {
     const gameId = finishedGame(account('alice'), account('bob'), 'draw');
     const notFound = { statusCode: 404, code: 'GAME_NOT_FOUND' };
 
     await expect(getPastGame(account('carol'), gameId)).rejects.toMatchObject(notFound);
     await expect(getPastGame(account('carol'), 'ABCDEFGH')).rejects.toMatchObject(notFound);
-  });
-
-  it('a guest → 403 ACCOUNT_REQUIRED (even for a game they played)', async () => {
-    const visitor = guest();
-    const gameId = finishedGame(account('alice'), visitor, 'draw');
-
-    await expect(getPastGame(visitor, gameId)).rejects.toMatchObject({
-      code: 'ACCOUNT_REQUIRED',
-    });
   });
 });
 
@@ -307,7 +254,7 @@ describe('getPlayerStats', () => {
     finishedGame(alice, bob, 'white wins'); // alice wins as White
     finishedGame(bob, alice, 'white wins'); // alice loses as Black
     finishedGame(bob, alice, 'black wins'); // alice wins as Black
-    finishedGame(alice, guest(), 'draw');
+    finishedGame(alice, account('erin'), 'draw');
     finishedGame(bob, account('carol'), 'white wins'); // not alice's
 
     expect(await getPlayerStats(alice)).toEqual({ played: 4, wins: 2, losses: 1, draws: 1 });
@@ -317,9 +264,5 @@ describe('getPlayerStats', () => {
       losses: 0,
       draws: 0,
     });
-  });
-
-  it('a guest → 403 ACCOUNT_REQUIRED', async () => {
-    await expect(getPlayerStats(guest())).rejects.toMatchObject({ code: 'ACCOUNT_REQUIRED' });
   });
 });

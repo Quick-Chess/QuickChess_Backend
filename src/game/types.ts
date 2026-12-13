@@ -53,6 +53,13 @@ export const FIRST_MOVE_TIMEOUT_MS = 60 * 1000;
 export const DISCONNECT_TIMEOUT_MS = 60 * 1000;
 
 /**
+ * A waiting game whose creator has had no open connection to it for this long is removed: they
+ * closed the tab, left the page, or the page is hidden. Counted from creation until the
+ * creator's page connects, and again from each time it disconnects.
+ */
+export const CREATOR_AWAY_TIMEOUT_MS = 60 * 1000;
+
+/**
  * The clocks, as the server stores them.
  *
  * Nothing ticks: `whiteMs`/`blackMs` are the time left at the moment `runningSince`, and the
@@ -77,16 +84,17 @@ export interface ClockView {
   running: Color | null;
 }
 
-/** Guest (no account, forgotten on server restart) or a logged-in user. */
-export type PlayerKind = 'guest' | 'user';
-
-/** A player as other people may see them (no token). */
+/** A player (a logged-in user) as the server knows them. `playerId` stays on the server. */
 export interface Player {
-  /** The guest's guestId, or the user's account id. */
+  /** The user's account id. */
   playerId: string;
-  /** "Guest-4821", or the user's username. */
+  /** The user's username. */
   name: string;
-  kind: PlayerKind;
+}
+
+/** A player as browsers see them: no id. */
+export interface PlayerView {
+  name: string;
 }
 
 /** Time per player, in milliseconds. */
@@ -176,6 +184,11 @@ export interface Game {
    * null while connected. Kept up to date by the WebSocket layer (syncPresence).
    */
   disconnectDeadline: { white: number | null; black: number | null };
+  /**
+   * Waiting games only: by when (milliseconds since 1970) the creator must have the game open,
+   * or it is removed; null while they have it open, and in every other status.
+   */
+  creatorAwayDeadline: number | null;
   /** Who has offered a draw that the opponent has not answered yet; null = no offer. */
   drawOffer: Color | null;
   /** null until the game is finished. */
@@ -192,16 +205,31 @@ export interface Game {
 }
 
 /**
- * A game as sent to browsers (HTTP and WebSocket): the same, with times as of now
+ * A game as sent to browsers (HTTP and WebSocket): players without ids, and times as of now
  * (like the clocks, `firstMoveMsLeft` is counted down by the browser until the next update).
  */
-export type GameView = Omit<Game, 'clock' | 'firstMoveDeadline' | 'disconnectDeadline'> & {
+export interface GameView {
+  gameId: string;
+  status: GameStatus;
+  white: PlayerView | null;
+  black: PlayerView | null;
+  timeControl: TimeControl;
+  fen: string;
+  turn: Color;
+  moves: PlayedMove[];
   clock: ClockView;
   /** Time left for White's opening move (or lose); null when not applicable. */
   firstMoveMsLeft: number | null;
   /** Per player: time left to reconnect (or lose); null while connected. */
   disconnectMsLeft: { white: number | null; black: number | null };
-};
+  drawOffer: Color | null;
+  result: GameResult | null;
+  rematch: RematchState;
+  rematchOf: string | null;
+  createdAt: Date;
+  startedAt: Date | null;
+  endedAt: Date | null;
+}
 
 /**
  * One line in "your current games" (the lobby): a game in server memory that is waiting for an
@@ -212,15 +240,9 @@ export interface GameSummary {
   status: GameStatus;
   yourColor: Color;
   /** null while nobody has joined. */
-  opponent: Player | null;
+  opponent: PlayerView | null;
   movesPlayed: number;
   createdAt: Date;
-}
-
-/** A player of a saved game: name and kind only (a guest's id is not saved). */
-export interface SavedPlayer {
-  name: string;
-  kind: PlayerKind;
 }
 
 /** The game's result from one player's side. */
@@ -230,12 +252,10 @@ export type Outcome = 'win' | 'loss' | 'draw';
 export interface PastGameSummary {
   gameId: string;
   yourColor: Color;
-  opponent: SavedPlayer;
+  opponent: PlayerView;
   result: GameResult;
   outcome: Outcome;
   movesPlayed: number;
-  /** Whether the moves were saved (only when both players had accounts). */
-  hasMoves: boolean;
   endedAt: Date;
 }
 
@@ -253,8 +273,8 @@ export interface PastGamesPage {
 /** A saved game with everything needed to replay it. */
 export interface PastGame {
   gameId: string;
-  white: SavedPlayer;
-  black: SavedPlayer;
+  white: PlayerView;
+  black: PlayerView;
   yourColor: Color;
   result: GameResult;
   outcome: Outcome;
@@ -263,7 +283,7 @@ export interface PastGame {
   finalClock: { whiteMs: number; blackMs: number };
   finalFen: string;
   movesPlayed: number;
-  /** Every move, in order; empty when they weren't saved (a game against a guest). */
+  /** Every move, in order. */
   moves: PlayedMove[];
   rematchOf: string | null;
   createdAt: Date;

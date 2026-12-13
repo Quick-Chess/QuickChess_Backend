@@ -6,32 +6,36 @@
  */
 import { describe, expect, it } from '@jest/globals';
 import { Router, type RequestHandler } from 'express';
-import request from 'supertest';
+import { request } from '../../support/request.js';
 import { z } from 'zod';
 import { createApp } from '../../../src/app.js';
-import { idParams, paginationQuery } from '../../../src/validators/common.validators.js';
 
 // ── a tiny fake resource, written the way real controllers will be ───────────
-const createGameBody = z.object({
+const createGameSchema = z.object({
   playerName: z.string().min(1),
   minutes: z.number().positive(),
   moves: z.array(z.string()).default([]),
 });
-const updateGameBody = z.object({ playerName: z.string().min(1) });
+const updateGameSchema = z.object({ playerName: z.string().min(1) });
+const idSchema = z.object({ id: z.uuid({ error: 'Must be a valid UUID' }) });
+const paginationSchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
 
 const createGame: RequestHandler = (req, res) => {
-  const game = createGameBody.parse(req.body);
+  const game = createGameSchema.parse(req.body);
   res.status(201).json(game);
 };
 
 const listGames: RequestHandler = (req, res) => {
-  const { page, limit } = paginationQuery.parse(req.query);
+  const { page, limit } = paginationSchema.parse(req.query);
   res.json({ page, limit, pageType: typeof page });
 };
 
 const updateGame: RequestHandler = (req, res) => {
-  const { id } = idParams.parse(req.params);
-  const { playerName } = updateGameBody.parse(req.body);
+  const { id } = idSchema.parse(req.params);
+  const { playerName } = updateGameSchema.parse(req.body);
   res.json({ id, playerName });
 };
 

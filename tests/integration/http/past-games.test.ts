@@ -6,12 +6,11 @@
  * are played through the games service; saved games are kept in memory (tests/support/).
  */
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import request from 'supertest';
+import { request } from '../../support/request.js';
 import { createApp } from '../../../src/app.js';
 import type { Player } from '../../../src/game/types.js';
-import { createLoginToken } from '../../../src/lib/auth/tokens.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
-import { createUser } from '../../../src/repositories/users.repository.js';
+import { createTestPlayer } from '../../support/players.js';
 import {
   clearGames,
   createGame,
@@ -19,36 +18,19 @@ import {
   makeMove,
   resign,
 } from '../../../src/services/games.service.js';
-import { clearGuests } from '../../../src/services/guests.service.js';
 
 const app = createApp();
 
 beforeEach(() => {
   clearGames();
-  clearGuests();
   clearUsers();
   clearSavedGames();
 });
 
-interface TestAccount {
-  player: Player;
-  token: string;
-}
-
-async function newAccount(username: string): Promise<TestAccount> {
-  const user = await createUser({
-    username,
-    email: `${username}@example.com`,
-    passwordHash: 'not-used',
-  });
-  return {
-    player: { playerId: user.id, name: username, kind: 'user' },
-    token: await createLoginToken(user.id),
-  };
-}
-
-async function newGuestToken(): Promise<string> {
-  return (await request(app).post('/guests')).body.token;
+/** An account: `player` for the games service, `cookie` for HTTP requests. */
+async function newAccount(username: string): Promise<{ player: Player; cookie: string }> {
+  const { playerId, name, cookie } = await createTestPlayer(username);
+  return { player: { playerId, name }, cookie };
 }
 
 /** White plays e4, then `loser` resigns. Returns the game id. */
@@ -60,9 +42,9 @@ function finishedGame(white: Player, black: Player, loser: Player): string {
   return gameId;
 }
 
-const get = (path: string, token?: string) => {
+const get = (path: string, cookie?: string) => {
   const req = request(app).get(path);
-  return token ? req.set('Authorization', `Bearer ${token}`) : req;
+  return cookie ? req.set('Cookie', cookie) : req;
 };
 
 describe('GET /me/past-games', () => {
@@ -72,8 +54,8 @@ describe('GET /me/past-games', () => {
     const won = finishedGame(alice.player, bob.player, bob.player);
     const lost = finishedGame(alice.player, bob.player, alice.player);
 
-    const all = await get('/me/past-games', alice.token);
-    const wins = await get('/me/past-games?result=win', alice.token);
+    const all = await get('/me/past-games', alice.cookie);
+    const wins = await get('/me/past-games?result=win', alice.cookie);
 
     expect(all.status).toBe(200);
     expect(all.body).toMatchObject({ page: 1, pageSize: 20, total: 2, totalPages: 1 });
@@ -86,11 +68,10 @@ describe('GET /me/past-games', () => {
         {
           gameId: won,
           yourColor: 'white',
-          opponent: { name: 'bob', kind: 'user' },
+          opponent: { name: 'bob' },
           result: { winner: 'white', reason: 'resignation' },
           outcome: 'win',
           movesPlayed: 1,
-          hasMoves: true,
           endedAt: expect.any(String),
         },
       ],
@@ -100,7 +81,7 @@ describe('GET /me/past-games', () => {
   it('page= picks the page; past the end → an empty list, not an error', async () => {
     const alice = await newAccount('alice');
 
-    const res = await get('/me/past-games?page=3', alice.token);
+    const res = await get('/me/past-games?page=3', alice.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ games: [], page: 3, pageSize: 20, total: 0, totalPages: 0 });
@@ -114,19 +95,16 @@ describe('GET /me/past-games', () => {
   ])('?%s → 400 VALIDATION_ERROR on %s', async (query, field) => {
     const alice = await newAccount('alice');
 
-    const res = await get(`/me/past-games?${query}`, alice.token);
+    const res = await get(`/me/past-games?${query}`, alice.cookie);
 
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
     expect(res.body.error.details).toEqual([expect.objectContaining({ path: field })]);
   });
 
-  it('a guest → 403 ACCOUNT_REQUIRED; no token → 401', async () => {
-    const guest = await get('/me/past-games', await newGuestToken());
+  it('no login → 401', async () => {
     const nobody = await get('/me/past-games');
 
-    expect(guest.status).toBe(403);
-    expect(guest.body.error.code).toBe('ACCOUNT_REQUIRED');
     expect(nobody.status).toBe(401);
   });
 });
@@ -137,13 +115,13 @@ describe('GET /me/past-games/:id', () => {
     const bob = await newAccount('bob');
     const gameId = finishedGame(alice.player, bob.player, bob.player);
 
-    const res = await get(`/me/past-games/${gameId}`, bob.token);
+    const res = await get(`/me/past-games/${gameId}`, bob.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({
       gameId,
-      white: { name: 'alice', kind: 'user' },
-      black: { name: 'bob', kind: 'user' },
+      white: { name: 'alice' },
+      black: { name: 'bob' },
       yourColor: 'black',
       outcome: 'loss',
       movesPlayed: 1,
@@ -157,8 +135,8 @@ describe('GET /me/past-games/:id', () => {
     const carol = await newAccount('carol');
     const gameId = finishedGame(alice.player, bob.player, bob.player);
 
-    const others = await get(`/me/past-games/${gameId}`, carol.token);
-    const unknown = await get('/me/past-games/ABCDEFGH', carol.token);
+    const others = await get(`/me/past-games/${gameId}`, carol.cookie);
+    const unknown = await get('/me/past-games/ABCDEFGH', carol.cookie);
 
     for (const res of [others, unknown]) {
       expect(res.status).toBe(404);
@@ -166,15 +144,12 @@ describe('GET /me/past-games/:id', () => {
     }
   });
 
-  it('a malformed id → 400; a guest → 403 ACCOUNT_REQUIRED', async () => {
+  it('a malformed id → 400', async () => {
     const alice = await newAccount('alice');
 
-    const malformed = await get('/me/past-games/bad-id', alice.token);
-    const guest = await get('/me/past-games/ABCDEFGH', await newGuestToken());
+    const malformed = await get('/me/past-games/bad-id', alice.cookie);
 
     expect(malformed.status).toBe(400);
-    expect(guest.status).toBe(403);
-    expect(guest.body.error.code).toBe('ACCOUNT_REQUIRED');
   });
 });
 
@@ -186,17 +161,10 @@ describe('GET /me/stats', () => {
     finishedGame(bob.player, alice.player, bob.player);
     finishedGame(bob.player, alice.player, alice.player);
 
-    const res = await get('/me/stats', alice.token);
+    const res = await get('/me/stats', alice.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ played: 3, wins: 2, losses: 1, draws: 0 });
-  });
-
-  it('a guest → 403 ACCOUNT_REQUIRED', async () => {
-    const res = await get('/me/stats', await newGuestToken());
-
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('ACCOUNT_REQUIRED');
   });
 });
 
@@ -207,7 +175,7 @@ describe('GET /me/games (current games only)', () => {
     finishedGame(alice.player, bob.player, bob.player);
     const { gameId: waiting } = createGame(alice.player, 'black');
 
-    const res = await get('/me/games', alice.token);
+    const res = await get('/me/games', alice.cookie);
 
     expect(res.body).toEqual([expect.objectContaining({ gameId: waiting, status: 'waiting' })]);
   });

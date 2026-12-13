@@ -199,7 +199,7 @@ Format per entry: **Decision** — why. _Alternatives:_ what was not chosen and 
   renamed (a crash never leaves half a file); one write at a time; a sign-up only succeeds
   once the file is written. A file that can't be read stops the server at startup instead of
   being overwritten (which would delete every account).
-- **Passwords: bcrypt, cost 12** (from demo-framework). Login with an unknown name takes as
+- **Passwords: bcrypt, cost 12** (from demo-framework; package changed in Step 41). Login with an unknown name takes as
   long as a wrong password, and both return the same `INVALID_CREDENTIALS`, so nobody can
   find out which accounts exist.
 - **Login token: one signed JWT, valid 7 days** (`JWT_SECRET`, `JWT_TTL`). Checked by its
@@ -422,7 +422,7 @@ connect, then move accounts and finished games into them).
 
 The migration was run by the user (tables created). Then:
 
-- **`src/db/client.ts`**: one `pg` pool (`DB_POOL_MAX`, default 10; idle connections closed
+- **`src/db/client.ts`**: one `pg` pool (at most 10 connections; idle connections closed
   after 30 s; 10 s to connect or fail) + Drizzle. An `error` listener on the pool keeps a
   connection closed by Neon (e.g. scaling to zero) from crashing the process.
 - **The server refuses to start without `DATABASE_URL`**, and checks the connection
@@ -854,24 +854,554 @@ live in the database. The lobby no longer lists finished games; a Past games pag
   memory, every restart invalidates their tokens) and the `rematch_of` fallback (covers a
   save that fails today).
 
+## Step 34 — `game/` review
+
+- **No logic changes needed:** chess rules, the clock arithmetic and game ids are correct.
+- **Comment fixed (`game-id.ts`):** the id alphabet has 56 characters, not 55 (56^8 ≈ 97
+  trillion ids, not 83 trillion).
+- **`toGameView` reads `disconnectDeadline` directly** (no `?.`/`undefined` handling): every
+  game has it. The optional access existed only because two clock tests built games without
+  the field; those test games now include it, and a test now checks `disconnectMsLeft`.
+
+## Step 35 — Sessions in an httpOnly cookie (users and guests)
+
+- **Decision (user's call, option B):** the token moves from the response body +
+  `Authorization: Bearer` header (kept in the browser's localStorage/sessionStorage) to an
+  **httpOnly cookie `qc_session`**, for users **and** guests. Why: any script on the page could
+  read localStorage, so an XSS bug could copy a 7-day login token and use it elsewhere; an
+  httpOnly cookie can't be read by scripts.
+- _Alternative A (not chosen):_ cookie for users only, guests keep a per-tab token. Kept "a
+  different guest in each tab" (playing yourself in two tabs), but two sign-in mechanisms.
+  Accepted cost of B: one player per browser; testing alone needs a private window or a
+  second browser.
+- **Cookie** (`lib/auth/session-cookies.ts`): `HttpOnly; SameSite=Lax; Path=/`, `Secure` in
+  production. Users: `Max-Age` = `JWT_TTL`. Guests: a browser-session cookie (the server forgets
+  guests on restart anyway). Host-only (no `Domain`), so only the API's own host gets it.
+- **Endpoints:** signup/login/`POST /guests` set it and return no token; new `POST /auth/logout`
+  (204) clears it (only the server can remove an httpOnly cookie). `requirePlayer` reads it;
+  the Bearer header is no longer read.
+- **CSRF** (the browser now attaches the token by itself): `SameSite=Lax` stops other sites,
+  but other subdomains of the same site count as "same site". So one rule
+  (`lib/auth/allowed-origins.ts`) checks the `Origin` header: the backend's own origin, or one
+  in `CORS_ORIGINS` (dev with it unset: any). Used by CORS (now `credentials: true`), by
+  `checkOrigin` on POST/DELETE (403 `FORBIDDEN_ORIGIN`) and by the WebSocket server on every
+  connection request (HTTP 403), since CORS doesn't cover WebSockets. No `Origin` header (curl,
+  scripts) passes: such clients have no browser cookie to misuse. `CORS_ORIGINS=*` is refused
+  in production.
+  _Alternative:_ CSRF tokens. More moving parts; the Origin check is enough because every
+  browser sends `Origin` on POST/DELETE and WebSocket requests.
+- **WebSocket:** the player comes from the cookie on the connection request; the `auth`
+  message, the 5-second auth timeout and close code 4408 are gone. The server sends
+  `authenticated` or closes with 4401. A message before `authenticated` gets an
+  `error NOT_AUTHENTICATED` (no longer a close: closing with 4401 would make the client log out).
+  `ALREADY_AUTHENTICATED` is gone.
+- **Logs:** a field named `cookie` is now redacted, like `authorization`.
+- New dependency: `cookie` (parses the Cookie header, also on the WebSocket request where
+  Express isn't involved).
+- **Verified live** (port 3099, guests only): 20 checks via script (cookie attributes, 401s,
+  Bearer ignored, preflight with credentials, 403 from another origin over HTTP and WebSocket,
+  4401 without a cookie, moves, logout expires the cookie), and in the browser with the
+  frontend on another origin (`localhost:5174` → `localhost:3099`): guest, reload keeps the
+  session, `document.cookie` empty, game against a scripted second guest (e4 e5), logout.
+- **Tests not updated yet** (after the user's approval): the integration tests still send
+  Bearer headers and the `auth` message.
+
+## Step 36 — Access token + refresh token
+
+- **Decision (user's design):** login gives two JWTs in httpOnly cookies, replacing the single
+  7-day JWT. **Access token** (15 min): user id + username, so a request needs no database call
+  for authentication. **Refresh token** (7 days): user id + a random 4-character id, recorded
+  in the new `refresh_tokens` table.
+- **Renewal through one separate request.** Access token expired → `401 TOKEN_EXPIRED`; the page
+  calls `POST /auth/refresh` (204, two new cookies, 7 more days) and repeats what failed. The
+  user notices nothing. Standard practice, chosen because the app will be deployed.
+- **One row per device (user's choice).** _Alternative:_ one refresh token shared by all the
+  user's devices; then logging out of the browser would log out the phone.
+- **New id on every renewal, and the old refresh token stops working at once.** One click can
+  send several requests (Past games: `/me/stats` and `/me/past-games`); all get `TOKEN_EXPIRED`,
+  but the page renews once for all of them, so no request ever carries a replaced token.
+  _Tried and removed on the way here:_ renewing inside `requirePlayer`, where the second request
+  arrives with the replaced token: (a) accept the previous id for 30 seconds (extra columns),
+  (b) an error asking to reload the page (poor for real users). Also removed: ending the login
+  when an old token comes back (anyone with old stolen tokens could log out all those users).
+  Accepted: if a thief renews a stolen token first, the thief keeps the login and the user must
+  log in again on that device.
+- **The table's key is user id + 4-character id.** So few characters are fine: the token is
+  signed, so nobody can try out ids, and the id only has to differ among one user's logins.
+- **WebSocket:** expired access token → closed with 4409; the page renews and reconnects.
+- **Guests unchanged**, in their own cookie `qc_guest`. Logging in, signing up or becoming a guest replaces the browser's cookies; a login that was
+  still open there just expires.
+- **Usernames may contain special characters** (`dan@1`, `dan!1`; no spaces), but not be a
+  complete email address: someone could take another person's. Login uses the same email regex
+  to decide between email and username; text that can be neither → 400 without a lookup.
+- _Considered and dropped:_ random tokens checked in the database on every request (a lookup
+  per request); a 30-day JWT without any table (can't be ended by logout).
+- **Verified live** with in-memory storage and a 5-second access token: 23 backend checks by
+  script, and in the browser: Past games after the token expired (several requests, one
+  renewal, all succeed), three pages opened at once, the game's WebSocket reconnecting. The
+  migration `0002_create_refresh_tokens` was applied to Neon on 2026-12-11; the
+  SQL itself has not been exercised there yet. Tests not
+  updated yet.
+
+## Step 37 — Guests are deleted; smaller clean-ups
+
+- **Guests leave memory (user's idea):** logout deletes the guest; a guest not active for 24
+  hours is deleted by the 5-minute clean-up timer (most guests just close the browser, which the
+  server never hears about).
+- **`guestsById` removed:** only `GET /me` used it, for `createdAt`. A guest is now
+  `{ guestId, name }`.
+- **Renewal is one database call:** an `UPDATE` of the row joined with `users`, returning the
+  username (was: find the user, then update).
+- **Expired refresh token rows** are deleted at login only (a new user has none).
+- **Clearer names** (user's request), e.g. `issueTokens` / `renewTokens` / `deleteRefreshToken`,
+  `decodedToken`, `signupSchema` / `loginSchema`. `common.validators.ts` deleted (only a test
+  used it).
+
+## Step 38 — Logs are also saved in the database
+
+- **Table `logs` (user's design):** `id` + one JSON column, `details`:
+  `{ time, level, service, message, context: {…}, data: {…} }`. `context` holds what is known at
+  that moment about who and what: `requestId`, `userId` / `guestId`, `username`, `gameId`.
+  _(The time moved to its own column, `logged_at`, in Step 51.)_
+- **Built on the existing logger:** every entry of level info and above is printed as before and
+  saved too, so it is also redacted (passwords, tokens) the same way. `requirePlayer`, login and
+  signup put the player in the request context; every later entry of that request gets it.
+- **Saved together every 2 seconds**, so a request never waits for its logs; at shutdown and in
+  a crash what is left is saved first. Database down: those entries are only in the console.
+  _Alternative:_ one insert per entry — simpler, but a database call for every entry.
+- `module` in log entries is now `service`. New entries: user signed up, user logged in, game
+  created, game joined.
+- Migration `0003_create_logs`: applied to Neon on 2026-12-11.
+
+## Step 39 — Admin dashboard for the logs
+
+- **A page served by the backend at `/admin`** (`public/admin/`): numbers, charts, most frequent
+  problems, endpoints, services, and the searchable list of entries. Plain HTML/CSS/JavaScript,
+  no new packages, no build step. _Alternatives:_ in the game's frontend — would ship admin
+  code to every player; Grafana — ready-made, but one more thing to host, secure and learn.
+- **Who may see it:** first users listed in `ADMIN_USERNAMES`; replaced the same day, see Step 40.
+- **Two endpoints:** `GET /admin/logs` (entries, by page) and `GET /admin/logs/summary`
+  (everything else, counted in SQL). All filters apply to both.
+- **Refreshing every 10 seconds is off by default:** constant queries would keep Neon awake.
+- **The dashboard's own successful requests are not saved** (level debug, like `/health`).
+- **Verified:** the SQL on the real `logs` table (read-only); the page with made-up logs.
+
+## Step 40 — Admin accounts
+
+- **Table `admin_users` (user's idea)**, separate from `users`: an admin can't play, a player
+  can't open the dashboard. Migration `0004_create_admin_users`, applied to Neon on 2026-12-11.
+- **Own login:** `POST /admin/login` sets the cookie `qc_admin` (8 hours, sent only to `/admin`),
+  so one browser can be logged in to the game and the dashboard at once. No renewal: simpler,
+  and an admin logs in once a day. The admin is looked up on every request, so deleting the row
+  ends the access at once.
+- **Admins are created with a command** (`npm run admin:create`), not on a page: nobody can sign
+  up as an admin.
+- **Verified in the browser** on the real database: a full game between two guests (33 moves,
+  checkmate), a failed login, a wrong game id, then the dashboard with the admin account.
+- `ADMIN_USERNAMES` is gone.
+- **New log entry `game ended`** (however it ends), with only the game id: winner, reason and
+  moves are in the `games` and `moves` tables (user's choice).
+
+## Step 41 — Native bcrypt
+
+- **`bcrypt` replaces `bcryptjs`:** the pure-JavaScript package hashed on the thread that runs the
+  games (10 hashes at once: ~3 s, games frozen for up to 1 s). The native one uses other threads:
+  0.6 s, longest freeze 0.02 s. Same hash format, so existing passwords keep working.
+- _Alternative:_ argon2 — newer and stronger, but every existing hash would stop working.
+- **Deploying:** native code is per operating system: run `npm ci` on the server, never copy
+  `node_modules` from Windows.
+
+## Step 42 — `TRUST_PROXY` removed
+
+- **The setting is gone** (user's choice: no code they aren't confident with). Behind nginx the logs
+  show nginx's IP for every request; nothing else used it.
+
+## Step 43 — `DB_POOL_MAX` removed
+
+- **The pool uses `pg`'s own default, 10 connections** (user's choice): the same number as before.
+
+## Step 44 — Same code everywhere: required settings, no NODE_ENV
+
+User's choice: the code must not behave differently on a developer's machine; only the values
+in .env differ. Before, NODE_ENV (default development) switched on a public dummy JWT_SECRET,
+"any website may call", non-Secure cookies and debug logs, so forgetting it in production
+would have quietly run all four.
+
+- **Every setting is required, no defaults** (HOST, PORT, CORS_ORIGINS, DATABASE_URL, JWT_SECRET,
+  ACCESS_TOKEN_TTL, REFRESH_TOKEN_TTL). Missing or blank → the server doesn't start, naming it.
+  Only .env is read (.env.local is gone). _Alternative:_ keep harmless defaults (PORT 3000) —
+  rejected, so production can't depend on a value nobody set.
+- **NODE_ENV is gone from the code.** Tests set every variable in tests/setup-env.ts; dotenv
+  never replaces a set value, so .env can't reach them.
+- **CORS_ORIGINS:** a list of exact origins (checked to be scheme + host + port), no `*`. Changing
+  requests and WebSocket connections need an allowed Origin; **no Origin is now refused** (before:
+  allowed, for curl and future apps; user: nothing that isn't needed now). The backend's own pages
+  (dashboard) stay allowed. GET needs no Origin (uptime checks).
+- **Cookies always Secure** (browsers accept it on http://localhost). Safari and phones on the
+  local network may not: not needed now.
+- **Logs: one format (JSON), no levels to switch off.** LOG_LEVEL, LOG_FORMAT, the colored format
+  and the trace/debug methods are removed. Successful /health and /admin requests are not logged
+  at all (they were debug). Tests silence the console in their setup.
+- **Tests:** tests/support/request.ts sends the frontend Origin with every request; new tests for
+  the origin rule and the required settings. The same 26 tests still fail (old login design, not yet updated).
+- The local .env had the old public dummy JWT_SECRET: replaced by a random one (local logins end).
+
 ---
+
+## Step 45 — Review fixes: no ids to browsers, 72-byte passwords, saves at shutdown, live numbers
+
+- **No ids are sent to browsers.** Player objects in games, "current games" and the WebSocket
+  `authenticated` message are now `{ name, kind }` (`PlayerView`); `user.id` and `guestId` are
+  gone from sign-up, login, `POST /guests` and `GET /me`. The frontend never used them (it knows
+  its side from `yourColor`). `toGameView` lists every field instead of copying the internal
+  game, so a field added later is not sent by accident. _Why:_ the public `GET /games/:id` showed
+  account ids to anyone with a link. _Alternative:_ keep `playerId` and only leave out account
+  ids: rejected, nothing needs either.
+- **Passwords: at most 72 bytes** (bcrypt ignores the rest; 72 letters, digits or symbols,
+  fewer for other alphabets). Was 200 characters, so two long passwords with the same start
+  were the same password. Also applies to `admin:create`.
+- **Shutdown waits for finished games still being saved** (`waitForGameSaves`, before the
+  logs are saved and the database closed). Measured with a 1.5 s save: shutdown waited for it.
+  A failed save is still not retried (open item).
+- **One login check for players and admins** (`checkLoginPassword` in `lib/auth/password.ts`):
+  same time for "no such account" and "wrong password", one `INVALID_CREDENTIALS` error.
+  Players are now looked up like admins, with one query on username OR email
+  (`findUserByLogin`), so the auth service no longer imports `isEmail` from the validators.
+  Sign-up reuses the repository's `usernameTaken()` / `emailTaken()` errors.
+- **Admin dashboard: "Right now"** (`GET /admin/live`, refreshed with the logs): games being
+  played and waiting, players with a game open (users and guests; the browser connects only on
+  the game page, so it is not "everyone on the site"), guests in memory, games started and
+  finished since the server started. All from memory, no database query. _Alternative:_ games
+  finished and sign-ups today from the database: rejected for now, the `games` table has no
+  guest-vs-guest games, and sign-ups are already in the logs.
+- **Comments cleaned:** outdated ones (users "JSON file", "taken from demo-framework", "under a
+  millisecond" replay, "taken back" moves, fixed 15 min / 7 days), ones about possible future
+  changes (switching logger or chess library, mobile apps, future CLI), and ones that repeat the
+  code. `TooManyRequestsError` removed (unused; the rate limiter is parked).
+- **README:** systemd needs `WorkingDirectory=` (`.env` is read from the start folder).
+- `users.updated_at` was already set by Drizzle on every update (`$onUpdate`); kept for the
+  profile page.
+- Tests: two games-service tests now expect `{ name, kind }`. Suite unchanged otherwise: 26 old
+  failures (cookie migration), 214 passing of 240.
+
+## Step 46 — Guest play removed and shelved
+
+**Only accounts play for now.** Everything guest-related was removed from the code, the tests
+and the docs; the design of guests (one game per guest, presence, two tabs, cleanup timers)
+needs more decisions, and guests will come back later as one finished enhancement instead of a
+half-built module. _Alternatives:_ keep the current guests while redesigning — rejected: the
+user does not want a half-designed module in the product.
+
+**The removed pieces are kept in `_shelved/guest-module/`** (git-ignored; never committed or
+pushed). `originals/` holds every changed or deleted file as it was before (same paths as in
+the project), and `NOTES.md` lists what was removed and what to bring back. The frontend has its
+own `_shelved/guest-module/`. ESLint and Prettier skip the folder; `tsc` and Jest only read
+`src/` and `tests/`.
+
+What changed:
+
+- **Removed:** `POST /guests` (route, controller, `guests.service.ts`), the `qc_guest` cookie,
+  guest logout, the 24-hour guest cleanup, the admin's guest numbers, `guestId` in log context,
+  and `403 ACCOUNT_REQUIRED` (every caller is an account now).
+- **`Player` is `{ playerId, name }`, `PlayerView` is `{ name }`**: `kind` only told guests and
+  users apart. The admin's live numbers count `{ players, connections }`.
+- **`GET /me` returns `{ user }`**, the same shape as sign-up and login.
+- **Every finished game is saved with all its moves** (both players have accounts).
+  `hasMoves` is gone from past-games summaries (it was always true).
+- **Database:** migration `0005_remove_player_kind.sql` drops `games.white_kind`,
+  `games.black_kind` and the `player_kind` enum. Applied on the new database (Step 48).
+  `white_user_id` / `black_user_id` stay nullable: if an account is ever deleted, its games
+  stay for the opponent (`ON DELETE SET NULL`).
+- **Tests:** a helper `tests/support/players.ts` makes a logged-in player (an in-memory account
+  and its access-token cookie, no bcrypt). The HTTP and WebSocket tests now use cookies, which
+  also fixed the 26 tests broken since the cookie change (Step 35): 283 of 283 pass.
+
+## Step 47 — Waiting games: removed when the creator is away; one cleanup every 4 hours
+
+**A waiting game is removed when its creator has had no connection to it for 60 s**
+(`CREATOR_AWAY_TIMEOUT_MS`): tab closed, page left, network lost. Before, it stayed joinable for
+up to ~35 minutes after the creator had gone, and someone opening the link started a game
+against nobody. _Alternatives:_ 2 minutes (more room for phones that drop the connection in
+the background) — chosen: 60 s, the same as the in-game away rule.
+
+- **How:** a new field `creatorAwayDeadline` on the game (server only; not in `GameView`, since
+  nobody else sees a waiting game's presence). It is set at creation (the creator counts as away
+  until their page connects), cleared when their page enters the game, set again when the last
+  connection leaves (`syncPresence`, called by the WebSocket layer as for active games).
+- **The game's one timer** (`gameTimers`) now also covers waiting games: it fires at the
+  creator's deadline and removes the game. `getGame` checks the deadline too, so a game is never
+  found a moment after its time ran out (timers can fire slightly late).
+- **Joining ends the rule** (`creatorAwayDeadline` → null); from then on the in-game away rule
+  applies. A rematch starts active, so it never has one.
+- Nobody is told when a waiting game is removed: its creator is gone, and nobody else can enter
+  a waiting game. Its link then answers `404 GAME_NOT_FOUND`.
+
+**One cleanup, every 4 hours** (was every 5 minutes). It removes games still waiting 4 hours
+after creation (`WAITING_GAME_TTL_MS`, was 30 minutes), only as a safety net: abandoned games
+are removed within a minute by the rule above, and active games end by themselves (clocks and
+away rules). The guest deletion will run in the same cleanup (shelved, Step 46). A creator who
+keeps the page open longer than 4 hours loses the game; accepted.
+_Alternatives:_ an age check on joining (refuse waiting games older than 30 minutes) — not
+needed now that abandoned games go within a minute.
+
+**Not covered yet (frontend):** the game page stays connected while waiting even when hidden
+(minimised, another tab), so only closing or leaving the page counts as away. Closing the
+connection while hidden is frontend work (backend first).
+
+Checked live on port 3099 with in-memory data: never connected → removed at 60 s; connected for
+75 s → kept, then removed 60 s after the page closed; a reconnect after 30 s keeps it; a join
+after 30 s makes it active and it stays.
+
+## Step 48 — New database in Singapore; IPv6 first on the home network
+
+**The database moved to a new, empty Neon project in Singapore (`ap-southeast-1`)**, the
+closest Neon region to India; the Ohio one is no longer used. All six migrations (0000–0005)
+were run on it in order, so it has today's schema (no `*_kind` columns). The user ran the
+migration and the checks (database and git commands are the user's from now on).
+_Alternatives:_ squash the migrations into one initial file — not chosen: kept the history.
+
+**Why the old one failed:** not the database. The home ISP drops IPv4 connections to AWS
+(verified: the same IPv4 address worked over a mobile hotspot), while IPv6 works. Node also gives
+each address only 250 ms by default, and Ohio was ~300 ms away.
+
+**Local fix, outside the code:** `NODE_OPTIONS=--dns-result-order=ipv6first` in the terminal
+before `npm run dev` and the `db:*` / `admin:create` commands (README, Quick start). Production on
+EC2 doesn't need it, so the code stays the same everywhere.
+
+## Step 49 — Review before the push
+
+A full read-through of `src/`, the config files and the docs before committing Steps 35–48.
+
+- **Tests for Step 47** (unit, fake timers): never connected → removed at 60 s; connected →
+  kept however long; leaving starts the minute and coming back cancels it; reporting "away"
+  again doesn't restart it; a passed deadline counts before the timer runs; joining ends the
+  rule; a rematch has no away minute. 290 tests.
+- **Fix:** "your current games" (`GET /me/games`) could still list a waiting game whose creator
+  minute had just run out (timer not yet run); it now removes and skips it, like `getGame`.
+- **Comments brought up to date:** "requires a login token" → "logged in" (cookies since Step
+  35), the WebSocket close codes (TOKEN_EXPIRED), the creator-away rule in `protocol.ts`, moves
+  are always saved, why `create-admin.ts` reads `ADMIN_PASSWORD` directly.
+- **README:** creating an admin on the server uses `node dist/scripts/create-admin.js` (`tsx`
+  is a dev dependency).
+- **Removed the DEV-ONLY block** in `src/db/client.ts` (2 s per address for the database
+  connection, user's call). It was added for the Ohio database (~300 ms, over Node's 250 ms per
+  address). With the Singapore database and IPv6 first on the home network, the working address
+  is tried first and answers well within 250 ms, so it no longer did anything. No DEV-ONLY code
+  is left.
+- **Shorter "game not found" text in the frontend** (user's call): "No live game with this ID."
+  instead of a paragraph about rematch windows and cleanups (which also still said 30 minutes).
+
+## Step 50 — Redundant code after the database and guest changes
+
+A second review, done one item at a time.
+
+- **One login check for HTTP and the WebSocket:** `authenticatePlayer(tokens)` in
+  `players.service.ts` returns the player or the problem (`MISSING_TOKEN`, `TOKEN_EXPIRED`,
+  `INVALID_TOKEN`), with one message per problem. `requirePlayer` turns it into a 401, the
+  WebSocket into a close code (4409 for `TOKEN_EXPIRED`, 4401 otherwise). Before, both had the
+  same three-way check written out (`findPlayer` + their own branches). Same behaviour.
+- **Removed `NewUserRow`** (unused; the users repository has its own `NewUser`).
+- **Clearer names for what a valid token says** (user's call): `claims` → `tokenUser` for the
+  access token (user id + username: it is a user), and `claims` / `decodedToken` → `tokenKey`
+  for the refresh token (user id + token id: it names one login row, like `RefreshTokenKey`).
+  _Alternatives:_ `verifiedPayload`, `decodedToken`, `payload` — rejected as less meaningful;
+  `tokenUser` for refresh tokens too — rejected: it holds no username, and `tokenUser.tokenId`
+  reads like a property of the user. `createRefreshToken` now unpacks its argument in the
+  parameter list, like `createAccessToken`.
+- **One pattern for swappable repositories** (user's call): a getter. Callers write
+  `getUsersRepository().findUserById(id)`, `getGamesRepository().statsOf(userId)`,
+  `getRefreshTokensRepository().insert(…)`; tests still swap with `set…Repository`. Before,
+  users and games exported one forwarding function per method (each method written three
+  times: interface, Postgres object, forwarding line; a new method without its line couldn't be
+  called), and refresh tokens already had a getter, named without a verb
+  (`refreshTokensRepository()`). _Alternative:_ forwarding functions everywhere — callers read
+  a little shorter, but it is the duplication being removed.
+- **Admin accounts stay separate from players** (user's call, as in Step 40). _Alternative:_ an
+  `is_admin` flag on `users` with one login — less code, but a stolen player session would also
+  open the dashboard. `findAdmin(token)` remains the one admin check (`requireAdmin` uses it).
+- **Admin tests** (`tests/integration/http/admin.test.ts`, 16): the admin-users repository is
+  now swappable too (same getter pattern), with an in-memory version. Covered: login by
+  username or email, the cookie's attributes (`HttpOnly`, `Secure`, `SameSite=Strict`,
+  `Path=/admin`, 8 hours), the same 401 for a wrong password and an unknown admin, a player's
+  password not working there, all three protected routes without a cookie, `/admin/live` with
+  one, logout, an admin deleted after logging in, a fake or changed token, and that a player
+  token is never an admin token and the reverse. Those last tests put a real admin's (or
+  player's) id in the wrong kind of token, so only the token kind can refuse it: checked by
+  removing the kind check, which makes them fail. 306 tests.
+- **Function names start with a verb** (the project rule), for the lookups (user's call):
+  `get…` for values (`getColorOf`, `getStatsOf`, `getRemainingMs`, `getClockView`,
+  `getOppositeColor`, `getActiveGameOf`, `getPlayerLogFields`, `getPresentPlayers`, …),
+  `create…` / `generate…` for new things (`createClock`, `generateUniqueGameId`,
+  `createUsernameTakenError`, `createEmailTakenError`), `find…` for a search that may find
+  nothing (`findPgError`), `build…` for SQL pieces and response shapes (`buildPlayedByCondition`,
+  `buildColorOfUser`, `buildResultCondition`, `buildFiltersCondition`, `buildResponseTime`,
+  `buildPastGameSummary`), `is…` for yes/no (`isOpponentPresent`). Kept: the Express middleware
+  names (`notFound`, `requestContext`, `requestLogger`), the usual Express style.
+- **The conversions** (data changing shape where it leaves or enters a part of the app), user's
+  call after going through where each is used: `build…` for shapes sent out (`buildGameView`,
+  `buildClockView`, `buildPlayerView`, `buildPublicUser`, `buildErrorResponse`,
+  `buildLogDetails`), `parseTtlMs` for reading `"15m"` from `.env`, `parseChessJsColor` for
+  chess.js's `'w'`/`'b'`. Also `endingAfterMove` → `getEndingAfterMove` (missed earlier).
+  _Alternatives:_ keep `to…` (a common convention); one shared function for all of them —
+  rejected: only two remove fields, the others compute times, regroup, parse or translate; and
+  for the two that remove fields, listing the fields to KEEP means a new column (e.g. a password
+  reset token) is never sent to browsers by accident, which a shared "remove these" helper would.
+- **One type for "user id + token id"** (user's call): `RefreshTokenClaims` (tokens.ts) and
+  `RefreshTokenKey` (refresh-tokens repository) were the same pair under two names: what a
+  refresh token holds IS the key of its login row. Kept `RefreshTokenKey`, now in
+  `lib/auth/tokens.ts`; the repository and the test support import it from there.
+- **Removed `toAppError`:** its only caller (`convertToAppError` in the error handler) already
+  returns AppErrors unchanged first, so it was one line of real work; that line
+  (`new InternalError(…, { cause })`) is now in the error handler. Its unit tests went with it;
+  the case they alone covered (throwing a string, a number, a plain object → generic 500) is now
+  tested through the real error handler (`app.test.ts`). That showed an Express behaviour the
+  unit test couldn't: a thrown `null` or `undefined` is taken as "no error" and ends as 404
+  `ROUTE_NOT_FOUND`. Nothing in the app throws them, so it is only noted. 302 tests.
+- **Logs: not tested for now.** The repository is pure SQL (needs a real test database); the
+  saving and the dashboard's time arithmetic could get unit tests later.
+
+## Step 51 — Log time in its own column, `logged_at`
+
+- **The time of a log entry is a real column, `logs.logged_at`** (timestamp with time zone,
+  required), with an index (`logs_logged_at_idx`); it is no longer inside the JSON (user's
+  call). Every dashboard query picks a time range: Postgres now finds those rows through the
+  index instead of reading the whole table and the JSON of every row. _Alternatives:_ keep the
+  time only in the JSON — no index possible on it without an expression index, and every
+  comparison parses text; keep it in both places — the same value twice, which can disagree.
+- **Code:** the logger hands over `{ loggedAt, details }` (`LogEntry`); `LogDetails` has no
+  `time` any more. The repository filters, groups and sorts on `logged_at`; the dashboard page
+  reads `loggedAt`.
+- **Existing rows deleted, not filled** (user's call). First plan: make the column nullable,
+  copy each row's `details.time` into it with a temporary script, then make it required in a
+  second migration. Dropped: new logs are written quickly enough to check anything again, so
+  two migrations and a fill script weren't worth it. Done instead: a temporary script deleted
+  the 74 old rows through the app's database code, then migration `0006_add_logs_logged_at`
+  (required column + index) was applied; script and repository function then removed.
+- **Rule: migration files are only written by drizzle-kit** (user's rule). A first attempt added
+  an `UPDATE` to the generated SQL by hand; reverted. Data changes a migration needs are done by
+  a temporary script before it, not by editing `drizzle/` or querying the database by hand.
+- **Verified:** Neon shows the column; drizzle-kit reports no schema changes left; the running
+  server saves new entries and the dashboard shows them with their times.
+- **Tests for what the logger hands over for saving** (`onEntry`, user approved): every level;
+  `loggedAt` equals the printed time; no time inside the JSON; `reqId` → `context.requestId`,
+  `userId`/`username`/`gameId` under `context`, the rest under `data`; service `'app'` when none;
+  secrets hidden and errors expanded; `\u0000` removed; a field that can't become JSON still
+  leaves the message; a saved entry doesn't change when the logged object changes later. The
+  saving itself (batching, database) and the dashboard maths are still untested. 310 tests.
+- **`npm run db:check` removed** (user's call): `drizzle-kit check` finds clashing migration
+  files, e.g. two branches each generating the same number. One person on one branch, and
+  `generate` reporting "No schema changes" already confirms schema and migrations agree.
+- **Note:** on PowerShell, `npm run db:generate -- --name x` loses the `--`; use
+  `npx drizzle-kit generate --name=x`.
+
+## Step 52 — Shorter code where it was written twice
+
+- **`startGame(game, now)`** (games.service): joining and a rematch both did the same 6 steps
+  (active, `startedAt`, first-move deadline, no creator-away deadline, timer, counter). One
+  function, so a new step can't be added to one and forgotten in the other.
+- **`findGame(gameId)`** returns `undefined` instead of throwing; `getGame` uses it and throws 404. The WebSocket layer used `try { getGame } catch { return }` twice just to ask whether a
+  game still exists; it now calls `findGame`.
+- **`verifyPlayerInGame`** (was `getPlayerGameOf`, user's name; the siblings follow:
+  `verifyPlayerInActiveGame`, `verifyPlayerInFinishedGame`). The name says what it does: check
+  the player is in the game, then return the game and their color. _Rejected names:_
+  `getGameAsPlayer`, `getGameAndColor`, `getPlayerSeat`, `requirePlayerInGame`. Now exported:
+  the WebSocket `enter_game` used its own copy of the same 404/403 check.
+- **Database check: `pool.query('select 1')`** (db/client.ts). It borrows a connection and gives
+  it back itself, which the code did by hand (`connect`, `try`, `finally release`). The pool and
+  Drizzle are now created at the top of the file: `createDatabase()` was called only once.
+- **`buildFieldIssues(error, wholeInputName)`** (lib/errors): turns zod's problems into
+  `{ path, message }`. The HTTP error handler (`'body'`) and the WebSocket message check
+  (`'message'`) each had a copy.
+- **`findUser(condition)`** (users repository, user picked the name): the four lookups (by id,
+  username, email, login) differ only in the condition; each is now one line. _Rejected:_
+  `getUser` — it can find nothing (the project uses `find…` for that), and auth.service already
+  has a `getUser` that throws 401.
+- **`startSession(user, logMessage)`** (auth.service): signup and login ended with the same four
+  lines (tokens, request player, log, result).
+- _Left as they are:_ the explicit `switch` in `runGameAction`, the full field list in
+  `buildGameView` (new fields never reach browsers by accident), the error classes, the env
+  schema and the clock functions: already short and plain. 310 tests.
+- **Verified on the running server** (the tests don't reach the database): startup connects
+  through the new check; login and signup work through `findUser`.
+
+## Step 53 — `HOST` setting removed
+
+- **The server listens on all of the machine's addresses** (`server.listen(PORT)`, as in the
+  user's earlier projects; user's call). `HOST` chose the address: `0.0.0.0` (all) locally,
+  `127.0.0.1` (this machine only) on EC2, so only nginx could reach Node.
+- **What protects port 3000 on EC2 now:** only the AWS security group, which must keep 3000
+  closed (open only 80/443, and 22 for SSH). If 3000 were opened by mistake, Node would be
+  reachable directly over plain http, without nginx. _Alternative:_ keep `HOST` — one line in
+  `.env`, and Node refuses outside connections even if the security group is wrong.
+- `.env.example`, README and the test settings updated. The real `.env` files keep working with
+  a leftover `HOST=` line (unknown variables are ignored); delete it there. 309 tests (the
+  "HOST missing" case went with it).
+
+## Step 54 — A limit on live games (`MAX_LIVE_GAMES`)
+
+- **Why:** the user sets how many games one server holds, to match the EC2 machine's size, and
+  changes it in `.env` only. Required, a whole number ≥ 1, no default (same code everywhere).
+- **What counts** (user's call): every game in memory — waiting, being played, and finished ones
+  still in their rematch window (until it ends or a player leaves the page). _First plan:_ only
+  waiting + active, with rematches skipping the check — rejected by the user: with several games
+  ending at once and others creating games during the rematch minute, every accepted rematch
+  would add one more over the limit (5 rematches → 5 over). Counting the finished game keeps its
+  slot for the rematch, so the limit holds; the cost is a slot held up to 1 minute after a game
+  ends. _Other alternative:_ check rematches too — players who just finished could lose their
+  slot to someone else.
+- **At the limit** (user's choices): `POST /games` → `503 TOO_MANY_LIVE_GAMES`, "Too many live
+  games are being played. Wait for some time to start a new game." (503: the server is at
+  capacity, not the client's fault; _alternatives_ 429, 409). A `warn` log line ("game refused:
+  live game limit reached", with the count and the limit) shows on the dashboard how often it
+  happens. Joining a waiting game is never refused (it creates nothing).
+- **Code:** `createGame` checks `games.size` and then calls the new private `addWaitingGame`
+  (the old body, unchanged); `startRematch` calls `addWaitingGame` directly. New error class
+  `ServiceUnavailableError` (503).
+- **A rematch removes the finished game at once** (user's call). Before, it stayed in memory
+  until the players left its page (seconds), so the map briefly held both. Now `startRematch`
+  calls `closeFinishedGame` right away: one last update carries `nextGameId` and
+  `closed: true`, and the two never count twice. The frontend already handles that update (it
+  switches to the new game on `nextGameId`, which it checks before `closed`). _Cost:_ a late
+  second "Rematch" click now gets `GAME_NOT_FOUND` instead of the game unchanged; the two
+  "harmless once the new game exists" lines were removed, and their test now expects 404. `/admin/live` has `maxLiveGames`; the dashboard shows
+  "Live games: N of M allowed".
+- **No test-only code** in the service (user's call: a `setMaxLiveGames` for tests was
+  rejected). Tests use `MAX_LIVE_GAMES: '10'` from `tests/setup-env.ts` (user: 10 is enough; no
+  test has more than 4 games in memory at once). Two existing tests changed: the past-games
+  paging test now closes each finished game (as players leaving would) — its 21 finished games
+  would otherwise hold 21 slots; the `/admin/live` shape includes `maxLiveGames`. 310 tests.
+- **Verified live** (port 3099, in memory, limit 2): two games fill it; a third → 503 with the
+  message and the `warn` line; joining works at the limit; cancelling frees a slot; a finished
+  game holds its slot (creating → 503); a rematch at the limit starts and the finished game is
+  gone at the same moment (count unchanged); creating is still refused.
+- Tests for the feature itself: after the user approves.
 
 ## Open items (known gaps)
 
+- **Guest play is shelved** (Step 46): to be redesigned and rebuilt from `_shelved/guest-module/`.
+- **Frontend bug:** a move made while disconnected is not sent, but stays on the board after
+  reconnecting, until the page is reloaded (`pending` in `GamePage.tsx`).
+- **No index for the log level** (Step 51, user's call to wait). A plain index on the level
+  would barely help: only four values, mostly `info`, most dashboard queries count all levels
+  at once, and the time index already narrows the rows. If the table grows and warnings/errors
+  over long ranges get slow, first check with `EXPLAIN ANALYZE`, then add a partial index on
+  `logged_at` covering only `warn`/`error`/`fatal` rows (small; works with the level still in
+  the JSON). Every index also slows each log insert a little.
+- **Saved logs are never deleted** and contain IP addresses (Step 38): decide how long to keep them.
 - **Active games are never removed from memory** while being played (they end by themselves
   through the clocks and the absence rules). Finished games leave after the rematch window
-  (Step 17); waiting ones after 30 minutes.
-- Guests are never removed from memory.
-- No limits on how many guests/games one client can create (no rate limiting).
+  (Step 17); waiting ones when the creator is away for 1 minute (Step 47).
+- No limits on how many games one client can create (no rate limiting).
 - No limit on repeated draw offers: a player can offer again right after a decline (annoying
   for the opponent, harmless otherwise).
 - Clock display ignores network delay (see step 5).
-- Login tokens can't be revoked: a stolen token works until it expires (7 days). Fix with
-  refresh tokens once the database exists.
-- No limit on login attempts (password guessing). demo-framework has a login rate limit to
-  bring over.
-- **A guest-vs-guest game is gone after its rematch window** (it is never saved): its link then
-  says "no live game".
+- An access token can't be cancelled: a copied one works until it expires (15 minutes), also
+  after logout (Step 36).
+- A thief who renews a stolen refresh token before the user does keeps that login for as long as
+  they use it; the user can't end it (no "log out everywhere"; Step 36, accepted).
+- If the answer with the renewed tokens never reaches the browser (network lost at that moment),
+  the user must log in again (Step 36).
+- No limit on login attempts (password guessing).
 - **Saving runs in the background**: in the few milliseconds between a game ending and its row
   being written, it is in neither list. Not visible in practice.
 - Past games are sorted by `ended_at` with no index on it; fine for now. With many games per

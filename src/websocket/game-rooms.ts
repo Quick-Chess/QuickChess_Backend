@@ -12,10 +12,8 @@ export interface Connection {
   /** Short id ("c1", "c2", …) that tells connections apart in the error logs. */
   id: string;
   socket: WebSocket;
-  /** Set once the auth message is accepted. */
+  /** Set once the session cookie has been checked ('authenticated' was sent). */
   player?: Player;
-  /** True while the token in the auth message is being checked. */
-  authenticating?: boolean;
   /** The game this connection entered, if any. */
   gameId?: string;
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */

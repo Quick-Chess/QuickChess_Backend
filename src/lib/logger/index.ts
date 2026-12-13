@@ -1,30 +1,25 @@
 /**
- * Logger composition point — the ONLY place that decides which implementation is used
- * and how it is configured. Everything else does:
- *
- *   import { logger } from '../lib/logger/index.js';
- *
- * To switch to pino/winston later: write an adapter that returns a `Logger`, change this file.
+ * The app's logger: the only place that creates it. Everything else imports `logger` from here.
  */
-import { env, isProduction, isTest } from '../../config/env.js';
-import { getRequestId } from '../request-context/index.js';
+import { getRequestContext } from '../request-context/index.js';
 import { createConsoleLogger } from './console-logger.js';
-import type { Logger } from './types.js';
+import type { LogEntry, Logger } from './types.js';
 
-function defaultLevel() {
-  if (isProduction) return 'info';
-  if (isTest) return 'warn'; // keep test output quiet, but still surface problems
-  return 'debug';
+let listener: ((entry: LogEntry) => void) | undefined;
+
+/** Pass every log entry on to `newListener` too (services/logs.service.ts saves them). */
+export function setLogListener(newListener: typeof listener): void {
+  listener = newListener;
 }
 
 export const logger: Logger = createConsoleLogger({
-  level: env.LOG_LEVEL ?? defaultLevel(),
-  format: env.LOG_FORMAT ?? (isProduction ? 'json' : 'pretty'),
-  // Inside a request, every log line automatically gets that request's id.
+  // Inside a request, every log line automatically gets that request's id, and the player's id
+  // and name once they are known.
   contextProvider: () => {
-    const reqId = getRequestId();
-    return reqId ? { reqId } : undefined;
+    const context = getRequestContext();
+    return context && { reqId: context.requestId, ...context.player };
   },
+  onEntry: (entry) => listener?.(entry),
 });
 
-export type { Logger, LogContext, LogLevel } from './types.js';
+export type { Logger, LogContext, LogDetails, LogEntry, LogLevel } from './types.js';

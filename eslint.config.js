@@ -5,7 +5,7 @@ import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'coverage/'] },
+  { ignores: ['dist/', 'node_modules/', 'coverage/', '_shelved/'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -27,10 +27,17 @@ export default tseslint.config(
     },
   },
 
-  // The console logger implementation is the one place allowed to touch console.
+  // The console logger is the one place allowed to touch console (and the test setup, which
+  // silences it).
   {
-    files: ['src/lib/logger/console-logger.ts'],
+    files: ['src/lib/logger/console-logger.ts', 'tests/setup-env.ts'],
     rules: { 'no-console': 'off' },
+  },
+
+  // The admin dashboard runs in the browser.
+  {
+    files: ['public/**/*.js'],
+    languageOptions: { globals: globals.browser },
   },
 
   // Must be last: turns off ESLint rules that would fight with Prettier.

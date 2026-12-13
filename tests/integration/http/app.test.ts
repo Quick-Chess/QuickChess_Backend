@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from '@jest/globals';
 import { Router } from 'express';
-import request from 'supertest';
+import supertest from 'supertest';
+import { request, TEST_ORIGIN } from '../../support/request.js';
 import { createApp } from '../../../src/app.js';
 import { NotFoundError } from '../../../src/lib/errors/index.js';
 
@@ -93,13 +94,45 @@ describe('default app', () => {
     expect(res.headers['x-content-type-options']).toBe('nosniff');
   });
 
-  it('allows cross-origin requests outside production (CORS_ORIGINS unset)', async () => {
-    const res = await request(app).get('/health').set('Origin', 'http://localhost:5173');
-    expect(res.headers['access-control-allow-origin']).toBe('http://localhost:5173');
+  describe('which pages may call the API (CORS_ORIGINS)', () => {
+    it('an origin in CORS_ORIGINS may read the answers', async () => {
+      const res = await request(app).get('/health');
+      expect(res.headers['access-control-allow-origin']).toBe(TEST_ORIGIN);
+    });
+
+    it('any other origin may not', async () => {
+      const res = await supertest(app).get('/health').set('Origin', 'https://evil.example');
+      expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    });
+
+    it('a request that changes something from another origin → 403 FORBIDDEN_ORIGIN', async () => {
+      const res = await supertest(app).post('/auth/logout').set('Origin', 'https://evil.example');
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
+    });
+
+    it('a request that changes something without an Origin → 403 FORBIDDEN_ORIGIN', async () => {
+      const res = await supertest(app).post('/auth/logout');
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
+    });
+
+    it('a page served by the backend itself is allowed (the admin dashboard)', async () => {
+      const res = await supertest(app)
+        .post('/admin/logout')
+        .set('Host', 'api.example.com')
+        .set('Origin', 'https://api.example.com');
+      expect(res.status).not.toBe(403);
+    });
+
+    it('reading without an Origin is allowed (e.g. an uptime check)', async () => {
+      const res = await supertest(app).get('/health');
+      expect(res.status).toBe(200);
+    });
   });
 
   it('lets browser JavaScript read X-Request-Id', async () => {
-    const res = await request(app).get('/health').set('Origin', 'http://localhost:5173');
+    const res = await request(app).get('/health');
     expect(res.headers['access-control-expose-headers']).toBe('X-Request-Id');
   });
 });
@@ -120,7 +153,31 @@ describe('error handling with custom routes', () => {
     throw Object.assign(new Error('Payment not found at provider'), { status: 404 });
   });
 
+  // JavaScript lets code throw anything, not only Error objects. (Not null or undefined: Express
+  // takes those as "no error" and goes on to the next route, so they end as 404 ROUTE_NOT_FOUND.
+  // Nothing in the app throws them.)
+  const thrownValues: [string, unknown][] = [
+    ['a string', 'something broke'],
+    ['a number', 42],
+    ['a plain object', { some: 'object' }],
+  ];
+  for (const [name, value] of thrownValues) {
+    router.get(`/throws/${name.replaceAll(' ', '-')}`, () => {
+      throw value;
+    });
+  }
+
   const app = createApp({ router });
+
+  it.each(thrownValues)('throwing %s (not an Error) → a generic 500', async (name) => {
+    const res = await request(app).get(`/throws/${name.replaceAll(' ', '-')}`);
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatchObject({
+      code: 'INTERNAL_ERROR',
+      message: 'Internal server error',
+    });
+  });
 
   it('an AppError thrown in an async handler becomes its status + code', async () => {
     const res = await request(app).get('/missing');

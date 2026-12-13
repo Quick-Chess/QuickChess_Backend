@@ -2,7 +2,7 @@
  * Short, shareable game ids such as "k7Fq2xPa".
  *
  * The alphabet leaves out characters that are easy to mix up when read aloud or copied by
- * hand: 0/O/o, 1/I/l. That leaves 55 characters; 55^8 ≈ 83 trillion possible ids, so
+ * hand: 0/O/o, 1/I/l. That leaves 56 characters; 56^8 ≈ 97 trillion possible ids, so
  * guessing someone's game id is not realistic.
  */
 import { randomInt } from 'node:crypto';

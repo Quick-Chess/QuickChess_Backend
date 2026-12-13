@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>QuickChess admin</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/admin/styles.css" />
+    <script type="module" src="/admin/dashboard.js"></script>
+  </head>
+  <body>
+    <p id="loading" class="muted login">Loading…</p>
+
+    <!-- Shown when not logged in. -->
+    <main id="login" class="login" hidden>
+      <form id="login-form" class="card" method="post">
+        <h1>QuickChess admin</h1>
+        <p class="muted">Log in with an admin account.</p>
+        <label>Username or email <input name="login" autocomplete="username" required /></label>
+        <label>
+          Password
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <p id="login-error" class="error-text" role="alert" hidden></p>
+        <button class="primary" type="submit">Log in</button>
+      </form>
+    </main>
+
+    <div id="dashboard" hidden>
+      <header class="top">
+        <h1>QuickChess admin</h1>
+        <span id="updated" class="muted"></span>
+        <label class="switch"><input id="live" type="checkbox" /> Refresh every 10 s</label>
+        <button id="refresh" type="button">Refresh</button>
+        <button id="logout" type="button">Log out</button>
+      </header>
+
+      <main>
+        <section class="now" aria-labelledby="now-title">
+          <h2 id="now-title">Right now <span id="uptime" class="muted"></span></h2>
+          <div id="now-tiles" class="tiles"></div>
+        </section>
+
+        <h2>Logs</h2>
+        <form id="filters" class="filters" aria-label="Filters">
+          <fieldset class="segments">
+            <legend class="sr-only">Time range</legend>
+            <label><input type="radio" name="range" value="1h" /><span>1 hour</span></label>
+            <label
+              ><input type="radio" name="range" value="24h" checked /><span>24 hours</span></label
+            >
+            <label><input type="radio" name="range" value="7d" /><span>7 days</span></label>
+            <label><input type="radio" name="range" value="30d" /><span>30 days</span></label>
+          </fieldset>
+          <select name="level" aria-label="Level">
+            <option value="">All levels</option>
+            <option value="error">Errors</option>
+            <option value="warn">Warnings</option>
+            <option value="info">Info</option>
+          </select>
+          <select name="service" aria-label="Service">
+            <option value="">All services</option>
+          </select>
+          <input
+            name="search"
+            type="search"
+            placeholder="Search: username, game id, request id, …"
+            aria-label="Search"
+            maxlength="200"
+          />
+          <button id="clear" type="button" hidden>Clear filters</button>
+        </form>
+
+        <p id="problem" class="banner" role="alert" hidden></p>
+
+        <div id="content" class="content">
+          <section id="tiles" class="tiles" aria-label="Summary"></section>
+
+          <div class="grid charts">
+            <section class="card">
+              <h2>Log entries</h2>
+              <div id="activity"></div>
+            </section>
+            <section class="card">
+              <h2>Response time</h2>
+              <div id="response-time"></div>
+            </section>
+          </div>
+
+          <div class="grid panels">
+            <section class="card">
+              <h2>Errors and warnings</h2>
+              <div id="problems"></div>
+            </section>
+            <section class="card">
+              <h2>Endpoints</h2>
+              <div id="endpoints"></div>
+            </section>
+            <section class="card">
+              <h2>Services</h2>
+              <div id="services"></div>
+            </section>
+          </div>
+
+          <section class="card logs">
+            <h2>Latest entries</h2>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Level</th>
+                    <th>Service</th>
+                    <th>Message</th>
+                    <th>Player</th>
+                  </tr>
+                </thead>
+                <tbody id="entries"></tbody>
+              </table>
+            </div>
+            <p id="no-entries" class="muted empty" hidden>No log entries match these filters.</p>
+            <button id="more" type="button" hidden>Load older entries</button>
+          </section>
+        </div>
+      </main>
+    </div>
+  </body>
+</html>
