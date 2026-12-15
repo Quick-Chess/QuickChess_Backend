@@ -12,7 +12,10 @@
  * "Item closed" workflow then moves them to Done.
  *
  * Used through actions/github-script by .github/workflows/pr-issue-checks.yml (the first two,
- * with the workflow's own token) and pr-issue-status.yml (the board, with PROJECT_TOKEN).
+ * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN; its result is
+ * part of the required "Ready for review checks"). Pull requests from forks get no secrets there,
+ * so for them pr-issue-status.yml (pull_request_target) checks the board as
+ * "Issue status: In review (fork)", and pr-checks.yml reads that result (checkForkStatus).
  */
 
 const KEYWORD = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+`;
@@ -217,4 +220,54 @@ async function checkStatus({ github, context, core, board }) {
   );
 }
 
-module.exports = { checkLinkedIssue, checkAssignee, checkStatus, findClosingRefs };
+/** The check that pr-issue-status.yml posts for pull requests from forks. */
+const FORK_STATUS_CHECK = 'Issue status: In review (fork)';
+
+/**
+ * For a pull request from a fork: pass or fail with the result of FORK_STATUS_CHECK on the pull
+ * request's commit, waiting up to `waitMs` for it to finish.
+ */
+async function checkForkStatus({ github, context, core, waitMs = 4 * 60_000 }) {
+  const ref = context.payload.pull_request.head.sha;
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    const { data } = await github.rest.checks.listForRef({
+      owner: context.repo.owner,
+      repo: context.repo.repo,
+      ref,
+      check_name: FORK_STATUS_CHECK,
+      filter: 'latest',
+    });
+    const run = data.check_runs[0];
+    if (run?.status === 'completed') {
+      if (run.conclusion === 'success') {
+        core.info(`${FORK_STATUS_CHECK} passed: ${run.html_url}`);
+      } else {
+        core.setFailed(
+          `${FORK_STATUS_CHECK} ${run.conclusion}: see ${run.html_url} for which issue isn't ` +
+            `In review. After fixing it, re-run that check, then this one.`,
+        );
+      }
+      return;
+    }
+    if (Date.now() > deadline) {
+      core.setFailed(
+        `Pull requests from forks get no secrets here, so the board is checked by ` +
+          `"${FORK_STATUS_CHECK}" (pull_request_target), and it ${run ? 'has not finished' : 'did not run'}. ` +
+          `If GitHub's Actions policy blocks pull_request_target, a repository admin allows it ` +
+          `(Settings → Actions → Policies), then re-runs this check.`,
+      );
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15_000));
+  }
+}
+
+module.exports = {
+  checkLinkedIssue,
+  checkAssignee,
+  checkStatus,
+  checkForkStatus,
+  findClosingRefs,
+  FORK_STATUS_CHECK,
+};
