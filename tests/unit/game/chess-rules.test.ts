@@ -148,3 +148,24 @@ describe('tryMove — game endings', () => {
     expect(result).toMatchObject({ ending: { winner: null, reason: 'fifty_move_rule' } });
   });
 });
+
+describe('canCheckmate', () => {
+  it('returns false for K+B vs K+B with same-coloured bishops', () => {
+    // Both bishops on light squares (d1 and c8)
+    const fen = '2b4k/8/8/8/8/8/8/3B3K w - - 0 1';
+    expect(canCheckmate(fen, 'white')).toBe(false);
+    expect(canCheckmate(fen, 'black')).toBe(false);
+  });
+
+  it('returns true for K+B vs K+B with opposite-coloured bishops', () => {
+    const fen = '2b4k/8/8/8/8/8/8/2B4K w - - 0 1';
+    expect(canCheckmate(fen, 'white')).toBe(true);
+    expect(canCheckmate(fen, 'black')).toBe(true);
+  });
+
+  it('returns true for K+N vs K+N', () => {
+    const fen = '1n5k/8/8/8/8/8/8/1N5K w - - 0 1';
+    expect(canCheckmate(fen, 'white')).toBe(true);
+    expect(canCheckmate(fen, 'black')).toBe(true);
+  });
+});
