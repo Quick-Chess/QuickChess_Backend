@@ -1,6 +1,8 @@
 /**
- * The shapes of a chess game. No HTTP, no WebSocket, no storage — just data.
+ * The shapes of a chess game. No HTTP, no WebSocket, no storage — just data (and the game's
+ * board, ChessPosition).
  */
+import type { ChessPosition } from './chess-rules.js';
 
 export type Color = 'white' | 'black';
 
@@ -173,6 +175,8 @@ export interface Game {
   turn: Color;
   /** Every move played so far, in order. */
   moves: PlayedMove[];
+  /** The board, for checking moves. Kept only in memory: never sent to browsers or saved. */
+  position: ChessPosition;
   clock: Clock;
   /**
    * Before the opening move: by when (milliseconds since 1970) White must play it, or lose.

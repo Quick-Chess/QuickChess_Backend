@@ -12,7 +12,7 @@
  */
 import { randomInt } from 'node:crypto';
 import { env } from '../config/env.js';
-import { canCheckmate, tryMove } from '../game/chess-rules.js';
+import { ChessPosition, canCheckmate } from '../game/chess-rules.js';
 import {
   createClock,
   getOppositeColor,
@@ -112,6 +112,7 @@ function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
     fen: STARTING_FEN,
     turn: 'white',
     moves: [],
+    position: new ChessPosition(),
     clock: createClock(DEFAULT_TIME_CONTROL),
     firstMoveDeadline: null,
     disconnectDeadline: { white: null, black: null },
@@ -323,7 +324,7 @@ export function makeMove(gameId: string, playerId: string, request: MoveRequest)
     throw new ConflictError("It is your opponent's turn", { code: 'NOT_YOUR_TURN' });
   }
 
-  const result = tryMove(STARTING_FEN, game.moves, request);
+  const result = game.position.tryMove(request);
   if (!result.legal) {
     throw new BadRequestError(result.reason, { code: 'ILLEGAL_MOVE' });
   }
