@@ -1,0 +1,57 @@
+# Pull request checks.
+#
+# Runs on every pull request event: opened, each new commit, and when labels change.
+#   - Without the READY_FOR_REVIEW label the check fails with a message asking for it, so a
+#     pull request can only be merged once it is marked ready AND the checks pass.
+#   - With the label: typecheck, lint, format check and unit tests, on every commit.
+#
+# Make "Ready for review checks" a required status check on main (repository settings →
+# Rules → Rulesets) so merging is blocked until it passes.
+
+name: PR checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+
+# A newer commit or label change cancels the run still going for the same pull request.
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Ready for review checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Require the READY_FOR_REVIEW label
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'READY_FOR_REVIEW') }}
+        run: |
+          echo "::error title=Not ready for review::Add the READY_FOR_REVIEW label when this pull request is ready. The checks then run on every commit."
+          exit 1
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Unit tests
+        run: npm test
