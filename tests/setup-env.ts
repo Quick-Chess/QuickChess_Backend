@@ -8,6 +8,7 @@
 import { TEST_ORIGIN } from './support/request.js';
 
 Object.assign(process.env, {
+  APP_ENV: 'development',
   PORT: '3000', // tests don't open this port: they use supertest or a random port
   MAX_LIVE_GAMES: '10', // no test has more than a few games in memory at once
   CORS_ORIGINS: TEST_ORIGIN,

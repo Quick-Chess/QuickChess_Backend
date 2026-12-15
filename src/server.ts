@@ -12,7 +12,8 @@ import {
   WEBSOCKET_PATH,
   type WebSocketServerHandle,
 } from './websocket/ws-server.js';
-import { checkDatabaseConnection, closeDatabase } from './db/client.js';
+import { checkDatabaseConnection, closeDatabase, readDatabaseEnvironment } from './db/client.js';
+import { databaseEnvironmentProblem } from './db/environment.js';
 import { waitForGameSaves } from './services/game-records.service.js';
 import { removeStaleWaitingGames } from './services/games.service.js';
 import { startSavingLogs, stopSavingLogs } from './services/logs.service.js';
@@ -45,8 +46,14 @@ async function start(): Promise<void> {
   // The database first: without it nobody can sign up or log in, so don't start at all.
   // (A missing DATABASE_URL already stopped the start in config/env.ts.)
   await checkDatabaseConnection(); // fails at once if Neon can't be reached
-  startSavingLogs();
-  logger.info('database connected');
+  // The right database for this environment? (development: only the test database; production:
+  // never the test database. See db/environment.ts.)
+  const problem = databaseEnvironmentProblem(env.APP_ENV, await readDatabaseEnvironment());
+  if (problem) throw new Error(problem);
+  // Logs are saved in the database only in production. In development they stay in the
+  // console: saving them would write to the shared test database every 2 s while you work.
+  if (env.APP_ENV === 'production') startSavingLogs();
+  logger.info('database connected', { appEnv: env.APP_ENV });
 
   const app = createApp();
   const server = createServer(app);

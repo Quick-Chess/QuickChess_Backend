@@ -1376,6 +1376,40 @@ A second review, done one item at a time.
   gone at the same moment (count unchanged); creating is still refused.
 - Tests for the feature itself: after the user approves.
 
+## Step 55 — Test and production databases, nightly test cleanup, lower Neon usage
+
+- **Why** (user's request, issue #27): developers run the backend locally against a shared
+  **test** Neon database; EC2 keeps **production**. Test data must not pile up, and the test
+  database's compute (CU-hours) must stay low.
+- **`APP_ENV`** (`development` | `production`, required, no default like every setting).
+- **Database tag instead of comparing strings** (user's choice: "APP_ENV + guard"). Each database
+  carries `quickchess.environment` (`ALTER DATABASE … SET`, run once by the owner), read with
+  `current_setting(…, true)` at startup. development → only `test`; production → anything but
+  `test` (an untagged production database still starts, so forgetting the tag can't cause an
+  outage); the cleanup → only `test`. The rules are one pure function (`db/environment.ts`,
+  unit-tested). _Alternative:_ compare hosts with a list of known URLs — developers don't have
+  the production URL, and a tag can't be pasted wrong.
+- **Cleanup** (user's choices: test database only, everything but admins, 7 days, cron at
+  midnight IST): `npm run db:cleanup-test` (compiled code, `dist/`, so EC2 needs no dev
+  dependencies). One transaction: games by `ended_at` (moves cascade), users by `created_at`
+  (logins cascade; their newer games stay with the player set to null), expired refresh tokens,
+  logs by `logged_at`. Reads `TEST_DATABASE_URL` itself (only it uses it, like `ADMIN_PASSWORD`
+  in `create-admin.ts`); refuses when it is missing, equals `DATABASE_URL`, or isn't tagged
+  `test`. System cron rather than a timer in the server (user's choice): it runs even when the
+  server is down. _Alternative:_ a systemd timer (`Persistent=true` catches up a missed night).
+- **CU-hours** (user's choices: Neon caps + fewer calls locally). The hard limit is Neon's (max
+  0.25 CU, scale to zero after 5 min): developers hold the connection string, so nothing in the
+  app can stop direct use. In the app: development keeps logs in the console (saving them wrote
+  to the database every 2 s while anything happened) and uses a pool of 3 connections closed
+  after 10 s unused (production: 10 and 30 s, unchanged). Not chosen: a restricted database role
+  for developers, API rate limiting.
+- **Checked** against a local Postgres (PGlite) with the real migrations: the 3 refusals delete
+  nothing; the cleanup leaves exactly the newer rows and the admin; development starts on `test`
+  and writes no log rows; production refuses `test`, starts untagged and saves logs. PGlite
+  doesn't apply `ALTER DATABASE … SET` to new sessions (real Postgres and Neon do), so the tag
+  was set per session there.
+- **Local admin log dashboard** is empty in development (logs aren't saved there): accepted.
+
 ## Open items (known gaps)
 
 - **Guest play is shelved** (Step 46): to be redesigned and rebuilt from `_shelved/guest-module/`.
@@ -1387,7 +1421,8 @@ A second review, done one item at a time.
   over long ranges get slow, first check with `EXPLAIN ANALYZE`, then add a partial index on
   `logged_at` covering only `warn`/`error`/`fatal` rows (small; works with the level still in
   the JSON). Every index also slows each log insert a little.
-- **Saved logs are never deleted** and contain IP addresses (Step 38): decide how long to keep them.
+- **Saved production logs are never deleted** and contain IP addresses (Step 38): decide how long
+  to keep them. (The test database's are deleted after 7 days, Step 55.)
 - **Active games are never removed from memory** while being played (they end by themselves
   through the clocks and the absence rules). Finished games leave after the rematch window
   (Step 17); waiting ones when the creator is away for 1 minute (Step 47).

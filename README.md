@@ -66,12 +66,19 @@ Requirements: **Node.js 22 or newer** and npm. All commands run in this folder.
 ```bash
 npm install
 cp .env.example .env      # Windows PowerShell: Copy-Item .env.example .env
-# put your Neon connection string into .env as DATABASE_URL, then:
-npm run db:migrate        # creates the tables (only needed once, and after new migrations)
+# put the TEST database string (shared by the project owner) into .env as DATABASE_URL,
+# keep APP_ENV=development, then:
+npm run db:migrate        # only if the owner asks: applies new migrations to the test database
 npm run dev               # starts on http://localhost:3000 and restarts on file changes
 ```
 
-The server does not start without `DATABASE_URL`, or if the database can't be reached.
+The server does not start without `DATABASE_URL`, if the database can't be reached, or, with
+`APP_ENV=development`, on any database other than the shared **test** database (see
+[Test and production databases](#test-and-production-databases)).
+
+**The test database is shared and its usage is billed.** Stop `npm run dev` when you're done,
+don't run load tests or scripts in a loop against it, and expect data older than 7 days to be
+deleted every night (including test accounts).
 
 **Connections to the database time out?** On some home networks the IPv4 route to AWS is
 broken while IPv6 works. Make Node try IPv6 first, in the same terminal, before `npm run dev`
@@ -106,7 +113,7 @@ PostgreSQL on Neon, used through Drizzle (`src/db/`), driver `pg` (a connection 
 | `games`          | finished game        | when the game ends                                |
 | `moves`          | move of a saved game | when the game ends                                |
 | `refresh_tokens` | login on one device  | at login; renewed while in use; deleted at logout |
-| `logs`           | log entry            | every 2 seconds (time in `logged_at`, rest JSON)  |
+| `logs`           | log entry            | production: every 2 s (`logged_at` + JSON)        |
 | `admin_users`    | admin account        | with `npm run admin:create`                       |
 
 Games in progress live in memory only.
@@ -123,6 +130,70 @@ the app's own database code, and is deleted once it has run.
 
 Change the tables only through schema files + migrations, never by hand in the dashboard, and
 never edit a migration file that has already been applied.
+
+### Test and production databases
+
+Two Neon databases: **production** (EC2 only) and **test** (shared with developers). Each is
+tagged once by the owner, in Neon's **SQL Editor** (`neondb` = the database name at the end of
+the connection string):
+
+```sql
+-- on the TEST database
+ALTER DATABASE neondb SET quickchess.environment = 'test';
+-- on the PRODUCTION database
+ALTER DATABASE neondb SET quickchess.environment = 'production';
+-- check (from a new connection):
+SELECT current_setting('quickchess.environment', true);
+```
+
+The tag applies to new connections; if a server still reports the old one, restart the compute
+(Neon → Branches → the branch → Computes → Restart).
+
+| Who                                     | Database accepted                                   |
+| --------------------------------------- | --------------------------------------------------- |
+| `APP_ENV=development` (your computer)   | only the one tagged `test`                          |
+| `APP_ENV=production` (EC2)              | any except the one tagged `test`                    |
+| `npm run db:cleanup-test` (cron on EC2) | only `TEST_DATABASE_URL`, and only if tagged `test` |
+
+#### Keeping the test database's usage (CU-hours) low
+
+Developers hold the test connection string, so only Neon itself can set a hard limit. In the
+Neon console, on the test database's project/branch:
+
+1. **Computes → Edit**: set the autoscaling range to **0.25 → 0.25 CU** (the smallest size; a
+   busy developer can't make it bigger).
+2. **Scale to zero**: on, after **5 minutes** idle (the shortest; on the Free plan it is always on).
+3. Share the **pooled** connection string (host with `-pooler`) with developers.
+4. Watch **Monitoring** / **Usage** for unexpected activity; if someone hammers it, reset the
+   test database password (Roles → Reset password) and share the new string.
+
+The app helps too: with `APP_ENV=development` logs stay in the console (no database writes every
+2 s), and the pool keeps at most 3 connections, each closed after 10 s unused.
+
+#### Test database cleanup (daily, on EC2)
+
+`npm run db:cleanup-test` deletes from the **test** database, in one transaction: games that
+ended more than 7 days ago (with their moves), users created more than 7 days ago (with their
+logins), expired logins and log entries older than 7 days. Admin users are kept. It refuses to run
+(and deletes nothing) unless `TEST_DATABASE_URL` is set, differs from `DATABASE_URL`, and the
+database is tagged `test`.
+
+On EC2, in the backend folder's `.env`: `DATABASE_URL` = production (as before),
+`TEST_DATABASE_URL` = test. Then add a cron job for midnight IST:
+
+```bash
+timedatectl | grep "Time zone"     # EC2 is usually UTC: midnight IST = 18:30 UTC
+which node                         # cron has a minimal PATH: use this full path below
+mkdir -p ~/logs
+crontab -e                         # add this line (paths for your machine):
+30 18 * * * cd /home/ubuntu/QuickChess_Backend && /usr/bin/node dist/scripts/db-cleanup-test.js >> /home/ubuntu/logs/db-cleanup.log 2>&1
+```
+
+If the machine's time zone is already Asia/Kolkata, use `0 0 * * *` instead. The script runs the
+compiled code, so it is up to date after each deploy's `npm run build`. Run it once by hand
+(`npm run db:cleanup-test`) to check it, then read `~/logs/db-cleanup.log`: each night adds one
+`test database cleaned` line with the number of rows deleted per table. (Amazon Linux 2023 has
+no cron by default: `sudo dnf install -y cronie && sudo systemctl enable --now crond`.)
 
 Check it's running:
 
@@ -486,7 +557,9 @@ src/
                        in-memory versions (tests/support/memory-repositories.ts). Logs are not
                        swapped (plain functions; untested SQL)
 
-  db/                  Database connection (pg pool + Drizzle) and the table definitions (schema/)
+  db/                  Database connection (pg pool + Drizzle) and the table definitions (schema/);
+                       environment.ts: which database (test / production) each APP_ENV accepts
+  scripts/             Commands run by hand or cron: create-admin.ts, db-cleanup-test.ts
 
   game/                Chess data and helpers (no HTTP, no WebSocket)
     types.ts           Game, move and player shapes; starting position; time control
@@ -550,6 +623,7 @@ Run these in this folder.
 | `npm run lint`               | ESLint (`lint:fix` fixes what it can)                                |
 | `npm run format`             | Format all files with Prettier (`format:check` only checks)          |
 | `npm run check`              | typecheck + lint + format check + tests. **Run before every commit** |
+| `npm run db:cleanup-test`    | Delete test data older than 7 days (EC2 cron; run `build` first)     |
 
 ---
 
@@ -562,6 +636,7 @@ code behaves the same everywhere; your computer and the server differ only in th
 
 | Variable            | Local                   | Production (EC2)                     | Notes                                                     |
 | ------------------- | ----------------------- | ------------------------------------ | --------------------------------------------------------- |
+| `APP_ENV`           | `development`           | `production`                         | Which database is accepted, logs saved, pool size         |
 | `PORT`              | `3000`                  | `3000`                               | On EC2: keep it closed in the security group (nginx only) |
 | `MAX_LIVE_GAMES`    | e.g. `5`                | what the machine handles             | Games in memory at once; at the limit creating one → 503  |
 | `CORS_ORIGINS`      | `http://localhost:5173` | `https://chess.kajalcyclestores.com` | Pages allowed to use the API with the cookies. No `*`     |
@@ -571,7 +646,9 @@ code behaves the same everywhere; your computer and the server differ only in th
 | `REFRESH_TOKEN_TTL` | `7d`                    | `7d`                                 | How long a user can stay away without being logged out    |
 
 Optional, outside the app: `DATABASE_URL_DIRECT`, used only by `npm run db:migrate` (Neon's
-direct string, no `-pooler`; unset → `DATABASE_URL`).
+direct string, no `-pooler`; unset → `DATABASE_URL`), and `TEST_DATABASE_URL`, on EC2 only, used
+only by `npm run db:cleanup-test` (see
+[Test database cleanup](#test-database-cleanup-daily-on-ec2)).
 
 **Where values come from:** real environment variables first, then `.env`. Tests set every
 variable themselves ([tests/setup-env.ts](tests/setup-env.ts)), so `.env` can't change them.
@@ -681,6 +758,8 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
   checks would flood the logs, and looking at the dashboard would add to them.
 - Every entry is written as one JSON line, locally and in production; there are no levels to
   switch off.
+- Saved in the `logs` table only with `APP_ENV=production`. In development they stay in the
+  console, so the admin dashboard's logs page is empty locally.
 - Bugs (500s) also get a separate `unhandled error` line with the stack trace.
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
@@ -708,6 +787,8 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that
       brings new migrations). Readiness (`/health/ready`) answers 503 while it is unreachable.
+- [ ] **`APP_ENV=production`** in the server's `.env` (the server doesn't start without it), the
+      production database tagged `production`, and the test cleanup set up: `TEST_DATABASE_URL` + the cron line (see [Test and production databases](#test-and-production-databases)).
 - [ ] **`JWT_SECRET`**: a new random secret, not the one from your computer.
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).

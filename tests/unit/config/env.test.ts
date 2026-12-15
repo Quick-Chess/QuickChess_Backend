@@ -13,6 +13,7 @@ function parseError(source: NodeJS.ProcessEnv): string {
 
 /** A complete, valid set; every test source starts from this. */
 const VALID = {
+  APP_ENV: 'development',
   PORT: '3000',
   MAX_LIVE_GAMES: '5',
   CORS_ORIGINS: 'http://localhost:5173',
@@ -43,6 +44,14 @@ describe('parseEnv', () => {
     expect(message).toContain('Invalid environment configuration');
     expect(message).toContain('PORT');
     expect(message).toContain('ACCESS_TOKEN_TTL');
+  });
+
+  it.each(['development', 'production'])('accepts APP_ENV=%s', (value) => {
+    expect(parseEnv({ ...VALID, APP_ENV: value }).APP_ENV).toBe(value);
+  });
+
+  it.each(['dev', 'prod', 'test', 'Production'])('refuses APP_ENV=%s', (value) => {
+    expect(parseError({ ...VALID, APP_ENV: value })).toContain('APP_ENV');
   });
 
   it('refuses a JWT_SECRET shorter than 32 characters', () => {

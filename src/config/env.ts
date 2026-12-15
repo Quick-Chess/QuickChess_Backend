@@ -41,6 +41,11 @@ const origin = z
 // Everything in process.env is a string (or undefined). The schema turns strings
 // into real types and rejects bad values.
 const envSchema = z.object({
+  // Where this copy of the app runs: 'development' (a developer's computer, on the shared TEST
+  // database) or 'production' (EC2). Decides which database it accepts (db/environment.ts),
+  // whether logs are saved in the database, and the size of the connection pool.
+  APP_ENV: z.enum(['development', 'production']),
+
   // The port the HTTP server listens on (on all of the machine's addresses).
   PORT: z.coerce.number().int().min(1).max(65535),
 
