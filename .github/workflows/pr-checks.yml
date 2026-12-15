@@ -5,10 +5,12 @@
 #                            the team board (needs the PROJECT_TOKEN secret; see that job).
 #   Type check · Lint · Formatting · Unit tests · Production build
 #                            Run in parallel on every commit once the label is on.
-#   Ready for review checks  Summary: passes only when every check above passed. A required
-#                            status check on main, so merging needs all of them.
 #
-# Linked issue and Issue assigned to PR author are separate checks, in pr-issue-checks.yml.
+# Linked issue and Issue assigned to PR author are in pr-issue-checks.yml.
+#
+# Every one of these checks is a required status check on main (the ruleset lists them one by
+# one), so a failure of any of them blocks merging. A skipped check counts as passed on GitHub:
+# without the label, the five checks above are skipped, but "Ready-for-review label" fails.
 
 name: PR checks
 
@@ -148,7 +150,7 @@ jobs:
               github,
               context,
               core,
-              board: { owner: 'subhrajeetDan', number: 3, status: 'In review' },
+              board: { owner: 'subhrajeetDan', ownerType: 'user', number: 3, status: 'In review' },
             });
 
       - name: 'Fork: result of "Issue status: In review (fork)"'
@@ -158,22 +160,3 @@ jobs:
           script: |
             const { checkForkStatus } = require('./.github/scripts/check-linked-issues.cjs');
             await checkForkStatus({ github, context, core });
-
-  # Required status check on main. Skipped checks count as passed on GitHub, so this job always
-  # runs and fails unless every check above actually succeeded.
-  summary:
-    name: Ready for review checks
-    if: ${{ always() }}
-    needs: [label, issue-status, typecheck, lint, format, unit-tests, build]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: All checks passed
-        env:
-          RESULTS: ${{ toJSON(needs) }}
-        run: |
-          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          if echo "$RESULTS" | jq -e 'any(.[]; .result != "success")' > /dev/null; then
-            echo "::error title=Not ready to merge::Fix the failed checks listed on the pull request."
-            exit 1
-          fi

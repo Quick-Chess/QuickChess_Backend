@@ -12,8 +12,8 @@
  * "Item closed" workflow then moves them to Done.
  *
  * Used through actions/github-script by .github/workflows/pr-issue-checks.yml (the first two,
- * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN; its result is
- * part of the required "Ready for review checks"). Pull requests from forks get no secrets there,
+ * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN). Pull requests
+ * from forks get no secrets there,
  * so for them pr-issue-status.yml (pull_request_target) checks the board as
  * "Issue status: In review (fork)", and pr-checks.yml reads that result (checkForkStatus).
  */
@@ -56,18 +56,8 @@ function findClosingRefs(body, current) {
   return [...refs.values()];
 }
 
-const BOARD_FIELDS = `
-  projectItems(first: 20) {
-    nodes {
-      project { number owner { ... on User { login } ... on Organization { login } } }
-      status: fieldValueByName(name: "Status") {
-        ... on ProjectV2ItemFieldSingleSelectValue { name }
-      }
-    }
-  }`;
-
 /** Each closed issue as GitHub has it ({ ref, issue } with issue undefined when not found). */
-async function loadIssues(github, refs, { withBoard = false } = {}) {
+async function loadIssues(github, refs) {
   const query = `
     query ($owner: String!, $repo: String!, $number: Int!) {
       repository(owner: $owner, name: $repo) {
@@ -76,8 +66,8 @@ async function loadIssues(github, refs, { withBoard = false } = {}) {
           ... on Issue {
             title
             url
+            repository { nameWithOwner }
             assignees(first: 20) { nodes { login } }
-            ${withBoard ? BOARD_FIELDS : ''}
           }
         }
       }
@@ -98,6 +88,46 @@ async function loadIssues(github, refs, { withBoard = false } = {}) {
     loaded.push({ ref, issue });
   }
   return loaded;
+}
+
+/**
+ * The Status of every issue on the board, by "owner/repo#number" (lower case). Read from the
+ * board's side: an issue doesn't list a board owned by a different account (e.g. a repository in
+ * an organization on a user's board).
+ * `board`: { owner, ownerType: 'user' | 'organization', number }.
+ */
+async function loadBoardStatuses(github, board) {
+  const query = `
+    query ($owner: String!, $number: Int!, $after: String) {
+      ${board.ownerType === 'organization' ? 'organization' : 'user'}(login: $owner) {
+        projectV2(number: $number) {
+          items(first: 100, after: $after) {
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              content { ... on Issue { number repository { nameWithOwner } } }
+              status: fieldValueByName(name: "Status") {
+                ... on ProjectV2ItemFieldSingleSelectValue { name }
+              }
+            }
+          }
+        }
+      }
+    }`;
+  const statuses = new Map();
+  let after = null;
+  for (;;) {
+    const data = await github.graphql(query, { owner: board.owner, number: board.number, after });
+    const project = (data.user ?? data.organization)?.projectV2;
+    if (!project)
+      throw new Error(`Board ${board.owner} #${board.number} not found or not readable`);
+    for (const node of project.items.nodes) {
+      if (!node.content?.repository) continue;
+      const key = `${node.content.repository.nameWithOwner}#${node.content.number}`.toLowerCase();
+      statuses.set(key, node.status?.name ?? null);
+    }
+    if (!project.items.pageInfo.hasNextPage) return statuses;
+    after = project.items.pageInfo.endCursor;
+  }
 }
 
 /** Report the outcome: a table in the run summary, and the check's pass/fail. */
@@ -191,18 +221,19 @@ async function checkAssignee({ github, context, core }) {
 async function checkStatus({ github, context, core, board }) {
   const refs = closingRefsOrFail(context, core);
   if (!refs) return;
-  const loaded = await loadIssues(github, refs, { withBoard: true });
+  const [loaded, statuses] = await Promise.all([
+    loadIssues(github, refs),
+    loadBoardStatuses(github, board),
+  ]);
   const problems = [];
   const rows = loaded.map(({ ref, issue }) => {
-    const item = issue?.projectItems?.nodes.find(
-      (node) =>
-        node.project.number === board.number &&
-        node.project.owner.login.toLowerCase() === board.owner.toLowerCase(),
-    );
-    const status = item?.status?.name;
+    // The issue's real repository (a moved repository's old name still resolves).
+    const key = `${issue?.repository?.nameWithOwner ?? `${ref.owner}/${ref.repo}`}#${ref.number}`;
+    const onBoard = statuses.has(key.toLowerCase());
+    const status = statuses.get(key.toLowerCase()) ?? undefined;
     let problem;
     if (issue?.__typename !== 'Issue') problem = `${ref.name} is not an issue (see Linked issue)`;
-    else if (!item) {
+    else if (!onBoard) {
       problem = `${ref.name} is not on the team board: add it, with Status "${board.status}"`;
     } else if (status !== board.status) {
       problem = `${ref.name} has Status "${status ?? 'none'}": set it to "${board.status}"`;
