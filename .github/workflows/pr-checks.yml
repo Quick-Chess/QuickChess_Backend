@@ -1,45 +1,29 @@
 # Pull request checks. Each check shows as its own line on the pull request:
 #
-#   Linked issue            The description links an existing issue (#13, Closes #13,
-#                           owner/repo#13 or the issue URL).
-#   Ready-for-review label  Fails until the pull request carries the label.
+#   Ready-for-review label   Fails until the pull request carries the READY_FOR_REVIEW label.
 #   Type check · Lint · Formatting · Unit tests · Production build
-#                           Run in parallel on every commit once the label is on.
-#   Ready for review checks Summary: passes only when every check above passed. This is the
-#                           required status check on main, so merging needs all of them.
+#                            Run in parallel on every commit once the label is on.
+#   Ready for review checks  Summary: passes only when every check above passed. A required
+#                            status check on main, so merging needs all of them.
+#
+# The checks about the closed issue (Linked issue, Issue assigned to PR author, Issue status:
+# In review) are in pr-issue-checks.yml and pr-issue-status.yml.
 
 name: PR checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review]
+    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
 
 permissions:
   contents: read
-  issues: read
-  pull-requests: read
 
-# A newer commit, label change or edit cancels the run still going for the same pull request.
+# A newer commit or label change cancels the run still going for the same pull request.
 concurrency:
   group: pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  issue-link:
-    name: Linked issue
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          sparse-checkout: .github/scripts
-      - name: Check the description links an existing issue
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const checkIssueLink = require('./.github/scripts/check-issue-link.cjs');
-            await checkIssueLink({ github, context, core });
-
   label:
     name: Ready-for-review label
     runs-on: ubuntu-latest
@@ -53,53 +37,93 @@ jobs:
       - name: Label present
         run: echo "READY_FOR_REVIEW is on. Running type check, lint, formatting, unit tests and production build."
 
-  verify:
-    name: ${{ matrix.check }}
+  # One job per check (not a matrix): a run cancelled early then shows these names, never an
+  # unexpanded "matrix.check".
+  typecheck:
+    name: Type check (TypeScript)
     needs: label
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - check: Type check (TypeScript)
-            run: npm run typecheck
-          - check: Lint (ESLint)
-            run: npm run lint
-          - check: Formatting (Prettier)
-            run: npm run format:check
-          - check: Unit tests (Jest)
-            run: npm test
-          - check: Production build
-            run: npm run build
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: ${{ matrix.check }}
-        run: ${{ matrix.run }}
+      - run: npm ci
+      - run: npm run typecheck
 
-  # Required status check on main. Skipped checks count as passed on GitHub, so this job
-  # always runs and fails unless every check above actually succeeded.
+  lint:
+    name: Lint (ESLint)
+    needs: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+
+  format:
+    name: Formatting (Prettier)
+    needs: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run format:check
+
+  unit-tests:
+    name: Unit tests (Jest)
+    needs: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  build:
+    name: Production build
+    needs: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+
+  # Required status check on main. Skipped checks count as passed on GitHub, so this job always
+  # runs and fails unless every check above actually succeeded.
   summary:
     name: Ready for review checks
     if: ${{ always() }}
-    needs: [issue-link, label, verify]
+    needs: [label, typecheck, lint, format, unit-tests, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: All checks passed
         env:
-          ISSUE_LINK: ${{ needs.issue-link.result }}
-          LABEL: ${{ needs.label.result }}
-          VERIFY: ${{ needs.verify.result }}
+          RESULTS: ${{ toJSON(needs) }}
         run: |
-          echo "Linked issue: $ISSUE_LINK · Ready-for-review label: $LABEL · Type check, lint, formatting, tests, build: $VERIFY"
-          if [ "$ISSUE_LINK" != success ] || [ "$LABEL" != success ] || [ "$VERIFY" != success ]; then
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          if echo "$RESULTS" | jq -e 'any(.[]; .result != "success")' > /dev/null; then
             echo "::error title=Not ready to merge::Fix the failed checks listed on the pull request."
             exit 1
           fi
