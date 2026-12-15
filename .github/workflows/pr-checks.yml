@@ -150,7 +150,7 @@ jobs:
               github,
               context,
               core,
-              board: { owner: 'subhrajeetDan', number: 3, status: 'In review' },
+              board: { owner: 'subhrajeetDan', ownerType: 'user', number: 3, status: 'In review' },
             });
 
       - name: 'Fork: result of "Issue status: In review (fork)"'
