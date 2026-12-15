@@ -1,57 +1,105 @@
-# Pull request checks.
+# Pull request checks. Each check shows as its own line on the pull request:
 #
-# Runs on every pull request event: opened, each new commit, and when labels change.
-#   - Without the READY_FOR_REVIEW label the check fails with a message asking for it, so a
-#     pull request can only be merged once it is marked ready AND the checks pass.
-#   - With the label: typecheck, lint, format check and unit tests, on every commit.
-#
-# Make "Ready for review checks" a required status check on main (repository settings →
-# Rules → Rulesets) so merging is blocked until it passes.
+#   Linked issue            The description links an existing issue (#13, Closes #13,
+#                           owner/repo#13 or the issue URL).
+#   Ready-for-review label  Fails until the pull request carries the label.
+#   Type check · Lint · Formatting · Unit tests · Production build
+#                           Run in parallel on every commit once the label is on.
+#   Ready for review checks Summary: passes only when every check above passed. This is the
+#                           required status check on main, so merging needs all of them.
 
 name: PR checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review]
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
-# A newer commit or label change cancels the run still going for the same pull request.
+# A newer commit, label change or edit cancels the run still going for the same pull request.
 concurrency:
   group: pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: Ready for review checks
+  issue-link:
+    name: Linked issue
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+      - name: Check the description links an existing issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const checkIssueLink = require('./.github/scripts/check-issue-link.cjs');
+            await checkIssueLink({ github, context, core });
+
+  label:
+    name: Ready-for-review label
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require the READY_FOR_REVIEW label
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'READY_FOR_REVIEW') }}
         run: |
           echo "::error title=Not ready for review::Add the READY_FOR_REVIEW label when this pull request is ready. The checks then run on every commit."
           exit 1
+      - name: Label present
+        run: echo "READY_FOR_REVIEW is on. Running type check, lint, formatting, unit tests and production build."
 
+  verify:
+    name: ${{ matrix.check }}
+    needs: label
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - check: Type check (TypeScript)
+            run: npm run typecheck
+          - check: Lint (ESLint)
+            run: npm run lint
+          - check: Formatting (Prettier)
+            run: npm run format:check
+          - check: Unit tests (Jest)
+            run: npm test
+          - check: Production build
+            run: npm run build
+    steps:
       - uses: actions/checkout@v5
-
       - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
-
       - name: Install dependencies
         run: npm ci
+      - name: ${{ matrix.check }}
+        run: ${{ matrix.run }}
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Format check
-        run: npm run format:check
-
-      - name: Unit tests
-        run: npm test
+  # Required status check on main. Skipped checks count as passed on GitHub, so this job
+  # always runs and fails unless every check above actually succeeded.
+  summary:
+    name: Ready for review checks
+    if: ${{ always() }}
+    needs: [issue-link, label, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All checks passed
+        env:
+          ISSUE_LINK: ${{ needs.issue-link.result }}
+          LABEL: ${{ needs.label.result }}
+          VERIFY: ${{ needs.verify.result }}
+        run: |
+          echo "Linked issue: $ISSUE_LINK · Ready-for-review label: $LABEL · Type check, lint, formatting, tests, build: $VERIFY"
+          if [ "$ISSUE_LINK" != success ] || [ "$LABEL" != success ] || [ "$VERIFY" != success ]; then
+            echo "::error title=Not ready to merge::Fix the failed checks listed on the pull request."
+            exit 1
+          fi
