@@ -1,0 +1,58 @@
+# Pull request checks about the issue(s) the pull request closes ("Closes #13", "Fixes
+# owner/repo#13", or Resolves + the issue URL). Each is its own line on the pull request:
+#
+#   Linked issue                 the description closes at least one existing issue
+#   Issue assigned to PR author  the author is among the assignees of every closed issue
+#
+# The third, "Issue status: In review", reads the team board and needs a secret, so it lives in
+# pr-issue-status.yml. Logic for all three: .github/scripts/check-linked-issues.cjs.
+#
+# Runs again when the description changes. Assigning the issue doesn't start it: press "Re-run".
+
+name: PR issue checks
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: pr-issue-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  linked-issue:
+    name: Linked issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: The description closes an existing issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { checkLinkedIssue } = require('./.github/scripts/check-linked-issues.cjs');
+            await checkLinkedIssue({ github, context, core });
+
+  assignee:
+    name: Issue assigned to PR author
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - name: The PR author is assigned to every closed issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { checkAssignee } = require('./.github/scripts/check-linked-issues.cjs');
+            await checkAssignee({ github, context, core });
