@@ -1,0 +1,58 @@
+# Pull request check "Linked issue": the description must close at least one issue ("Closes #13",
+# "Fixes owner/repo#13", or Resolves + the issue URL), and every issue it closes must be on the
+# team board with Status "In review" and assigned to the pull request's author.
+# Logic: .github/scripts/check-issue-link.cjs.
+#
+# Why pull_request_target: reading the board needs the PROJECT_TOKEN secret, and pull requests
+# from forks get no secrets with the plain pull_request event. pull_request_target runs this
+# file and the script as they are on main, never the pull request's code: nothing here may check
+# out or run the pull request's branch.
+#
+# Board changes don't start this check: after moving the issue, press "Re-run" on the check.
+# "Linked issue" must be a required status check on main (next to "Ready for review checks").
+
+name: PR issue checks
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-issue-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  linked-issue:
+    name: Linked issue
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HAS_PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN != '' }}
+    steps:
+      - name: Require the PROJECT_TOKEN secret
+        if: ${{ env.HAS_PROJECT_TOKEN != 'true' }}
+        run: |
+          echo "::error title=PROJECT_TOKEN missing::Repository secret PROJECT_TOKEN is not set. A maintainer adds it: a classic token with the read:project and public_repo scopes (see issue #30 for the steps)."
+          exit 1
+
+      # main's copy of the script (the default for pull_request_target), not the pull request's.
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Closed issues are In review and assigned to the author
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.PROJECT_TOKEN }}
+          script: |
+            const checkIssueLink = require('./.github/scripts/check-issue-link.cjs');
+            await checkIssueLink({
+              github,
+              context,
+              core,
+              board: { owner: 'subhrajeetDan', number: 3, status: 'In review' },
+            });
