@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { PG_UNIQUE_VIOLATION } from '../../../src/db/errors.js';
 import type { Game } from '../../../src/game/types.js';
-import { logger } from '../../../src/lib/logger/index.js';
 import {
   getGamesRepository,
   setGamesRepository,
@@ -48,8 +47,6 @@ describe('saveFinishedGame id-clash handling', () => {
     setGamesRepository({
       insertFinishedGame,
     } as unknown as GamesRepository);
-    const infoSpy = jest.spyOn(logger, 'info').mockImplementation(() => logger);
-    const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => logger);
 
     saveFinishedGame(finishedGame('23456789'));
     await waitForGameSaves();
@@ -69,7 +66,6 @@ describe('saveFinishedGame id-clash handling', () => {
     setGamesRepository({
       insertFinishedGame,
     } as unknown as GamesRepository);
-    const errorSpy = jest.spyOn(logger, 'error').mockImplementation(() => logger);
 
     saveFinishedGame(finishedGame('23456789'));
     await waitForGameSaves();
