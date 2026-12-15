@@ -1,6 +1,11 @@
-# Pull request check "Issue status: In review": every issue the pull request closes is on the
-# team board (Quickchess_project) with Status "In review". Logic:
-# .github/scripts/check-linked-issues.cjs.
+# Pull request check "Issue status: In review (fork)", for pull requests from FORKS only: every
+# issue the pull request closes is on the team board (Quickchess_project) with Status
+# "In review". Pull requests from branches of this repository are checked inside pr-checks.yml
+# ("Issue status: In review"), which for forks takes over this check's result.
+# Logic: .github/scripts/check-linked-issues.cjs.
+#
+# Needs an Actions policy that allows pull_request_target (Settings → Actions → Policies):
+# GitHub blocks it on public repositories by default.
 #
 # Why pull_request_target: reading a user-owned board needs the PROJECT_TOKEN secret, and pull
 # requests from forks get no secrets with the plain pull_request event. pull_request_target runs
@@ -25,7 +30,8 @@ concurrency:
 
 jobs:
   status:
-    name: 'Issue status: In review'
+    name: 'Issue status: In review (fork)'
+    if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
