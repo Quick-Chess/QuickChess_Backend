@@ -25,10 +25,21 @@ const CLOSING_REF = new RegExp(`${KEYWORD}(?:${ISSUE_URL}|${CROSS_REPO}|${SAME_R
 const RERUN =
   'After fixing it on GitHub, press "Re-run" on this check: issue changes don\'t start it.';
 
+/**
+ * The text GitHub reads closing keywords in: without code blocks, inline code and HTML comments
+ * (e.g. a pull request template's examples), where GitHub ignores them too.
+ */
+function readableText(body) {
+  return body
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1/gm, ' ')
+    .replace(/(`+)[\s\S]*?\1/g, ' ');
+}
+
 /** The issues a description closes: [{ owner, repo, number, name }], without duplicates. */
 function findClosingRefs(body, current) {
   const refs = new Map();
-  for (const m of body.matchAll(CLOSING_REF)) {
+  for (const m of readableText(body).matchAll(CLOSING_REF)) {
     const [owner, repo, number] = m[3]
       ? [m[1], m[2], m[3]]
       : m[6]
