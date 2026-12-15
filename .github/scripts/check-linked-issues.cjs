@@ -1,0 +1,209 @@
+/**
+ * Pull request checks about the issues a pull request closes. Three checks, each its own line
+ * on the pull request:
+ *
+ *   Linked issue                  the description closes at least one existing issue
+ *   Issue assigned to PR author   the author is among the assignees of every closed issue
+ *   Issue status: In review       every closed issue is on the team board with Status "In review"
+ *
+ * Closing references, anywhere in the description (case doesn't matter, ":" optional):
+ *   Closes #13 · Fixes owner/repo#13 · Resolves https://github.com/owner/repo/issues/13
+ * (also close/closed, fix/fixed, resolve/resolved). Merging closes those issues, and the board's
+ * "Item closed" workflow then moves them to Done.
+ *
+ * Used through actions/github-script by .github/workflows/pr-issue-checks.yml (the first two,
+ * with the workflow's own token) and pr-issue-status.yml (the board, with PROJECT_TOKEN).
+ */
+
+const KEYWORD = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+`;
+const ISSUE_URL = String.raw`https://github\.com/([\w.-]+)/([\w.-]+)/issues/(\d+)`;
+const CROSS_REPO = String.raw`([\w.-]+)/([\w.-]+)#(\d+)`;
+const SAME_REPO = String.raw`#(\d+)`;
+const CLOSING_REF = new RegExp(`${KEYWORD}(?:${ISSUE_URL}|${CROSS_REPO}|${SAME_REPO})\\b`, 'gi');
+
+/** How to fix a check that board or assignee changes don't start again by themselves. */
+const RERUN =
+  'After fixing it on GitHub, press "Re-run" on this check: issue changes don\'t start it.';
+
+/** The issues a description closes: [{ owner, repo, number, name }], without duplicates. */
+function findClosingRefs(body, current) {
+  const refs = new Map();
+  for (const m of body.matchAll(CLOSING_REF)) {
+    const [owner, repo, number] = m[3]
+      ? [m[1], m[2], m[3]]
+      : m[6]
+        ? [m[4], m[5], m[6]]
+        : [current.owner, current.repo, m[7]];
+    const name = `${owner}/${repo}#${number}`;
+    if (!refs.has(name.toLowerCase())) {
+      refs.set(name.toLowerCase(), { owner, repo, number: Number(number), name });
+    }
+  }
+  return [...refs.values()];
+}
+
+const BOARD_FIELDS = `
+  projectItems(first: 20) {
+    nodes {
+      project { number owner { ... on User { login } ... on Organization { login } } }
+      status: fieldValueByName(name: "Status") {
+        ... on ProjectV2ItemFieldSingleSelectValue { name }
+      }
+    }
+  }`;
+
+/** Each closed issue as GitHub has it ({ ref, issue } with issue undefined when not found). */
+async function loadIssues(github, refs, { withBoard = false } = {}) {
+  const query = `
+    query ($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        issueOrPullRequest(number: $number) {
+          __typename
+          ... on Issue {
+            title
+            url
+            assignees(first: 20) { nodes { login } }
+            ${withBoard ? BOARD_FIELDS : ''}
+          }
+        }
+      }
+    }`;
+  const loaded = [];
+  for (const ref of refs) {
+    let issue;
+    try {
+      const data = await github.graphql(query, {
+        owner: ref.owner,
+        repo: ref.repo,
+        number: ref.number,
+      });
+      issue = data.repository?.issueOrPullRequest ?? undefined;
+    } catch {
+      issue = undefined;
+    }
+    loaded.push({ ref, issue });
+  }
+  return loaded;
+}
+
+/** Report the outcome: a table in the run summary, and the check's pass/fail. */
+async function report(core, title, rows, problems, passMessage, rerun) {
+  await core.summary
+    .addHeading(title, 3)
+    .addTable([
+      [
+        { data: 'Issue', header: true },
+        { data: 'Found', header: true },
+        { data: 'Result', header: true },
+      ],
+      ...rows,
+    ])
+    .write();
+  if (problems.length === 0) {
+    core.info(passMessage);
+    return;
+  }
+  for (const problem of problems) core.error(problem);
+  core.setFailed(`${problems.join('. ')}.${rerun ? ` ${RERUN}` : ''}`);
+}
+
+const link = (ref, issue) =>
+  issue?.url ? `<a href="${issue.url}">${ref.name}</a> ${issue.title}` : ref.name;
+
+/** The closing references, or undefined after failing the check when there are none. */
+function closingRefsOrFail(context, core) {
+  const refs = findClosingRefs(context.payload.pull_request.body ?? '', context.repo);
+  if (refs.length > 0) return refs;
+  core.setFailed(
+    'The description closes no issue. Add a line such as "Closes #13" (or Fixes / Resolves; ' +
+      'another repository: "Closes owner/repo#13"), then save the description: the checks run again.',
+  );
+  return undefined;
+}
+
+/** Check "Linked issue": at least one closing reference, each an existing issue. */
+async function checkLinkedIssue({ github, context, core }) {
+  const refs = closingRefsOrFail(context, core);
+  if (!refs) return;
+  const loaded = await loadIssues(github, refs);
+  const problems = [];
+  const rows = loaded.map(({ ref, issue }) => {
+    let problem;
+    if (!issue) problem = `${ref.name}: no such issue`;
+    else if (issue.__typename !== 'Issue') problem = `${ref.name} is a pull request, not an issue`;
+    if (problem) problems.push(problem);
+    return [link(ref, issue), issue ? 'issue' : '–', problem ? `❌ ${problem}` : '✅'];
+  });
+  await report(
+    core,
+    'Linked issue',
+    rows,
+    problems,
+    `Closes ${refs.map((r) => r.name).join(', ')}.`,
+    false,
+  );
+}
+
+/** Check "Issue assigned to PR author": the author is an assignee of every closed issue. */
+async function checkAssignee({ github, context, core }) {
+  const refs = closingRefsOrFail(context, core);
+  if (!refs) return;
+  const author = context.payload.pull_request.user.login;
+  const loaded = await loadIssues(github, refs);
+  const problems = [];
+  const rows = loaded.map(({ ref, issue }) => {
+    const assignees = issue?.assignees?.nodes.map((node) => node.login) ?? [];
+    let problem;
+    if (issue?.__typename !== 'Issue') problem = `${ref.name} is not an issue (see Linked issue)`;
+    else if (!assignees.some((login) => login.toLowerCase() === author.toLowerCase())) {
+      problem =
+        `${ref.name} is assigned to ${assignees.length ? assignees.join(', ') : 'nobody'}: ` +
+        `assign it to the pull request author, ${author}`;
+    }
+    if (problem) problems.push(problem);
+    return [link(ref, issue), assignees.join(', ') || '–', problem ? `❌ ${problem}` : '✅'];
+  });
+  await report(
+    core,
+    'Issue assigned to PR author',
+    rows,
+    problems,
+    `${refs.map((r) => r.name).join(', ')}: assigned to ${author}.`,
+    true,
+  );
+}
+
+/** Check "Issue status: In review": every closed issue is on the board with that Status. */
+async function checkStatus({ github, context, core, board }) {
+  const refs = closingRefsOrFail(context, core);
+  if (!refs) return;
+  const loaded = await loadIssues(github, refs, { withBoard: true });
+  const problems = [];
+  const rows = loaded.map(({ ref, issue }) => {
+    const item = issue?.projectItems?.nodes.find(
+      (node) =>
+        node.project.number === board.number &&
+        node.project.owner.login.toLowerCase() === board.owner.toLowerCase(),
+    );
+    const status = item?.status?.name;
+    let problem;
+    if (issue?.__typename !== 'Issue') problem = `${ref.name} is not an issue (see Linked issue)`;
+    else if (!item) {
+      problem = `${ref.name} is not on the team board: add it, with Status "${board.status}"`;
+    } else if (status !== board.status) {
+      problem = `${ref.name} has Status "${status ?? 'none'}": set it to "${board.status}"`;
+    }
+    if (problem) problems.push(problem);
+    return [link(ref, issue), status ?? '–', problem ? `❌ ${problem}` : '✅'];
+  });
+  await report(
+    core,
+    `Issue status: ${board.status}`,
+    rows,
+    problems,
+    `${refs.map((r) => r.name).join(', ')}: ${board.status}.`,
+    true,
+  );
+}
+
+module.exports = { checkLinkedIssue, checkAssignee, checkStatus, findClosingRefs };

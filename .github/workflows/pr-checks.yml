@@ -6,8 +6,8 @@
 #   Ready for review checks  Summary: passes only when every check above passed. A required
 #                            status check on main, so merging needs all of them.
 #
-# "Linked issue" (the issue the pull request closes) is a separate workflow,
-# pr-issue-checks.yml, because it needs a secret that pull requests from forks don't get here.
+# The checks about the closed issue (Linked issue, Issue assigned to PR author, Issue status:
+# In review) are in pr-issue-checks.yml and pr-issue-status.yml.
 
 name: PR checks
 
