@@ -1,9 +1,9 @@
 # Pull request checks. Each check shows as its own line on the pull request:
 #
-#   Issue link              The description links an existing issue (#13, Closes #13,
+#   Linked issue            The description links an existing issue (#13, Closes #13,
 #                           owner/repo#13 or the issue URL).
-#   READY_FOR_REVIEW label  Fails until the pull request carries the label.
-#   Typecheck · Lint · Format check · Unit tests · Build
+#   Ready-for-review label  Fails until the pull request carries the label.
+#   Type check · Lint · Formatting · Unit tests · Production build
 #                           Run in parallel on every commit once the label is on.
 #   Ready for review checks Summary: passes only when every check above passed. This is the
 #                           required status check on main, so merging needs all of them.
@@ -26,7 +26,7 @@ concurrency:
 
 jobs:
   issue-link:
-    name: Issue link
+    name: Linked issue
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -41,7 +41,7 @@ jobs:
             await checkIssueLink({ github, context, core });
 
   label:
-    name: READY_FOR_REVIEW label
+    name: Ready-for-review label
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -51,7 +51,7 @@ jobs:
           echo "::error title=Not ready for review::Add the READY_FOR_REVIEW label when this pull request is ready. The checks then run on every commit."
           exit 1
       - name: Label present
-        run: echo "READY_FOR_REVIEW is on. Running typecheck, lint, format check, unit tests and build."
+        run: echo "READY_FOR_REVIEW is on. Running type check, lint, formatting, unit tests and production build."
 
   verify:
     name: ${{ matrix.check }}
@@ -62,15 +62,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - check: Typecheck
+          - check: Type check (TypeScript)
             run: npm run typecheck
-          - check: Lint
+          - check: Lint (ESLint)
             run: npm run lint
-          - check: Format check
+          - check: Formatting (Prettier)
             run: npm run format:check
-          - check: Unit tests
+          - check: Unit tests (Jest)
             run: npm test
-          - check: Build
+          - check: Production build
             run: npm run build
     steps:
       - uses: actions/checkout@v5
@@ -98,7 +98,7 @@ jobs:
           LABEL: ${{ needs.label.result }}
           VERIFY: ${{ needs.verify.result }}
         run: |
-          echo "Issue link: $ISSUE_LINK · READY_FOR_REVIEW label: $LABEL · Typecheck/Lint/Format/Tests/Build: $VERIFY"
+          echo "Linked issue: $ISSUE_LINK · Ready-for-review label: $LABEL · Type check, lint, formatting, tests, build: $VERIFY"
           if [ "$ISSUE_LINK" != success ] || [ "$LABEL" != success ] || [ "$VERIFY" != success ]; then
             echo "::error title=Not ready to merge::Fix the failed checks listed on the pull request."
             exit 1
