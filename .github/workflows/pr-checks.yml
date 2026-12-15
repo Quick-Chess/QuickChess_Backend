@@ -1,23 +1,25 @@
-# Pull request checks.
+# Pull request checks: one required check, "Ready for review checks".
 #
-# Runs on every pull request event: opened, each new commit, and when labels change.
-#   - Without the READY_FOR_REVIEW label the check fails with a message asking for it, so a
-#     pull request can only be merged once it is marked ready AND the checks pass.
-#   - With the label: typecheck, lint, format check and unit tests, on every commit.
+# Runs on every pull request event: opened, each new commit, label changes and description edits.
+#   1. The description must link an existing issue (#13, Closes #13, owner/repo#13 or the URL).
+#   2. Without the READY_FOR_REVIEW label the check fails with a message asking for it.
+#   3. With the label: typecheck, lint, format check, unit tests and the production build.
 #
-# Make "Ready for review checks" a required status check on main (repository settings →
-# Rules → Rulesets) so merging is blocked until it passes.
+# "Ready for review checks" is a required status check on main, so a pull request can only be
+# merged once it links an issue, is labelled READY_FOR_REVIEW and every step passes.
 
 name: PR checks
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled, ready_for_review]
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled, ready_for_review]
 
 permissions:
   contents: read
+  issues: read
+  pull-requests: read
 
-# A newer commit or label change cancels the run still going for the same pull request.
+# A newer commit, label change or edit cancels the run still going for the same pull request.
 concurrency:
   group: pr-checks-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -28,13 +30,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v5
+
+      - name: Issue link in the description
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const checkIssueLink = require('./.github/scripts/check-issue-link.cjs');
+            await checkIssueLink({ github, context, core });
+
       - name: Require the READY_FOR_REVIEW label
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'READY_FOR_REVIEW') }}
         run: |
           echo "::error title=Not ready for review::Add the READY_FOR_REVIEW label when this pull request is ready. The checks then run on every commit."
           exit 1
-
-      - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
         with:
@@ -55,3 +64,6 @@ jobs:
 
       - name: Unit tests
         run: npm test
+
+      - name: Build
+        run: npm run build
