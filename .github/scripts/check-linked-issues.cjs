@@ -12,8 +12,8 @@
  * "Item closed" workflow then moves them to Done.
  *
  * Used through actions/github-script by .github/workflows/pr-issue-checks.yml (the first two,
- * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN; its result is
- * part of the required "Ready for review checks"). Pull requests from forks get no secrets there,
+ * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN). Pull requests
+ * from forks get no secrets there,
  * so for them pr-issue-status.yml (pull_request_target) checks the board as
  * "Issue status: In review (fork)", and pr-checks.yml reads that result (checkForkStatus).
  */
