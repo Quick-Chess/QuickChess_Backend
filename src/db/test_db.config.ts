@@ -18,4 +18,4 @@
  * sslmode=verify-full: encrypted, and Neon's certificate is checked.
  */
 export const TEST_DB_CONNECTION_URL =
-  'postgresql://user_dev:user%40developer1@ep-muddy-breeze-bikubvx3-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=verify-full';
+  'postgresql://user_dev:s61Rjj-S6kGkPPfUZLIDaW734vTC4xrY@ep-little-morning-bilz47y0-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=verify-full';
