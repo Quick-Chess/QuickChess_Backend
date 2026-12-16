@@ -9,18 +9,36 @@
  * the same .env file as src/config/env.ts.
  *
  * Migrations use DATABASE_URL_DIRECT if set (Neon: the connection string WITHOUT "-pooler",
- * recommended for schema changes), else DATABASE_URL.
+ * recommended for schema changes), else DATABASE_URL. They need the database OWNER.
+ *
+ * USE_TEST_DATABASE=true: the shared test database's role (user_dev) can't change the schema,
+ * so contributors never migrate it: new migrations reach it automatically after a merge to main
+ * (issue #46). db:studio still works there (it only reads and writes rows).
  */
 import dotenv from 'dotenv';
 import { defineConfig } from 'drizzle-kit';
+import { TEST_DB_CONNECTION_URL } from './src/db/test_db.config.js';
 
 dotenv.config({ path: '.env', quiet: true });
+
+const ownerUrl = process.env.DATABASE_URL_DIRECT?.trim() || process.env.DATABASE_URL?.trim();
+const useTestDatabase = process.env.USE_TEST_DATABASE?.trim() === 'true';
+
+// Commands that change the schema need the owner; refuse them on the test database at once.
+const changesSchema = ['migrate', 'push'].some((command) => process.argv.includes(command));
+if (changesSchema && !ownerUrl && useTestDatabase) {
+  throw new Error(
+    'USE_TEST_DATABASE=true: the shared test database is migrated automatically after a merge ' +
+      'to main (issue #46); contributors never migrate it. To try a migration, point ' +
+      'DATABASE_URL (or DATABASE_URL_DIRECT) at your own Postgres instead.',
+  );
+}
 
 // db:generate needs no database, so it must work without a URL. Commands that connect fail
 // against this placeholder, whose name says what's missing.
 const url =
-  process.env.DATABASE_URL_DIRECT?.trim() ||
-  process.env.DATABASE_URL?.trim() ||
+  ownerUrl ||
+  (useTestDatabase ? TEST_DB_CONNECTION_URL : undefined) ||
   'postgresql://DATABASE_URL-not-set';
 
 export default defineConfig({

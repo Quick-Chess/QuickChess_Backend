@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { parseEnv } from '../../../src/config/env.js';
+import { TEST_DB_CONNECTION_URL } from '../../../src/db/test_db.config.js';
 
 /** Run parseEnv and return the thrown message (or fail if it didn't throw). */
 function parseError(source: NodeJS.ProcessEnv): string {
@@ -24,11 +25,14 @@ const VALID = {
 
 describe('parseEnv', () => {
   it('reads a complete set, converting numbers and lists', () => {
+    const { DATABASE_URL, ...rest } = VALID;
     expect(parseEnv({ ...VALID })).toEqual({
-      ...VALID,
+      ...rest,
       PORT: 3000,
       MAX_LIVE_GAMES: 5,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
+      databaseUrl: DATABASE_URL,
+      databaseTarget: 'configured',
     });
   });
 
@@ -66,5 +70,68 @@ describe('parseEnv', () => {
         expect(parseError({ ...VALID, CORS_ORIGINS: value })).toContain('CORS_ORIGINS');
       },
     );
+  });
+
+  describe('the database: exactly one of USE_TEST_DATABASE=true or DATABASE_URL', () => {
+    const { DATABASE_URL, ...withoutDatabase } = VALID;
+
+    it('USE_TEST_DATABASE=true alone → the shared test database', () => {
+      const env = parseEnv({ ...withoutDatabase, USE_TEST_DATABASE: 'true' });
+
+      expect(env.databaseUrl).toBe(TEST_DB_CONNECTION_URL);
+      expect(env.databaseTarget).toBe('test');
+    });
+
+    it.each([undefined, 'false', ' false ', ''])(
+      'DATABASE_URL alone (USE_TEST_DATABASE=%j) → that database',
+      (useTest) => {
+        const env = parseEnv({ ...VALID, USE_TEST_DATABASE: useTest });
+
+        expect(env.databaseUrl).toBe(DATABASE_URL);
+        expect(env.databaseTarget).toBe('configured');
+      },
+    );
+
+    it('neither variable exposes the raw sources on env', () => {
+      const env = parseEnv({ ...withoutDatabase, USE_TEST_DATABASE: 'true' });
+
+      expect(env).not.toHaveProperty('DATABASE_URL');
+      expect(env).not.toHaveProperty('USE_TEST_DATABASE');
+    });
+
+    it('both set → refuses to start, naming both', () => {
+      const message = parseError({ ...VALID, USE_TEST_DATABASE: 'true' });
+
+      expect(message).toContain('both set');
+      expect(message).toContain('USE_TEST_DATABASE');
+      expect(message).toContain('DATABASE_URL');
+    });
+
+    it.each([
+      ['neither set', {}],
+      ['USE_TEST_DATABASE=false and no DATABASE_URL', { USE_TEST_DATABASE: 'false' }],
+      ['blank DATABASE_URL', { DATABASE_URL: '  ' }],
+    ])('%s → refuses to start, saying what to set', (_case, extra) => {
+      const message = parseError({ ...withoutDatabase, ...extra });
+
+      expect(message).toContain('No database');
+      expect(message).toContain('USE_TEST_DATABASE=true');
+      expect(message).toContain('DATABASE_URL');
+    });
+
+    it.each(['yes', '1', 'TRUE', 'on'])('USE_TEST_DATABASE=%j → refuses to start', (value) => {
+      const message = parseError({ ...withoutDatabase, USE_TEST_DATABASE: value });
+
+      expect(message).toContain('USE_TEST_DATABASE');
+      expect(message).toContain('Must be true or false');
+    });
+
+    it('the test database URL uses the restricted role, the pooler and full TLS checks', () => {
+      const url = new URL(TEST_DB_CONNECTION_URL);
+
+      expect(url.username).toBe('user_dev');
+      expect(url.hostname).toContain('-pooler');
+      expect(url.searchParams.get('sslmode')).toBe('verify-full');
+    });
   });
 });

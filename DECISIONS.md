@@ -1408,8 +1408,48 @@ A second review, done one item at a time.
     (mulberry32), skipping moves that end the game or promote, so every run plays the same
     game. Checked that the speed test fails with the old replay put back (145 ms per move).
 
+## Step 56 — One shared, public test database, picked with `USE_TEST_DATABASE` (GitHub issue #45)
+
+- **Goal:** contributors run the backend without creating a database or holding any credential.
+- **Switch:** `.env` has exactly one of `USE_TEST_DATABASE=true` (the shared test database) or
+  `DATABASE_URL` (production on EC2, or a contributor's own Postgres). Both, neither, or a value
+  other than `true`/`false` stops the start with a message saying what to set. Only
+  `config/env.ts` reads them and exposes `env.databaseUrl` and `env.databaseTarget`
+  (`'test'`/`'configured'`); `DATABASE_URL` is no longer on `env`, so nothing can bypass the choice.
+- **The test connection string is committed** (`src/db/test_db.config.ts`) in this public repository,
+  on purpose (maintainer's call, for easy onboarding). It is safe only because:
+  - the test database is a **separate Neon project**: on the free plan, storage (0.5 GB) and
+    compute hours are limits per project, so using it up can't suspend production (it was a
+    branch of the production project before);
+  - its role `user_dev` can only `SELECT`/`INSERT`/`UPDATE`/`DELETE` rows: no `TRUNCATE`, no
+    `DROP`/`ALTER` (it owns no table), no `CREATE` (no own tables to fill the storage), limited to
+    10 connections, statements stop after 30 s (set up in issue #48);
+  - data older than 7 days is deleted every night (issue #46).
+    Accepted: anyone can read, change or delete the test data. Contributors are told to use fake
+    data only.
+- **On the test database:** logs are **never** saved (maintainer's requirement): `startSavingLogs()`
+  returns early, so no listener, no 2 s timer and no insert exist; the console still shows every
+  entry. The pool keeps at most 3 connections, closed after 10 s idle, so Neon can scale to zero.
+  Production is unchanged (10 connections, 30 s, logs saved).
+- **Migrations** need the owner, which `user_dev` isn't: `drizzle.config.ts` refuses
+  `migrate`/`push` with `USE_TEST_DATABASE=true` and no owner URL, with a message instead of a
+  Postgres permission error. New migrations reach the test database through a workflow after a
+  merge to `main` (issue #46).
+- **No production guard** (maintainer's call): the server doesn't detect production, so a
+  `USE_TEST_DATABASE=true` on EC2 would not be refused. Instead, the startup log names the
+  database and whether logs are saved, and the production checklist says to check it after each
+  deploy.
+- **Alternatives considered:** `APP_ENV` plus a tag on each database (issue #27, PR #28): safer
+  against mix-ups, but every contributor needed a credential and two settings; replaced by this.
+  A gitignored connection file shared privately: safest, but harder onboarding.
+- **Tests:** every combination of the two variables; the resolved URL and target; the test URL
+  uses `user_dev`, the pooler and `sslmode=verify-full`; no insert and no timer on the test
+  database, saving every 2 s with `DATABASE_URL`; the pool settings per target.
+
 ## Open items (known gaps)
 
+- **Production database growth** (issue #47): production `logs` and expired logins are never
+  deleted, so production storage only grows toward Neon's free 0.5 GB.
 - **Guest play is shelved** (Step 46): to be redesigned and rebuilt from `_shelved/guest-module/`.
 - **Frontend bug:** a move made while disconnected is not sent, but stays on the board after
   reconnecting, until the page is reloaded (`pending` in `GamePage.tsx`).

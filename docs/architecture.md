@@ -14,7 +14,8 @@ src/
   app.ts               createApp(): middleware in order, routes, 404, error handler (no port)
 
   config/env.ts        Reads and validates every environment variable. Import `env` from here;
-                       never read process.env anywhere else
+                       never read process.env anywhere else. Picks the database: env.databaseUrl
+                       and env.databaseTarget ('test' or 'configured')
 
   routes/
     index.ts           THE list of every top-level URL (/health, /auth, /games, /me, /admin)
@@ -41,6 +42,7 @@ src/
                        swapped (plain functions; untested SQL)
 
   db/                  Database connection (pg pool + Drizzle) and the table definitions (schema/)
+    test_db.config.ts  The shared test database's public connection (USE_TEST_DATABASE=true)
 
   game/                Chess data and helpers (no HTTP, no WebSocket)
     types.ts           Game, move and player shapes; starting position; time control
@@ -80,7 +82,8 @@ tests/
   support/             memory-repositories.ts: accounts, admins, logins and saved games kept in memory;
                        players.ts: a logged-in test player and its session cookie
   setup-env.ts         Test environment: a test value for every variable (.env can't change
-                       them), silent logs, a DATABASE_URL that reaches nothing
+                       them), silent logs, a DATABASE_URL that reaches nothing and
+                       USE_TEST_DATABASE=false (so a developer's .env can't add it)
   setup-repositories.ts  Installs the in-memory repositories before every test file
 ```
 
@@ -88,22 +91,34 @@ tests/
 
 PostgreSQL on Neon, used through Drizzle (`src/db/`), driver `pg` (a connection pool).
 
-| Table            | One row per          | Saved                                             |
-| ---------------- | -------------------- | ------------------------------------------------- |
-| `users`          | account              | at sign-up                                        |
-| `games`          | finished game        | when the game ends                                |
-| `moves`          | move of a saved game | when the game ends                                |
-| `refresh_tokens` | login on one device  | at login; renewed while in use; deleted at logout |
-| `logs`           | log entry            | every 2 seconds (time in `logged_at`, rest JSON)  |
-| `admin_users`    | admin account        | with `npm run admin:create`                       |
+The app uses exactly one database, chosen in `.env` and resolved in `config/env.ts`:
+
+| `.env`                   | Database                                                  | Connection pool                  | Logs saved in `logs` |
+| ------------------------ | --------------------------------------------------------- | -------------------------------- | -------------------- |
+| `DATABASE_URL=…`         | that one: production on EC2, or a contributor's own       | up to 10, closed after 30 s idle | yes                  |
+| `USE_TEST_DATABASE=true` | the shared test database (`db/test_db.config.ts`), public | up to 3, closed after 10 s idle  | **never**            |
+
+The test database is a separate Neon project. Its login, `user_dev`, can only read and write rows
+(no `TRUNCATE`, `DROP`, `ALTER` or `CREATE`), so its connection string can be public. Data older
+than 7 days is deleted every night. No code outside `config/env.ts` reads `DATABASE_URL`,
+`USE_TEST_DATABASE` or the test config; `drizzle.config.ts` (migrations) reads them on its own.
+
+| Table            | One row per          | Saved                                                                        |
+| ---------------- | -------------------- | ---------------------------------------------------------------------------- |
+| `users`          | account              | at sign-up                                                                   |
+| `games`          | finished game        | when the game ends                                                           |
+| `moves`          | move of a saved game | when the game ends                                                           |
+| `refresh_tokens` | login on one device  | at login; renewed while in use; deleted at logout                            |
+| `logs`           | log entry            | every 2 seconds (time in `logged_at`, rest JSON); never on the test database |
+| `admin_users`    | admin account        | with `npm run admin:create`                                                  |
 
 Games in progress live in memory only.
 
-| Command               | What it does                                                           |
-| --------------------- | ---------------------------------------------------------------------- |
-| `npm run db:generate` | after changing `src/db/schema/`: writes a new SQL file in `drizzle/`   |
-| `npm run db:migrate`  | runs the SQL files not yet applied (uses `DATABASE_URL_DIRECT` if set) |
-| `npm run db:studio`   | a local browser for the tables                                         |
+| Command               | What it does                                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run db:generate` | after changing `src/db/schema/`: writes a new SQL file in `drizzle/`                                                               |
+| `npm run db:migrate`  | runs the SQL files not yet applied (uses `DATABASE_URL_DIRECT` if set); needs the owner, so it refuses on the shared test database |
+| `npm run db:studio`   | a local browser for the tables                                                                                                     |
 
 The files in `drizzle/` are only ever written by drizzle-kit, never by hand. When existing rows
 must be changed for a migration to apply, a temporary script in `src/scripts/` does it through

@@ -19,6 +19,10 @@ Things to verify on a production server. (The deployment itself is handled by th
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that
       brings new migrations). Readiness (`/health/ready`) answers 503 while it is unreachable.
+- [ ] **Never `USE_TEST_DATABASE`** in the production `.env`: that database is public, and
+      real users' data would end up in it. The server doesn't detect production by itself.
+      After every deploy, check the startup log line `database connected`: it must say
+      `"database":"DATABASE_URL"` and `"logs":"console and database"`.
 - [ ] **`JWT_SECRET`**: a new random secret, not the one from your computer.
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).

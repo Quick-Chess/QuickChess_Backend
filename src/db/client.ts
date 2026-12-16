@@ -1,8 +1,9 @@
 /**
  * The database connection: a `pg` connection pool, and Drizzle on top of it.
  *
- *   pool → keeps up to 10 (pg's default) TCP connections to Postgres open and lends one to each
- *          query, so queries don't pay for opening a connection (TLS + login, ~50–200 ms to Neon)
+ *   pool → keeps a few TCP connections to Postgres open and lends one to each query, so queries
+ *          don't pay for opening a connection (TLS + login, ~50–200 ms to Neon). How many, and for
+ *          how long, depends on the database (POOL_SETTINGS below).
  *   db   → Drizzle: builds the SQL from the schema in ./schema and runs it through the pool
  *
  * Only the repositories use getDb(). This is the only file that knows the driver is `pg`.
@@ -12,16 +13,34 @@
  */
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
-import { env } from '../config/env.js';
+import { env, type DatabaseTarget } from '../config/env.js';
 import { logger } from '../lib/logger/index.js';
 import * as schema from './schema/index.js';
 
 const dbLogger = logger.child({ service: 'db' });
 
+interface PoolSettings {
+  /** The most connections open at once. */
+  max: number;
+  /** Close a connection unused for this long (Neon may also close idle ones; the pool reopens). */
+  idleTimeoutMillis: number;
+}
+
+/**
+ * configured (production): up to 10 connections (pg's default), closed after 30 s unused.
+ * test: the shared test database, used by many contributors' computers at once, where the role
+ *   may hold at most 10 connections in total and Neon bills compute time while any connection is
+ *   open. At most 3 per computer, closed after 10 s unused, so Neon can scale to zero soon after
+ *   you stop.
+ */
+export const POOL_SETTINGS: Readonly<Record<DatabaseTarget, PoolSettings>> = Object.freeze({
+  configured: { max: 10, idleTimeoutMillis: 30_000 },
+  test: { max: 3, idleTimeoutMillis: 10_000 },
+});
+
 const pool = new pg.Pool({
-  connectionString: env.DATABASE_URL,
-  // Close connections unused for 30 s (Neon may also close idle ones; the pool reopens).
-  idleTimeoutMillis: 30_000,
+  connectionString: env.databaseUrl,
+  ...POOL_SETTINGS[env.databaseTarget],
   // An unreachable database fails a request after 10 s instead of hanging it forever.
   connectionTimeoutMillis: 10_000,
 });

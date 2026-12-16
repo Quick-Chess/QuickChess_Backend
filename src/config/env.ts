@@ -9,6 +9,12 @@
  * values differ (your machine's .env, the server's .env). A missing or blank one stops the
  * server at startup, naming it. .env.example lists them all.
  *
+ * The one exception is the database, which comes from exactly ONE of two variables:
+ *   USE_TEST_DATABASE=true  → the shared, public test database (db/test_db.config.ts): contributors
+ *   DATABASE_URL=…          → any other Postgres: production on EC2, or your own
+ * Both or neither stops the server. The rest of the app uses `env.databaseUrl` and
+ * `env.databaseTarget` and never reads either variable or the test config itself.
+ *
  * Rule for the rest of the codebase: never read `process.env` directly — import `env` from here.
  *
  * Adding a new variable = add one line to `envSchema` (+ document it in .env.example, and give
@@ -16,6 +22,7 @@
  */
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { TEST_DB_CONNECTION_URL } from '../db/test_db.config.js';
 
 // ── 1. Load the file ─────────────────────────────────────────────────────────
 // A variable already set (by the shell, the server, or tests/setup-env.ts) is not replaced.
@@ -59,8 +66,15 @@ const envSchema = z.object({
     )
     .pipe(z.array(origin).min(1)),
 
-  // The Postgres database (Neon): accounts, finished games, logs.
-  DATABASE_URL: z.string().trim().min(1),
+  // The database: exactly one of these two (checked below, in withDatabase).
+  // true → the shared test database; false or unset → DATABASE_URL.
+  USE_TEST_DATABASE: z
+    .string()
+    .trim()
+    .pipe(z.enum(['true', 'false'], { error: 'Must be true or false' }))
+    .optional(),
+  // Any other Postgres database (Neon in production): accounts, finished games, logs.
+  DATABASE_URL: z.string().trim().min(1).optional(),
 
   // Secret used to sign access and refresh tokens (JWTs). Random, at least 32 characters.
   JWT_SECRET: z.string().min(32, 'Must be at least 32 characters'),
@@ -70,7 +84,40 @@ const envSchema = z.object({
   REFRESH_TOKEN_TTL: ttl,
 });
 
-export type Env = z.infer<typeof envSchema>;
+/**
+ * Which database the app uses:
+ *   'test'       → the shared, public test database (USE_TEST_DATABASE=true). Logs are not saved
+ *                  in it and the connection pool is small (see db/client.ts, logs.service.ts).
+ *   'configured' → the database in DATABASE_URL (production, or a contributor's own).
+ */
+export type DatabaseTarget = 'test' | 'configured';
+
+type ParsedEnv = z.infer<typeof envSchema>;
+
+export type Env = Omit<ParsedEnv, 'USE_TEST_DATABASE' | 'DATABASE_URL'> & {
+  /** The connection string the app connects with. */
+  databaseUrl: string;
+  databaseTarget: DatabaseTarget;
+};
+
+const DATABASE_CHOICE =
+  'Set exactly one: USE_TEST_DATABASE=true (the shared test database, for contributors) or ' +
+  'DATABASE_URL=postgresql://… (production, or your own Postgres). See .env.example.';
+
+/** Check the database choice and resolve it; an error message when it's not exactly one. */
+function withDatabase(parsed: ParsedEnv): Env | string {
+  const { USE_TEST_DATABASE, DATABASE_URL, ...rest } = parsed;
+  const useTest = USE_TEST_DATABASE === 'true';
+
+  if (useTest && DATABASE_URL !== undefined) {
+    return `USE_TEST_DATABASE=true and DATABASE_URL are both set. ${DATABASE_CHOICE}`;
+  }
+  if (useTest) return { ...rest, databaseUrl: TEST_DB_CONNECTION_URL, databaseTarget: 'test' };
+  if (DATABASE_URL !== undefined) {
+    return { ...rest, databaseUrl: DATABASE_URL, databaseTarget: 'configured' };
+  }
+  return `No database: neither USE_TEST_DATABASE=true nor DATABASE_URL is set. ${DATABASE_CHOICE}`;
+}
 
 // ── 3. Parse ─────────────────────────────────────────────────────────────────
 /**
@@ -94,7 +141,11 @@ export function parseEnv(source: NodeJS.ProcessEnv): Readonly<Env> {
     throw new Error(`Invalid environment configuration:\n${z.prettifyError(result.error)}`);
   }
 
-  return Object.freeze(result.data);
+  const resolved = withDatabase(result.data);
+  if (typeof resolved === 'string') {
+    throw new Error(`Invalid environment configuration:\n✖ ${resolved}`);
+  }
+  return Object.freeze(resolved);
 }
 
 export const env = parseEnv(process.env);
