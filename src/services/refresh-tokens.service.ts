@@ -1,7 +1,7 @@
 /**
  * Logins: start one, keep it going, end it. One refresh_tokens row per login (per device).
  *
- * A renewal (POST /auth/refresh) gives the row a new 4-character id, moves its expiry
+ * A renewal (POST /auth/refresh) gives the row a new 16-character id, moves its expiry
  * REFRESH_TOKEN_TTL ahead, and gives the browser new tokens. The old refresh token stops working
  * at once. So a login lasts until it goes unused for REFRESH_TOKEN_TTL, or until logout deletes
  * the row.
@@ -17,7 +17,7 @@ import {
 import { UnauthorizedError } from '../lib/errors/index.js';
 import { getRefreshTokensRepository } from '../repositories/refresh-tokens.repository.js';
 
-const TOKEN_ID_LENGTH = 4;
+const TOKEN_ID_LENGTH = 16;
 const TOKEN_ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
 /** The part of a user the tokens need. */
@@ -67,7 +67,7 @@ function getExpiryDate(now: Date): Date {
   return new Date(now.getTime() + REFRESH_TOKEN_TTL_MS);
 }
 
-/** Four random characters. */
+/** Sixteen random characters. */
 function generateTokenId(): string {
   return Array.from(
     { length: TOKEN_ID_LENGTH },

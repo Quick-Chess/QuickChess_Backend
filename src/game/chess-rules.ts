@@ -31,8 +31,9 @@ function parseChessJsColor(c: 'w' | 'b'): Color {
  * Can `color` still possibly checkmate in this position? Used when the opponent runs out of
  * time: running out of time is a loss only if the other side could still win; otherwise draw.
  *
- * Conservative version of the rule: `color` cannot win with a lone king, or with king and a
- * single bishop or knight against a lone king. Every other case counts as "can checkmate".
+ * Under FIDE Article 6.9, `color` cannot win if the position is insufficient material
+ * (including same-coloured bishops), or with a lone king, or with king and a single bishop
+ * or knight against a lone king. Every other case counts as "can checkmate".
  */
 export function canCheckmate(fen: string, color: Color): boolean {
   const c = color === 'white' ? 'w' : 'b';
@@ -47,6 +48,16 @@ export function canCheckmate(fen: string, color: Color): boolean {
   if (own.length === 0) return false;
   if (own.length === 1 && (own[0]!.type === 'b' || own[0]!.type === 'n') && opponentHasOnlyKing) {
     return false;
+  }
+  if (pieces.length === 2 && pieces.every((p) => p!.type === 'b')) {
+    const bishopColors: number[] = [];
+    const board = new Chess(fen).board();
+    for (let r = 0; r < 8; r++) {
+      for (let f = 0; f < 8; f++) {
+        if (board[r]?.[f]?.type === 'b') bishopColors.push((r + f) % 2);
+      }
+    }
+    if (bishopColors.length === 2 && bishopColors[0] === bishopColors[1]) return false;
   }
   return true;
 }

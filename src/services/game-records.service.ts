@@ -9,6 +9,8 @@
  * Also the reading side: an account's past games (the list and one game for the replay) and
  * its win/loss record.
  */
+import { findPgError, PG_UNIQUE_VIOLATION } from '../db/errors.js';
+import { generateGameId } from '../game/game-id.js';
 import type { GameRow, NewGameRow, NewMoveRow } from '../db/schema/index.js';
 import type {
   Color,
@@ -29,6 +31,32 @@ const recordsLogger = logger.child({ service: 'game-records' });
 
 // Saves still running, so shutdown can wait for them before closing the database.
 const savesInProgress = new Set<Promise<void>>();
+
+/** Saves the game; if its id is already taken by a saved game, saves it under a fresh id. Returns the id used. */
+async function insertFinishedGameOnce(
+  repo: ReturnType<typeof getGamesRepository>,
+  row: NewGameRow,
+  moveRows: NewMoveRow[],
+): Promise<string> {
+  try {
+    await repo.insertFinishedGame(row, moveRows);
+    return row.id;
+  } catch (error) {
+    const pg = findPgError(error);
+    if (pg?.code !== PG_UNIQUE_VIOLATION || pg.constraint !== 'games_pkey') throw error;
+    const retryId = generateGameId();
+    recordsLogger.error('game id already saved; saving under a fresh id', {
+      gameId: row.id,
+      retryId,
+      err: error,
+    });
+    await repo.insertFinishedGame(
+      { ...row, id: retryId },
+      moveRows.map((m) => ({ ...m, gameId: retryId })),
+    );
+    return retryId;
+  }
+}
 
 /** Save `game` (which has just finished). Never throws. */
 export function saveFinishedGame(game: Game): void {
@@ -66,12 +94,11 @@ export function saveFinishedGame(game: Game): void {
     clockMsLeft: move.clockMsLeft,
   }));
 
-  const save = getGamesRepository()
-    .insertFinishedGame(row, moveRows)
+  const save = insertFinishedGameOnce(getGamesRepository(), row, moveRows)
     .then(
-      () =>
+      (savedId) =>
         recordsLogger.info('game saved', {
-          gameId: game.gameId,
+          gameId: savedId,
           reason: result.reason,
           moves: moveRows.length,
         }),
