@@ -27,7 +27,7 @@
     "db:studio": "drizzle-kit studio",
     "admin:create": "tsx src/scripts/create-admin.ts"
   },
-  "license": "ISC",
+  "license": "MIT",
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@jest/globals": "^30.5.2",
