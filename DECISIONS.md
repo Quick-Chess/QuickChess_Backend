@@ -79,7 +79,8 @@ Format per entry: **Decision** — why. _Alternatives:_ what was not chosen and 
 - **The server is the only judge.** The browser shows a move only after the server's
   `game_state` comes back.
 - **The position is rebuilt from the stored FEN for each move.** Simple; enough for legality.
-  Repetition draws need the move history (see step 6).
+  Repetition draws need the move history (see step 6). _(Replaced in Step 55: one board kept
+  per game.)_
 - **Check order:** game exists → you are a player → game started → not over → your turn → legal.
   Errors go only to the sender.
 - **The move message includes `gameId`** (explicit, no hidden per-connection state). A player who
@@ -131,6 +132,8 @@ Format per entry: **Decision** — why. _Alternatives:_ what was not chosen and 
 - **The game is replayed from its move list for every move** (not rebuilt from the last FEN),
   because repetition depends on earlier positions. Cost is negligible (well under 1 ms).
   _Alternative:_ store a list of past positions — faster, but duplicates information.
+  _(Replaced in Step 55: the cost was wrong — 31 ms at 300 plies — and one board is now kept per
+  game.)_
 - **Resignation is allowed at any time while active**, including before the first moves (it
   still counts as a win for the opponent; not turned into an abort).
 - **Draw offers:**
@@ -1375,6 +1378,35 @@ A second review, done one item at a time.
   game holds its slot (creating → 503); a rematch at the limit starts and the finished game is
   gone at the same moment (count unchanged); creating is still refused.
 - Tests for the feature itself: after the user approves.
+
+## Step 55 — One board per live game (GitHub issue #3; replaces Step 6's replay)
+
+- **Problem:** every `move` message replayed the whole game with chess.js before checking the
+  new move (needed for repetition draws). The cost grew with game length and ran on the one
+  Node thread all games share. Measured: 3.5 ms per move at 40 plies, 8.5 ms at 100, 31 ms at
+  300; about 32 illegal moves a second from one player at 300 plies kept the server 100% busy.
+- **Fix:** `ChessPosition` in `chess-rules.ts` (still the only file using chess.js) holds one
+  chess.js board for the whole game; `position.tryMove(request)` plays the move if legal, and an
+  illegal one leaves the board unchanged. Repetition and fifty-move detection use the board's own
+  history. Measured after: about 0.03 ms per move at any game length.
+- **Stored on the `Game`** (`game.position`), not in a separate `Map<gameId, board>` as the
+  issue proposed: the board leaves memory with its game, so no exit path (cancel, creator away,
+  rematch window, `clearGames`) needs its own cleanup, and none can leak. `buildGameView` lists
+  its fields, so the board is never sent; saving reads named fields, so it is never saved.
+- **Existing tests:** the chess-rules tests use a small helper (new board, play the history, try
+  the move), so every test is unchanged. 310 tests pass.
+- **Not in this step:** a per-connection message limit (issue #1). After this fix a flood of
+  2,000 messages a second still costs about 6% of the CPU.
+- **Tests (after approval), 315 in total.** Threefold repetition through `makeMove` and "an
+  illegal first move changes nothing" were already covered. New:
+  - chess-rules: a refused move (no promotion piece, impossible move) leaves the board as it
+    was; the next legal move plays from the same position.
+  - games service: an illegal move mid-game leaves the board as it was; two games played in
+    turns don't affect each other; a rematch starts on a fresh board; an illegal move after
+    300 plies takes under 2 ms (average of 50).
+  - The 300-ply game comes from chess.js in the test with a fixed-seed random generator
+    (mulberry32), skipping moves that end the game or promote, so every run plays the same
+    game. Checked that the speed test fails with the old replay put back (145 ms per move).
 
 ## Open items (known gaps)
 

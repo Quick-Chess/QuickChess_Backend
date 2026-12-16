@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from '@jest/globals';
-import { canCheckmate, tryMove } from '../../../src/game/chess-rules.js';
+import { ChessPosition, canCheckmate } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type MoveRequest } from '../../../src/game/types.js';
 
 // White pawn on e7 about to promote; kings on e1 (white) and a2 (black).
@@ -8,6 +8,13 @@ const PROMOTION_FEN = '8/4P3/8/8/8/8/k7/4K3 w - - 0 1';
 /** "e2e4" → { from: 'e2', to: 'e4' } */
 function moves(...list: string[]): MoveRequest[] {
   return list.map((m) => ({ from: m.slice(0, 2), to: m.slice(2, 4) }));
+}
+
+/** A board at `fen`, with `history` played on it, then `request` tried. */
+function tryMove(fen: string, history: MoveRequest[], request: MoveRequest) {
+  const position = new ChessPosition(fen);
+  for (const played of history) position.tryMove(played);
+  return position.tryMove(request);
 }
 
 describe('canCheckmate', () => {
@@ -84,6 +91,19 @@ describe('tryMove', () => {
     expect(result).toMatchObject({
       legal: true,
       move: { from: 'e7', to: 'e8', promotion: 'n', san: 'e8=N' },
+    });
+  });
+
+  it('a refused move leaves the board unchanged: the next legal move plays from the same position', () => {
+    const position = new ChessPosition(PROMOTION_FEN);
+
+    expect(position.tryMove({ from: 'e7', to: 'e8' }).legal).toBe(false); // no promotion piece
+    expect(position.tryMove({ from: 'e1', to: 'e3' }).legal).toBe(false); // not a king move
+
+    expect(position.tryMove({ from: 'e7', to: 'e8', promotion: 'q' })).toMatchObject({
+      legal: true,
+      move: { color: 'white', san: 'e8=Q' },
+      fen: '4Q3/8/8/8/8/8/k7/4K3 b - - 0 1',
     });
   });
 

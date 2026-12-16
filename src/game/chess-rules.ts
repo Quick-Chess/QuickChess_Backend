@@ -1,9 +1,16 @@
 /**
  * Chess rules — the only file that uses the chess.js library. Everything else works with plain
- * data (FEN strings and move objects).
+ * data (FEN strings and move objects) and ChessPosition.
  */
 import { Chess, type Square as ChessSquare } from 'chess.js';
-import type { ChessMove, Color, GameResult, MoveRequest, PromotionPiece } from './types.js';
+import {
+  STARTING_FEN,
+  type ChessMove,
+  type Color,
+  type GameResult,
+  type MoveRequest,
+  type PromotionPiece,
+} from './types.js';
 
 export type MoveResult =
   | {
@@ -64,58 +71,54 @@ function getEndingAfterMove(chess: Chess, mover: Color): GameResult | null {
 }
 
 /**
- * Try a move after the moves in `history` were played from `startFen`.
- * Returns the new position (and how the game ended, if it did), or why the move is not legal.
- * Does not know about players or turns of the game; the caller checks those first.
- *
- * The whole game is replayed (not just the last position) because repetition draws depend on
- * earlier positions. A long game takes a few milliseconds.
+ * One game's board, kept for the whole game: the position and every earlier position (which
+ * repetition draws need). Checking a move takes the same time however long the game is.
  */
-export function tryMove(
-  startFen: string,
-  history: MoveRequest[],
-  request: MoveRequest,
-): MoveResult {
-  const chess = new Chess(startFen);
-  for (const played of history) {
-    chess.move({
-      from: played.from,
-      to: played.to,
-      ...(played.promotion && { promotion: played.promotion }),
-    });
+export class ChessPosition {
+  private readonly chess: Chess;
+
+  constructor(fen: string = STARTING_FEN) {
+    this.chess = new Chess(fen);
   }
 
-  // A pawn reaching the last rank must say what it becomes. chess.js would just call the
-  // move illegal; a precise reason helps the browser ask the player which piece they want.
-  const needsPromotion = chess
-    .moves({ square: request.from as ChessSquare, verbose: true })
-    .some((m) => m.to === request.to && m.promotion !== undefined);
-  if (needsPromotion && !request.promotion) {
-    return { legal: false, reason: 'This move needs a promotion piece (q, r, b or n)' };
-  }
+  /**
+   * Play the move if it is legal. Returns the new position (and how the game ended, if it did),
+   * or why the move is not legal; an illegal move leaves the board unchanged.
+   * Does not know about players or turns of the game; the caller checks those first.
+   */
+  tryMove(request: MoveRequest): MoveResult {
+    // A pawn reaching the last rank must say what it becomes. chess.js would just call the
+    // move illegal; a precise reason helps the browser ask the player which piece they want.
+    const needsPromotion = this.chess
+      .moves({ square: request.from as ChessSquare, verbose: true })
+      .some((m) => m.to === request.to && m.promotion !== undefined);
+    if (needsPromotion && !request.promotion) {
+      return { legal: false, reason: 'This move needs a promotion piece (q, r, b or n)' };
+    }
 
-  try {
-    const move = chess.move({
-      from: request.from,
-      to: request.to,
-      ...(needsPromotion && { promotion: request.promotion }),
-    });
-    return {
-      legal: true,
-      move: {
-        color: parseChessJsColor(move.color),
-        from: move.from,
-        to: move.to,
-        ...(move.promotion && { promotion: move.promotion as PromotionPiece }),
-        san: move.san,
-      },
-      fen: chess.fen(),
-      turn: parseChessJsColor(chess.turn()),
-      ending: getEndingAfterMove(chess, parseChessJsColor(move.color)),
-    };
-  } catch {
-    // chess.js throws on any illegal move (wrong piece movement, leaves own king in check,
-    // empty square, ...).
-    return { legal: false, reason: `${request.from}-${request.to} is not a legal move` };
+    try {
+      const move = this.chess.move({
+        from: request.from,
+        to: request.to,
+        ...(needsPromotion && { promotion: request.promotion }),
+      });
+      return {
+        legal: true,
+        move: {
+          color: parseChessJsColor(move.color),
+          from: move.from,
+          to: move.to,
+          ...(move.promotion && { promotion: move.promotion as PromotionPiece }),
+          san: move.san,
+        },
+        fen: this.chess.fen(),
+        turn: parseChessJsColor(this.chess.turn()),
+        ending: getEndingAfterMove(this.chess, parseChessJsColor(move.color)),
+      };
+    } catch {
+      // chess.js throws on any illegal move (wrong piece movement, leaves own king in check,
+      // empty square, ...) without changing the board.
+      return { legal: false, reason: `${request.from}-${request.to} is not a legal move` };
+    }
   }
 }
