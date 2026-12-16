@@ -1,16 +1,21 @@
-# Pull request checks. Each check shows as its own line on the pull request:
+# Pull request checks: ONE workflow, one run per change, seven checks. Every one of them is a
+# required status check on main (the ruleset lists them by name), so any failure blocks merging.
 #
-#   Ready-for-review label   Fails until the pull request carries the READY_FOR_REVIEW label.
-#   Issue status: In Code Review  Every issue the description closes ("Closes #13") is In Code Review on
-#                            the team board (needs the PROJECT_TOKEN secret; see that job).
+#   Ready for review           Fails at once (no checkout, no install) until the pull request has
+#                              the READY_FOR_REVIEW label. Until then NOTHING else runs.
+#   Issue checks               The description closes an issue ("Closes #13"), that issue is
+#                              assigned to the PR author, and it is "In Code Review" on the board.
 #   Type check · Lint · Formatting · Unit tests · Production build
-#                            Run in parallel on every commit once the label is on.
+#                              In parallel, once the label is on.
 #
-# Linked issue and Issue assigned to PR author are in pr-issue-checks.yml.
+# Why a failing gate instead of not running at all: GitHub counts a SKIPPED required check as
+# passed. If every job were skipped without the label, an unlabelled pull request could be merged
+# with nothing checked. Here the gate fails, and the other six are skipped only because the gate
+# failed, so the pull request stays blocked until the label is added and everything passes.
 #
-# Every one of these checks is a required status check on main (the ruleset lists them one by
-# one), so a failure of any of them blocks merging. A skipped check counts as passed on GitHub:
-# without the label, the five checks above are skipped, but "Ready-for-review label" fails.
+# Runs again on new commits, label changes and description edits. Assigning the issue or moving
+# it on the board doesn't start a run: press "Re-run" on "Issue checks" afterwards.
+# Logic of the issue checks: .github/scripts/check-linked-issues.cjs.
 
 name: PR checks
 
@@ -28,24 +33,86 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  label:
-    name: Ready-for-review label
+  ready:
+    name: Ready for review
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require the READY_FOR_REVIEW label
         if: ${{ !contains(github.event.pull_request.labels.*.name, 'READY_FOR_REVIEW') }}
         run: |
-          echo "::error title=Not ready for review::Add the READY_FOR_REVIEW label when this pull request is ready. The checks then run on every commit."
+          echo "::error title=Not ready for review::Add the READY_FOR_REVIEW label when this pull request is ready for review. All checks then run, and again on every commit."
           exit 1
       - name: Label present
-        run: echo "READY_FOR_REVIEW is on. Running type check, lint, formatting, unit tests and production build."
+        run: echo "READY_FOR_REVIEW is on. Running the issue checks and the code checks."
 
-  # One job per check (not a matrix): a run cancelled early then shows these names, never an
-  # unexpanded "matrix.check".
+  issues:
+    name: Issue checks
+    needs: ready
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    env:
+      IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+      HAS_PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Linked issue (the description closes an issue)
+        id: linked
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { checkLinkedIssue } = require('./.github/scripts/check-linked-issues.cjs');
+            await checkLinkedIssue({ github, context, core });
+
+      # The next two only make sense for a real linked issue; each still runs if the other fails,
+      # so one run reports every problem.
+      - name: Issue assigned to the PR author
+        if: ${{ !cancelled() && steps.linked.outcome == 'success' }}
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { checkAssignee } = require('./.github/scripts/check-linked-issues.cjs');
+            await checkAssignee({ github, context, core });
+
+      - name: Require the PROJECT_TOKEN secret
+        if: ${{ !cancelled() && steps.linked.outcome == 'success' && env.IS_FORK != 'true' && env.HAS_PROJECT_TOKEN != 'true' }}
+        run: |
+          echo "::error title=PROJECT_TOKEN missing::Repository secret PROJECT_TOKEN is not set. A maintainer adds it: a fine-grained token with read-only access to the organization's projects."
+          exit 1
+
+      - name: Issue status In Code Review on the board
+        if: ${{ !cancelled() && steps.linked.outcome == 'success' && env.IS_FORK != 'true' && env.HAS_PROJECT_TOKEN == 'true' }}
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ secrets.PROJECT_TOKEN }}
+          script: |
+            const { checkStatus } = require('./.github/scripts/check-linked-issues.cjs');
+            await checkStatus({
+              github,
+              context,
+              core,
+              board: { owner: 'Quick-Chess', ownerType: 'organization', number: 3, status: 'In Code Review' },
+            });
+
+      # Pull requests from forks get no secrets, so the board can't be read. Only outside
+      # contributors use forks (the team has write access); the code reviewer checks the board.
+      - name: 'Fork: board status not checked automatically'
+        if: ${{ !cancelled() && steps.linked.outcome == 'success' && env.IS_FORK == 'true' }}
+        run: echo "::notice title=Board status not checked::Pull request from a fork, which can't read the team board. The code reviewer makes sure the issue is In Code Review."
+
+  # One job per code check (not a matrix): each is its own line on the pull request, and a run
+  # cancelled early still shows these names.
   typecheck:
     name: Type check (TypeScript)
-    needs: label
+    needs: ready
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -59,7 +126,7 @@ jobs:
 
   lint:
     name: Lint (ESLint)
-    needs: label
+    needs: ready
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -73,7 +140,7 @@ jobs:
 
   format:
     name: Formatting (Prettier)
-    needs: label
+    needs: ready
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -87,7 +154,7 @@ jobs:
 
   unit-tests:
     name: Unit tests (Jest)
-    needs: label
+    needs: ready
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -101,7 +168,7 @@ jobs:
 
   build:
     name: Production build
-    needs: label
+    needs: ready
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -112,51 +179,3 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-
-  # Reading the board (a user-owned project) needs the PROJECT_TOKEN secret. Pull requests from
-  # forks get no secrets with pull_request, so for them pr-issue-status.yml (pull_request_target)
-  # checks the board as "Issue status: In Code Review (fork)", and this job takes over its result.
-  # Board changes don't start this check: after moving the issue, press "Re-run".
-  issue-status:
-    name: 'Issue status: In Code Review'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      checks: read
-    env:
-      IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-      HAS_PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN != '' }}
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          sparse-checkout: .github/scripts
-          persist-credentials: false
-
-      - name: Require the PROJECT_TOKEN secret
-        if: ${{ env.IS_FORK != 'true' && env.HAS_PROJECT_TOKEN != 'true' }}
-        run: |
-          echo "::error title=PROJECT_TOKEN missing::Repository secret PROJECT_TOKEN is not set. A maintainer adds it: a classic token with the read:project and public_repo scopes."
-          exit 1
-
-      - name: Every closed issue is In Code Review on the board
-        if: ${{ env.IS_FORK != 'true' }}
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ secrets.PROJECT_TOKEN }}
-          script: |
-            const { checkStatus } = require('./.github/scripts/check-linked-issues.cjs');
-            await checkStatus({
-              github,
-              context,
-              core,
-              board: { owner: 'Quick-Chess', ownerType: 'organization', number: 3, status: 'In Code Review' },
-            });
-
-      - name: 'Fork: result of "Issue status: In Code Review (fork)"'
-        if: ${{ env.IS_FORK == 'true' }}
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const { checkForkStatus } = require('./.github/scripts/check-linked-issues.cjs');
-            await checkForkStatus({ github, context, core });

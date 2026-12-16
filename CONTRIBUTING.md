@@ -11,6 +11,7 @@ QuickChess is two repositories that follow the same process:
 
 - [Code of conduct](#code-of-conduct)
 - [How work is tracked](#how-work-is-tracked)
+- [Roles and access](#roles-and-access)
 - [Step by step: from issue to merge](#step-by-step-from-issue-to-merge)
 - [Branches and commits](#branches-and-commits)
 - [Pull request checks](#pull-request-checks)
@@ -68,6 +69,21 @@ The board also has **Priority** (P0 = most urgent), **Size** (XS–XL), **Severi
 - **What to post:** your plan as an issue comment (what you'll change and why) before you start coding.
 - **What happens next:** a maintainer moves the issue on once the approach is agreed. This step is a team agreement, and no automated check enforces it.
 
+## Roles and access
+
+Access is given through teams in the [Quick-Chess organization](https://github.com/orgs/Quick-Chess/teams), never to individuals.
+
+| Who                      | Repositories | [Project board](https://github.com/orgs/Quick-Chess/projects/3) | Does                                                                                            |
+| ------------------------ | ------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| **maintainers**          | Admin        | Admin                                                           | Settings, rules, secrets, releases and deployments                                              |
+| **code_reviewers**       | Write        | Write                                                           | Review pull requests. **An approval from this team is required to merge into `main`**           |
+| **developers**           | Write        | Write                                                           | Work on their assigned issues: branches in the repository, pull requests, merging once approved |
+| **Outside contributors** | Read         | –                                                               | Fork the repository and open pull requests; a reviewer helps with the board and labels          |
+
+- **Merging into `main` needs:** an approval from a **code reviewer** (not the author), all [pull request checks](#pull-request-checks) passing, and every review conversation resolved. New commits dismiss earlier approvals. Nobody can push to `main` directly or bypass these rules, admins included.
+- **Who merges:** the **author**, once those are met, with **Squash and merge** (the only method allowed): one commit per pull request on `main`, titled after the pull request.
+- **Joining a team:** outside contributor → **developer** after a few good merged pull requests → **code reviewer** → **maintainer**. Ask a maintainer.
+
 ## Step by step: from issue to merge
 
 1. **Pick or open an issue.**
@@ -76,7 +92,7 @@ The board also has **Priority** (P0 = most urgent), **Size** (XS–XL), **Severi
    - For something new, open an issue first, using the bug or feature template, so the approach can be agreed before you invest time.
 2. **Agree on the approach** for anything non-trivial (**In Design Review**, see above).
 3. **Get the code.**
-   - **Team members:** create a branch in this repository.
+   - **Team members** (developers, code reviewers): create a branch in this repository.
    - **Everyone else:** [fork](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo) the repository, clone your fork, and create a branch there.
 
    ```bash
@@ -101,16 +117,16 @@ The board also has **Priority** (P0 = most urgent), **Size** (XS–XL), **Severi
 6. **Get the checks green** (see [Pull request checks](#pull-request-checks)):
    - the issue is **assigned to you**,
    - its Status is **In Code Review**,
-   - the PR has the `READY_FOR_REVIEW` label.
+   - the PR has the `READY_FOR_REVIEW` label: add it when the PR is ready for review. Before that, no checks run.
 
    If you can't edit the board or labels (for example from a fork), ask a maintainer in the pull request and they'll do it.
 
 7. **Address review feedback.**
    - Push more commits to the same branch; don't open a new pull request.
-   - Reply to each comment or resolve it.
+   - Reply to each comment. **Every review conversation must be resolved** before merging.
    - New commits dismiss earlier approvals, so the reviewer looks again.
 8. **Merge.**
-   - A maintainer merges once the checks pass and the PR is approved.
+   - Once a **code reviewer** has approved and every check passes, **you merge it** with **Squash and merge** (the only option).
    - The issue then closes and moves to **Done**, and the branch is deleted automatically (a **Restore branch** button stays on the pull request).
 
 ## Branches and commits
@@ -142,39 +158,39 @@ Examples: `fix/13-token-id-length`, `feat/21-ratings`, `docs/48-contributing-gui
 
 ## Pull request checks
 
-Every pull request runs these checks with GitHub Actions. **All are required** to merge into `main`:
+Every pull request runs **one workflow, PR checks**, with seven checks. **All are required** to merge into `main`.
 
-| Check                            | Passes when                                                                                     | How to fix a failure                                                                           |
-| -------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| **Ready-for-review label**       | The PR has the `READY_FOR_REVIEW` label                                                         | Add the label (maintainers can add it for you). The five code checks run only once it's there. |
-| **Linked issue**                 | The description closes at least one issue (`Closes #12`, `Fixes owner/repo#12` or an issue URL) | Edit the description. Keywords inside code blocks or HTML comments don't count.                |
-| **Issue assigned to PR author**  | Every closed issue is assigned to the PR's author                                               | Ask a maintainer to assign the issue to you.                                                   |
-| **Issue status: In Code Review** | Every closed issue's Status is **In Code Review** on the board                                  | Set the Status on the issue (sidebar → Projects → Status), or ask a maintainer.                |
-| **Type check (TypeScript)**      | `npm run typecheck` passes                                                                      | Run it locally and fix the errors.                                                             |
-| **Lint (ESLint)**                | `npm run lint` passes                                                                           | `npm run lint:fix` fixes most problems.                                                        |
-| **Formatting (Prettier)**        | `npm run format:check` passes                                                                   | Run `npm run format` and commit the result.                                                    |
-| **Unit tests (Jest)**            | `npm test` passes                                                                               | Run the tests locally; see [Tests](#tests).                                                    |
-| **Production build**             | `npm run build` passes                                                                          | Run it locally.                                                                                |
+**Nothing runs until the pull request has the `READY_FOR_REVIEW` label.** Until then only **Ready for review** runs, and fails within seconds. That is on purpose: GitHub counts a skipped required check as passed, so this failing gate keeps an unlabelled pull request from being merged.
+
+| Check                       | Passes when                                                                                                                                                                                                                     | How to fix a failure                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Ready for review**        | The PR has the `READY_FOR_REVIEW` label                                                                                                                                                                                         | Add the label when the PR is ready (maintainers can add it for you). Everything else then runs           |
+| **Issue checks**            | The description closes an issue (`Closes #12`, `Fixes owner/repo#12` or an issue URL), that issue is **assigned to the PR's author**, and its Status is **In Code Review** on the board. The run summary has one table per part | Edit the description, assign the issue, or set its Status (sidebar → Projects → Status); then **Re-run** |
+| **Type check (TypeScript)** | `npm run typecheck` passes                                                                                                                                                                                                      | Run it locally and fix the errors                                                                        |
+| **Lint (ESLint)**           | `npm run lint` passes                                                                                                                                                                                                           | `npm run lint:fix` fixes most problems                                                                   |
+| **Formatting (Prettier)**   | `npm run format:check` passes                                                                                                                                                                                                   | Run `npm run format` and commit the result                                                               |
+| **Unit tests (Jest)**       | `npm test` passes                                                                                                                                                                                                               | Run the tests locally; see [Tests](#tests)                                                               |
+| **Production build**        | `npm run build` passes                                                                                                                                                                                                          | Run it locally                                                                                           |
 
 **Things to know:**
 
-- **Changing an issue or label doesn't restart the checks.** After you assign the issue, change its Status or add the label, open the failed check and press **Re-run**. ("Re-run failed jobs" also re-runs everything that depends on it.)
-- **If a check's settings changed on `main`** (for example a renamed check), a re-run still uses the old settings. Get a fresh run instead: **Update branch**, push a commit, or **Convert to draft → Ready for review**.
-- **Pull requests from forks:** GitHub doesn't give fork runs access to secrets, and the board can only be read with a secret. So a separate workflow, **Issue status: In Code Review (fork)**, reads the board for forks, and the main check copies its result. On pull requests from branches in this repository it shows as **Skipped**, which is expected.
+- **Changing an issue doesn't restart the checks.** After you assign the issue or change its Status, open **Issue checks** and press **Re-run**. Adding the label, pushing a commit or editing the description starts a new run by itself.
+- **If a check's settings changed on `main`** (for example a renamed check), a re-run still uses the old settings. Get a fresh run instead: **Update branch**, or push a commit.
+- **Pull requests from forks:** GitHub gives fork runs no secrets, and the board can only be read with one. So for forks, **Issue checks** skips the board part with a notice, and the code reviewer checks the Status.
 - **First-time fork contributors:** a maintainer has to approve the workflow run before any checks start. This is a GitHub safety feature.
 
 After each merge, **Main build** checks that `main` still builds.
 
 ## Code review and merging
 
-- **Approvals:** every pull request needs **one approving review** from a maintainer. New commits dismiss earlier approvals.
+- **Approvals:** every pull request needs an approving review from a **code reviewer** (see [Roles and access](#roles-and-access)); your own approval doesn't count. New commits dismiss earlier approvals, and every review conversation must be resolved.
 - **What reviewers look for:**
   - correctness and edge cases
   - tests for the change
   - no unrelated changes
   - clear names and comments where the _why_ isn't obvious
   - updated docs
-- **Merging:** only maintainers merge. Don't merge your own pull request, even if you have permission to.
+- **Merging:** the **author** merges, with **Squash and merge**, once the approval and all checks are in. Reviewers don't need to come back to click merge.
 - **Branch cleanup:** branches are deleted automatically after merging.
 
 ## Coding standards
