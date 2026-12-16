@@ -25,6 +25,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
+    "db:cleanup-test": "tsx src/scripts/db-cleanup-test.ts",
     "admin:create": "tsx src/scripts/create-admin.ts"
   },
   "license": "MIT",

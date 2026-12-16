@@ -43,6 +43,11 @@ src/
 
   db/                  Database connection (pg pool + Drizzle) and the table definitions (schema/)
     test_db.config.ts  The shared test database's public connection (USE_TEST_DATABASE=true)
+    test-db-cleanup.ts Deletes test data older than 7 days (only as the test role, user_dev)
+
+  scripts/             Commands run by hand or by workflows, not by the server
+    create-admin.ts    npm run admin:create
+    db-cleanup-test.ts npm run db:cleanup-test: the nightly test-database cleanup (no .env needed)
 
   game/                Chess data and helpers (no HTTP, no WebSocket)
     types.ts           Game, move and player shapes; starting position; time control
@@ -100,8 +105,10 @@ The app uses exactly one database, chosen in `.env` and resolved in `config/env.
 
 The test database is a separate Neon project. Its login, `user_dev`, can only read and write rows
 (no `TRUNCATE`, `DROP`, `ALTER` or `CREATE`), so its connection string can be public. Data older
-than 7 days is deleted every night. No code outside `config/env.ts` reads `DATABASE_URL`,
-`USE_TEST_DATABASE` or the test config; `drizzle.config.ts` (migrations) reads them on its own.
+than 7 days is deleted every night, and new migrations are applied to it after a merge to
+`main` (see [test-database.md](test-database.md)). No server code outside `config/env.ts` reads
+`DATABASE_URL`, `USE_TEST_DATABASE` or the test config. Two places read them on their own:
+`drizzle.config.ts` (migrations) and the cleanup script, which uses only the test config.
 
 | Table            | One row per          | Saved                                                                        |
 | ---------------- | -------------------- | ---------------------------------------------------------------------------- |

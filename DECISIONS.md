@@ -1446,6 +1446,40 @@ A second review, done one item at a time.
   uses `user_dev`, the pooler and `sslmode=verify-full`; no insert and no timer on the test
   database, saving every 2 s with `DATABASE_URL`; the pool settings per target.
 
+## Step 57 — Nightly test-database cleanup and automatic test migrations (GitHub issue #46)
+
+- **Cleanup:** `npm run db:cleanup-test` deletes test data older than 7 days in one transaction:
+  games (moves cascade), then users (logins cascade; newer games keep their row with the player
+  set to null), expired logins, logs. Admin accounts are kept. Games are deleted before users so
+  an old user's old games go too, instead of only being unlinked.
+- **Runs on GitHub Actions** (`test-db-cleanup.yml`, 00:00 IST = `30 18 * * *` UTC), not on EC2 or
+  in the server: the production server never holds test credentials, nothing to set up on it, a
+  visible history and a manual "Run workflow" button, and it works while EC2 is down. Not inside
+  the server either: a test-only job would run in the production process, and twice with two
+  servers.
+- **Can't reach production, three ways:** the script imports the committed test URL directly and
+  never `config/env.ts` (which would also need every server setting; Actions has no `.env`) or
+  `DATABASE_URL`; it refuses unless `current_user` is `user_dev`; the workflow has no secret.
+  A unit test reads the two source files and fails if they import the server settings or the
+  server pool, or read `process.env`.
+- **Cutoff from the database clock** (`now() - interval '7 days'`, constant inside the
+  transaction): every table uses the same cutoff, and the runner's clock doesn't matter.
+- **Dry run = the same deletes, rolled back:** exact counts, including foreign-key effects, with
+  one code path instead of separate `count(*)` queries.
+- **Migrations:** `user_dev` can't change the schema, so `test-db-migrate.yml` runs
+  `drizzle-kit migrate` after a push to `main` that changes `drizzle/` (and on demand), with the
+  owner's URL from the secret `TEST_DATABASE_OWNER_URL` in the GitHub environment
+  `test-database`, limited to `main`. An environment secret, not a repository secret: pull
+  request workflows can't use it.
+- **Known limits:** GitHub can start scheduled runs late and pauses them after 60 days without
+  repository activity (documented in docs/test-database.md); between a merge and the migration
+  run, the newest code may meet the old schema for about a minute.
+- **Tested:** unit tests with a fake client (order, cutoff, commit vs rollback, the role guard,
+  rollback on failure, no admin table). Against the real test database: a dry run, then seeded
+  rows 10 days old (a user, a game with a move, an expired login) next to newer ones; the dry
+  run counted 1/1/1 and changed nothing, the real run deleted exactly those, the newer game kept
+  its row with the old player set to null. The seeded rows were removed afterwards.
+
 ## Open items (known gaps)
 
 - **Production database growth** (issue #47): production `logs` and expired logins are never

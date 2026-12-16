@@ -197,6 +197,7 @@ After each merge, **Main build** checks that `main` still builds.
 - **The shared test database is public:**
   - Use fake data only: never a real email or password.
   - Everything older than 7 days is deleted every night, and logs are never saved in it.
+  - Details: [docs/test-database.md](docs/test-database.md).
   - Don't rely on data in it for tests; tests use in-memory repositories.
 - **Secrets:**
   - Never commit `.env`, keys or connection strings.
