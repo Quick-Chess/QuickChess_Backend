@@ -332,17 +332,19 @@ QuickChess runs in production at:
 
 ## Continuous integration
 
-Every pull request runs **one workflow, PR checks**. **Nothing runs until the pull request has the `READY_FOR_REVIEW` label**; then all seven checks run, and **all must pass** to merge into `main`:
+Every pull request runs **one workflow, PR checks**. **Nothing runs until the pull request has the `READY_FOR_REVIEW` label**; then all nine checks run, and **all must pass** to merge into `main`:
 
-| Check                   | What it verifies                                                                                                                                                                              |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ready for review        | The pull request has the `READY_FOR_REVIEW` label. Without it, this fails within seconds and nothing else runs                                                                                |
-| Issue checks            | The description closes an issue (`Closes #12`), it's assigned to the PR's author, and its Status is **In Code Review** on the [project board](https://github.com/orgs/Quick-Chess/projects/3) |
-| Type check (TypeScript) | `npm run typecheck`                                                                                                                                                                           |
-| Lint (ESLint)           | `npm run lint`                                                                                                                                                                                |
-| Formatting (Prettier)   | `npm run format:check`                                                                                                                                                                        |
-| Unit tests (Jest)       | `npm test`                                                                                                                                                                                    |
-| Production build        | `npm run build`                                                                                                                                                                               |
+| Check                        | What it verifies                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Ready for review             | The pull request has the `READY_FOR_REVIEW` label. Without it, this fails within seconds and nothing else runs   |
+| Linked issue                 | The description closes an issue, for example `Closes #12`                                                        |
+| Issue assigned to PR author  | That issue is assigned to the pull request's author                                                              |
+| Issue status: In Code Review | That issue's Status is **In Code Review** on the [project board](https://github.com/orgs/Quick-Chess/projects/3) |
+| Type check (TypeScript)      | `npm run typecheck`                                                                                              |
+| Lint (ESLint)                | `npm run lint`                                                                                                   |
+| Formatting (Prettier)        | `npm run format:check`                                                                                           |
+| Unit tests (Jest)            | `npm test`                                                                                                       |
+| Production build             | `npm run build`                                                                                                  |
 
 **Merging** needs an approval from a member of the **code_reviewers** team, every check passing and every review conversation resolved. The author then merges with **Squash and merge**. Details, including the teams and roles, are in [CONTRIBUTING.md](CONTRIBUTING.md#roles-and-access).
 
