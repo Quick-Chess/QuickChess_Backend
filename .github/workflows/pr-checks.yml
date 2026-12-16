@@ -1,7 +1,7 @@
 # Pull request checks. Each check shows as its own line on the pull request:
 #
 #   Ready-for-review label   Fails until the pull request carries the READY_FOR_REVIEW label.
-#   Issue status: In review  Every issue the description closes ("Closes #13") is In review on
+#   Issue status: In Code Review  Every issue the description closes ("Closes #13") is In Code Review on
 #                            the team board (needs the PROJECT_TOKEN secret; see that job).
 #   Type check · Lint · Formatting · Unit tests · Production build
 #                            Run in parallel on every commit once the label is on.
@@ -115,10 +115,10 @@ jobs:
 
   # Reading the board (a user-owned project) needs the PROJECT_TOKEN secret. Pull requests from
   # forks get no secrets with pull_request, so for them pr-issue-status.yml (pull_request_target)
-  # checks the board as "Issue status: In review (fork)", and this job takes over its result.
+  # checks the board as "Issue status: In Code Review (fork)", and this job takes over its result.
   # Board changes don't start this check: after moving the issue, press "Re-run".
   issue-status:
-    name: 'Issue status: In review'
+    name: 'Issue status: In Code Review'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -139,7 +139,7 @@ jobs:
           echo "::error title=PROJECT_TOKEN missing::Repository secret PROJECT_TOKEN is not set. A maintainer adds it: a classic token with the read:project and public_repo scopes."
           exit 1
 
-      - name: Every closed issue is In review on the board
+      - name: Every closed issue is In Code Review on the board
         if: ${{ env.IS_FORK != 'true' }}
         uses: actions/github-script@v7
         with:
@@ -150,10 +150,10 @@ jobs:
               github,
               context,
               core,
-              board: { owner: 'Quick-Chess', ownerType: 'organization', number: 3, status: 'In review' },
+              board: { owner: 'Quick-Chess', ownerType: 'organization', number: 3, status: 'In Code Review' },
             });
 
-      - name: 'Fork: result of "Issue status: In review (fork)"'
+      - name: 'Fork: result of "Issue status: In Code Review (fork)"'
         if: ${{ env.IS_FORK == 'true' }}
         uses: actions/github-script@v7
         with:

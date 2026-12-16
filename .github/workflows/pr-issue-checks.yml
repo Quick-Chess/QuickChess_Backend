@@ -4,7 +4,7 @@
 #   Linked issue                 the description closes at least one existing issue
 #   Issue assigned to PR author  the author is among the assignees of every closed issue
 #
-# The third, "Issue status: In review", reads the team board and needs a secret, so it lives in
+# The third, "Issue status: In Code Review", reads the team board and needs a secret, so it lives in
 # pr-issue-status.yml. Logic for all three: .github/scripts/check-linked-issues.cjs.
 #
 # Runs again when the description changes. Assigning the issue doesn't start it: press "Re-run".

@@ -13,7 +13,7 @@ export const refreshTokens = pgTable(
     userId: uuid()
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    tokenId: text().notNull(), // 4 random characters, new on every renewal
+    tokenId: text().notNull(), // 16 random characters, new on every renewal
     expiresAt: timestamp({ withTimezone: true }).notNull(), // moves forward on every renewal
   },
   (table) => [primaryKey({ columns: [table.userId, table.tokenId] })],

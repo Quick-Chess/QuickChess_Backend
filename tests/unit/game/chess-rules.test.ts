@@ -1,5 +1,5 @@
 ﻿import { describe, expect, it } from '@jest/globals';
-import { canCheckmate, tryMove } from '../../../src/game/chess-rules.js';
+import { ChessPosition, canCheckmate } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type MoveRequest } from '../../../src/game/types.js';
 
 // White pawn on e7 about to promote; kings on e1 (white) and a2 (black).
@@ -8,6 +8,13 @@ const PROMOTION_FEN = '8/4P3/8/8/8/8/k7/4K3 w - - 0 1';
 /** "e2e4" → { from: 'e2', to: 'e4' } */
 function moves(...list: string[]): MoveRequest[] {
   return list.map((m) => ({ from: m.slice(0, 2), to: m.slice(2, 4) }));
+}
+
+/** A board at `fen`, with `history` played on it, then `request` tried. */
+function tryMove(fen: string, history: MoveRequest[], request: MoveRequest) {
+  const position = new ChessPosition(fen);
+  for (const played of history) position.tryMove(played);
+  return position.tryMove(request);
 }
 
 describe('canCheckmate', () => {
@@ -87,6 +94,19 @@ describe('tryMove', () => {
     });
   });
 
+  it('a refused move leaves the board unchanged: the next legal move plays from the same position', () => {
+    const position = new ChessPosition(PROMOTION_FEN);
+
+    expect(position.tryMove({ from: 'e7', to: 'e8' }).legal).toBe(false); // no promotion piece
+    expect(position.tryMove({ from: 'e1', to: 'e3' }).legal).toBe(false); // not a king move
+
+    expect(position.tryMove({ from: 'e7', to: 'e8', promotion: 'q' })).toMatchObject({
+      legal: true,
+      move: { color: 'white', san: 'e8=Q' },
+      fen: '4Q3/8/8/8/8/8/k7/4K3 b - - 0 1',
+    });
+  });
+
   it('a promotion piece on an ordinary move is ignored', () => {
     const result = tryMove(STARTING_FEN, [], { from: 'e2', to: 'e4', promotion: 'q' });
 
@@ -146,5 +166,26 @@ describe('tryMove — game endings', () => {
     const result = tryMove('4k3/8/8/8/8/8/8/R3K3 w - - 99 80', [], { from: 'a1', to: 'a2' });
 
     expect(result).toMatchObject({ ending: { winner: null, reason: 'fifty_move_rule' } });
+  });
+});
+
+describe('canCheckmate', () => {
+  it('returns false for K+B vs K+B with same-coloured bishops', () => {
+    // Both bishops on light squares (d1 and c8)
+    const fen = '2b4k/8/8/8/8/8/8/3B3K w - - 0 1';
+    expect(canCheckmate(fen, 'white')).toBe(false);
+    expect(canCheckmate(fen, 'black')).toBe(false);
+  });
+
+  it('returns true for K+B vs K+B with opposite-coloured bishops', () => {
+    const fen = '2b4k/8/8/8/8/8/8/2B4K w - - 0 1';
+    expect(canCheckmate(fen, 'white')).toBe(true);
+    expect(canCheckmate(fen, 'black')).toBe(true);
+  });
+
+  it('returns true for K+N vs K+N', () => {
+    const fen = '1n5k/8/8/8/8/8/8/1N5K w - - 0 1';
+    expect(canCheckmate(fen, 'white')).toBe(true);
+    expect(canCheckmate(fen, 'black')).toBe(true);
   });
 });

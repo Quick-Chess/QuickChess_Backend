@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { Chess } from 'chess.js';
 import {
   WAITING_GAME_TTL_MS,
   acceptDraw,
@@ -121,7 +122,92 @@ describe('makeMove', () => {
     );
     expect(getGame(gameId)).toMatchObject({ turn: 'white', moves: [] });
   });
+
+  it('an illegal move mid-game leaves the board as it was: the right move still plays', () => {
+    const { gameId, alice, bob } = activeGame();
+    play(gameId, alice, bob, ['e2e4', 'e7e5']);
+
+    expect(() => makeMove(gameId, alice.playerId, { from: 'e4', to: 'e6' })).toThrow(
+      expect.objectContaining({ code: 'ILLEGAL_MOVE' }),
+    );
+    const game = makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
+
+    expect(game.moves.map((m) => m.san)).toEqual(['e4', 'e5', 'Nf3']);
+    expect(game.fen).toBe('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2');
+  });
+
+  it('each game has its own board: moves in one game do not affect another', () => {
+    const first = activeGame();
+    const second = activeGame();
+
+    makeMove(first.gameId, first.alice.playerId, { from: 'e2', to: 'e4' });
+    // On a shared board e2 would now be empty.
+    makeMove(second.gameId, second.alice.playerId, { from: 'e2', to: 'e4' });
+    makeMove(first.gameId, first.bob.playerId, { from: 'e7', to: 'e5' });
+
+    expect(getGame(first.gameId).moves.map((m) => m.san)).toEqual(['e4', 'e5']);
+    expect(getGame(second.gameId).moves.map((m) => m.san)).toEqual(['e4']);
+  });
+
+  it('checking a move does not grow with game length: an illegal move after 300 plies takes under 2 ms', () => {
+    const { gameId, alice, bob } = activeGame();
+    play(gameId, alice, bob, buildLongGame(300));
+    const mover = getGame(gameId).turn === 'white' ? alice : bob;
+    const illegal = { from: 'a1', to: 'h8' }; // never legal: no piece moves like that
+
+    const runs = 50;
+    const start = performance.now();
+    for (let i = 0; i < runs; i++) {
+      expect(() => makeMove(gameId, mover.playerId, illegal)).toThrow(
+        expect.objectContaining({ code: 'ILLEGAL_MOVE' }),
+      );
+    }
+    const msPerMove = (performance.now() - start) / runs;
+
+    // Replaying the game for every move (before GitHub issue #3) took about 30 ms here.
+    expect(msPerMove).toBeLessThan(2);
+    expect(getGame(gameId)).toMatchObject({ status: 'active', moves: { length: 300 } });
+  });
 });
+
+/**
+ * `plies` legal moves ("e2e4" style) that don't end the game and promote nothing, chosen by a
+ * fixed-seed random generator so every run plays the same game. chess.js is used here only to
+ * list the legal moves.
+ */
+function buildLongGame(plies: number): string[] {
+  for (let seed = 1; ; seed++) {
+    const random = createSeededRandom(seed);
+    const chess = new Chess();
+    const moves: string[] = [];
+    while (moves.length < plies) {
+      const candidates = chess
+        .moves({ verbose: true })
+        .filter((m) => !m.promotion)
+        .sort(() => random() - 0.5);
+      const next = candidates.find((m) => {
+        chess.move(m);
+        if (!chess.isGameOver()) return true;
+        chess.undo();
+        return false;
+      });
+      if (!next) break; // every move ends the game: try another seed
+      moves.push(next.from + next.to);
+    }
+    if (moves.length === plies) return moves;
+  }
+}
+
+/** mulberry32: a small random generator that gives the same numbers for the same seed. */
+function createSeededRandom(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 describe('clocks', () => {
   // Fake timers: Date.now() and setTimeout are controlled by the test, so "10 minutes later"
@@ -591,6 +677,19 @@ describe('rematch', () => {
     expect(getGameView(getGame(nextGameId)).white).toEqual({ name: bob.name });
     expect(getGameView(getGame(nextGameId)).black).toEqual({ name: alice.name });
     expect(getGame(nextGameId).white?.playerId).toBe(bob.playerId);
+  });
+
+  it("the rematch starts on a fresh board, not the finished game's", () => {
+    const { gameId, alice, bob } = activeGame();
+    play(gameId, alice, bob, ['e2e4', 'e7e5']);
+    resign(gameId, alice.playerId);
+    offerRematch(gameId, alice.playerId);
+    const { nextGameId } = acceptRematch(gameId, bob.playerId).rematch;
+
+    // Bob is White now; e2-e4 is legal only from the starting position.
+    const game = makeMove(nextGameId!, bob.playerId, { from: 'e2', to: 'e4' });
+
+    expect(game.moves.map((m) => m.san)).toEqual(['e4']);
   });
 
   it('both offering = accepting', () => {

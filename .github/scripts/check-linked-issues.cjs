@@ -4,7 +4,7 @@
  *
  *   Linked issue                  the description closes at least one existing issue
  *   Issue assigned to PR author   the author is among the assignees of every closed issue
- *   Issue status: In review       every closed issue is on the team board with Status "In review"
+ *   Issue status: In Code Review       every closed issue is on the team board with Status "In Code Review"
  *
  * Closing references, anywhere in the description (case doesn't matter, ":" optional):
  *   Closes #13 · Fixes owner/repo#13 · Resolves https://github.com/owner/repo/issues/13
@@ -15,7 +15,7 @@
  * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN). Pull requests
  * from forks get no secrets there,
  * so for them pr-issue-status.yml (pull_request_target) checks the board as
- * "Issue status: In review (fork)", and pr-checks.yml reads that result (checkForkStatus).
+ * "Issue status: In Code Review (fork)", and pr-checks.yml reads that result (checkForkStatus).
  */
 
 const KEYWORD = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+`;
@@ -217,7 +217,7 @@ async function checkAssignee({ github, context, core }) {
   );
 }
 
-/** Check "Issue status: In review": every closed issue is on the board with that Status. */
+/** Check "Issue status: In Code Review": every closed issue is on the board with that Status. */
 async function checkStatus({ github, context, core, board }) {
   const refs = closingRefsOrFail(context, core);
   if (!refs) return;
@@ -252,7 +252,7 @@ async function checkStatus({ github, context, core, board }) {
 }
 
 /** The check that pr-issue-status.yml posts for pull requests from forks. */
-const FORK_STATUS_CHECK = 'Issue status: In review (fork)';
+const FORK_STATUS_CHECK = 'Issue status: In Code Review (fork)';
 
 /**
  * For a pull request from a fork: pass or fail with the result of FORK_STATUS_CHECK on the pull
@@ -276,7 +276,7 @@ async function checkForkStatus({ github, context, core, waitMs = 4 * 60_000 }) {
       } else {
         core.setFailed(
           `${FORK_STATUS_CHECK} ${run.conclusion}: see ${run.html_url} for which issue isn't ` +
-            `In review. After fixing it, re-run that check, then this one.`,
+            `In Code Review. After fixing it, re-run that check, then this one.`,
         );
       }
       return;
