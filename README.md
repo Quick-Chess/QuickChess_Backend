@@ -123,6 +123,8 @@ With `USE_TEST_DATABASE=true` the server uses the team's **shared test database*
 > - **Everything older than 7 days is deleted** every night at 00:00 IST.
 > - **Logs are not saved in it**; they're only in your terminal. So the admin dashboard's log pages are empty.
 > - Its login (`user_dev`) can read and write rows, nothing else. You **can't run migrations** on it: after a pull request with a migration is merged, the maintainers' automation applies it.
+>
+> More: [docs/test-database.md](docs/test-database.md) (safety, the nightly cleanup, migrations, limits).
 
 #### Use your own PostgreSQL instead (optional)
 
@@ -270,6 +272,7 @@ npm run check                 # typecheck + lint + format check + tests — run 
 | `npm run db:migrate`                           | Apply pending migrations (needs the owner; not on the shared test DB)   |
 | `npm run db:studio`                            | Browse the tables in a local web UI                                     |
 | `npm run admin:create`                         | Create an admin account for `/admin`                                    |
+| `npm run db:cleanup-test`                      | Delete test-database data older than 7 days (`-- --dry-run` to count)   |
 
 ## Project structure
 
@@ -304,6 +307,7 @@ A request flows **route → controller → service → repository**. See [docs/a
 | [docs/errors-and-logs.md](docs/errors-and-logs.md)           | Error response format, all error codes, logging                      |
 | [docs/architecture.md](docs/architecture.md)                 | Folder map, database, adding an endpoint                             |
 | [docs/production-checklist.md](docs/production-checklist.md) | What a production server needs                                       |
+| [docs/test-database.md](docs/test-database.md)               | The shared test database: rules, safety, nightly cleanup, migrations |
 | [DECISIONS.md](DECISIONS.md)                                 | Why things are built the way they are                                |
 | [CONTRIBUTING.md](CONTRIBUTING.md)                           | How to contribute: issues, branches, pull requests, checks           |
 
@@ -342,7 +346,7 @@ Every pull request runs **one workflow, PR checks**. **Nothing runs until the pu
 
 **Merging** needs an approval from a member of the **code_reviewers** team, every check passing and every review conversation resolved. The author then merges with **Squash and merge**. Details, including the teams and roles, are in [CONTRIBUTING.md](CONTRIBUTING.md#roles-and-access).
 
-`main` is also built after every merge (**Main build**).
+`main` is also built after every merge (**Main build**). Two more workflows look after the [shared test database](docs/test-database.md): **Test database cleanup** (every night at 00:00 IST) and **Test database migrations** (after a merge that adds a migration).
 
 ## Contributing
 

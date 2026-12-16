@@ -1,0 +1,53 @@
+# Applies new migrations to the shared TEST database (issue #46; docs/test-database.md).
+#
+# Contributors can't migrate it: its public role (user_dev) can only read and write rows. So
+# after a merge to main that adds files in drizzle/, this runs `drizzle-kit migrate` there with
+# the database OWNER's connection string, kept as the secret TEST_DATABASE_OWNER_URL in the
+# GitHub environment "test-database" (Settings → Environments; only main may use it). Pull
+# requests and forks never see the secret.
+#
+# drizzle-kit applies only the migrations not applied yet; a failed run leaves the database at
+# the last one that succeeded. Run it by hand: Actions → "Test database migrations" → Run workflow.
+
+name: Test database migrations
+
+on:
+  push:
+    branches: [main]
+    paths: ['drizzle/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-db-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply migrations to the test database
+    if: github.repository == 'Quick-Chess/QuickChess_Backend'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: test-database
+    steps:
+      - name: Check the secret
+        env:
+          OWNER_URL: ${{ secrets.TEST_DATABASE_OWNER_URL }}
+        run: |
+          if [ -z "$OWNER_URL" ]; then
+            echo "::error title=Missing secret::Add TEST_DATABASE_OWNER_URL to the GitHub environment 'test-database' (issue #48, step 9)."
+            exit 1
+          fi
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Migrate
+        env:
+          # drizzle.config.ts uses DATABASE_URL_DIRECT first (Neon's direct, non-pooled string).
+          DATABASE_URL_DIRECT: ${{ secrets.TEST_DATABASE_OWNER_URL }}
+        run: npx drizzle-kit migrate
