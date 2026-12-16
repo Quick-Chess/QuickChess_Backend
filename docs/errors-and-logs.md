@@ -76,6 +76,9 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
   checks would flood the logs, and looking at the dashboard would add to them.
 - Every entry is written as one JSON line, locally and in production; there are no levels to
   switch off.
+- Entries are also saved in the database's `logs` table every 2 seconds (the admin dashboard
+  reads them), **except on the shared test database** (`USE_TEST_DATABASE=true`): there they are
+  only in the console, because that database is public and saving would keep it awake.
 - Bugs (500s) also get a separate `unhandled error` line with the stack trace.
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.

@@ -3,7 +3,11 @@
  *
  * Entries wait in a list and are saved together every 2 seconds, so logging never slows a
  * request down. If the database can't be reached, those entries are only in the console.
+ *
+ * Never on the shared test database (USE_TEST_DATABASE=true): it is public, and saving every
+ * 2 seconds would keep its compute awake. There, entries are only in the console.
  */
+import { env, type DatabaseTarget } from '../config/env.js';
 import { logger as rootLogger, setLogListener, type LogEntry } from '../lib/logger/index.js';
 import { insertLogs } from '../repositories/logs.repository.js';
 
@@ -21,13 +25,19 @@ let saving: Promise<void> | undefined;
 let timer: NodeJS.Timeout | undefined;
 let lastSaveFailed = false;
 
-/** From now on, save every log entry (the server calls this at startup; tests don't). */
-export function startSavingLogs(): void {
+/**
+ * From now on, save every log entry (the server calls this at startup; tests don't).
+ * Returns false, and saves nothing, on the test database. `databaseTarget` is a parameter only
+ * so tests can pass both values.
+ */
+export function startSavingLogs(databaseTarget: DatabaseTarget = env.databaseTarget): boolean {
+  if (databaseTarget === 'test') return false;
   setLogListener((entry) => {
     if (entry.details.service !== SERVICE && waiting.length < MAX_WAITING) waiting.push(entry);
   });
   timer = setInterval(() => void saveWaitingLogs(), SAVE_INTERVAL_MS);
   timer.unref(); // this timer alone must not keep the process alive
+  return true;
 }
 
 /** Save what is still waiting, then stop (shutdown or crash). Never throws. */

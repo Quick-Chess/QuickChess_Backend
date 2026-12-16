@@ -14,6 +14,8 @@ Object.assign(process.env, {
   // Tests never touch a database: this one points at a closed local port, nothing can be
   // reached there. Accounts and saved games live in memory instead (setup-repositories.ts).
   DATABASE_URL: 'postgresql://tests@127.0.0.1:1/no-database-in-tests',
+  // Set so that a developer's .env (USE_TEST_DATABASE=true) can't add it: both set = refused.
+  USE_TEST_DATABASE: 'false',
   JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters',
   ACCESS_TOKEN_TTL: '15m',
   REFRESH_TOKEN_TTL: '7d',

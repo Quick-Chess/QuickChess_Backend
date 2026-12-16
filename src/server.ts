@@ -43,10 +43,16 @@ function crash(message: string, error: unknown): void {
 
 async function start(): Promise<void> {
   // The database first: without it nobody can sign up or log in, so don't start at all.
-  // (A missing DATABASE_URL already stopped the start in config/env.ts.)
+  // (No database configured, or two, already stopped the start in config/env.ts.)
   await checkDatabaseConnection(); // fails at once if Neon can't be reached
-  startSavingLogs();
-  logger.info('database connected');
+  const savingLogs = startSavingLogs();
+  logger.info('database connected', {
+    database:
+      env.databaseTarget === 'test'
+        ? 'test (shared and PUBLIC: use fake data only; deleted after 7 days)'
+        : 'DATABASE_URL',
+    logs: savingLogs ? 'console and database' : 'console only',
+  });
 
   const app = createApp();
   const server = createServer(app);

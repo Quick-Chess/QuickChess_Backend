@@ -83,11 +83,11 @@ Games in progress live in server memory; accounts and finished games are stored 
 
 ### Prerequisites
 
-| Tool                          | Version                      | Notes                                                                             |
-| ----------------------------- | ---------------------------- | --------------------------------------------------------------------------------- |
-| [Node.js](https://nodejs.org) | 22 or newer (24 recommended) | npm comes with it                                                                 |
-| [Git](https://git-scm.com)    | any recent                   |                                                                                   |
-| PostgreSQL database           | 16+                          | A free [Neon](https://neon.tech) project is easiest; a local PostgreSQL works too |
+| Tool                          | Version                      | Notes                                                                                  |
+| ----------------------------- | ---------------------------- | -------------------------------------------------------------------------------------- |
+| [Node.js](https://nodejs.org) | 22 or newer (24 recommended) | npm comes with it                                                                      |
+| [Git](https://git-scm.com)    | any recent                   |                                                                                        |
+| PostgreSQL database           | not needed                   | The shared test database is ready to use (step 3). Your own PostgreSQL 16+ is optional |
 
 The tests do **not** need a database; only running the server does.
 
@@ -107,19 +107,33 @@ npm ci
 cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Open `.env` and fill in at least `DATABASE_URL` and `JWT_SECRET` (see [Environment variables](#environment-variables)). Generate a secret with:
+Open `.env` and set `JWT_SECRET` (see [Environment variables](#environment-variables)). The database is already chosen: `USE_TEST_DATABASE=true`. Generate a secret with:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-### 3. Create the tables
+### 3. The database: nothing to do
 
-```bash
-npm run db:migrate
-```
+With `USE_TEST_DATABASE=true` the server uses the team's **shared test database** (a separate Neon project; the connection is in [`src/db/test_db.config.ts`](src/db/test_db.config.ts)). The tables are already there.
 
-Run it once now, and again whenever you pull new files in `drizzle/`.
+> ⚠️ **The test database is public.** Its connection string is in this open-source repository, so anyone can read what's in it.
+>
+> - Sign up and play with **fake data only**: never a real email or password.
+> - **Everything older than 7 days is deleted** every night at 00:00 IST.
+> - **Logs are not saved in it**; they're only in your terminal. So the admin dashboard's log pages are empty.
+> - Its login (`user_dev`) can read and write rows, nothing else. You **can't run migrations** on it: after a pull request with a migration is merged, the maintainers' automation applies it.
+
+#### Use your own PostgreSQL instead (optional)
+
+For working on migrations, or if the shared database is down:
+
+1. Create a database: a free [Neon](https://neon.tech) project, or PostgreSQL 16+ on your machine.
+2. In `.env`, remove `USE_TEST_DATABASE` and set `DATABASE_URL=postgresql://USER:PASSWORD@HOST/DBNAME?sslmode=verify-full` (`?sslmode=disable` for a database on your own machine).
+3. Create the tables, now and whenever you pull new files in `drizzle/`:
+   ```bash
+   npm run db:migrate
+   ```
 
 ### 4. Start the server
 
@@ -134,11 +148,11 @@ curl http://localhost:3000/health
 # {"status":"ok","uptimeSeconds":3}
 ```
 
-The server refuses to start if a variable is missing or the database can't be reached, and it names the problem.
+The startup log names the database, for example `"database":"test (shared and PUBLIC: …)","logs":"console only"`. The server refuses to start if a variable is missing, if both or neither of `USE_TEST_DATABASE=true` and `DATABASE_URL` are set, or if the database can't be reached; it names the problem.
 
 ### 5. (Optional) Create an admin account
 
-The admin dashboard at http://localhost:3000/admin shows live games and the saved logs. It uses its own accounts, separate from players:
+The admin dashboard at http://localhost:3000/admin shows live games and the saved logs (none on the shared test database). It uses its own accounts, separate from players. On the shared test database, choose a fake email and a password you use nowhere else:
 
 ```bash
 ADMIN_PASSWORD='choose-a-password' npm run admin:create -- <username> <email>
@@ -151,6 +165,8 @@ ADMIN_PASSWORD='choose-a-password' npm run admin:create -- <username> <email>
 | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Database connections time out (often on home networks where IPv4 to AWS is broken) | Prefer IPv6 in the same terminal before `npm run dev` or `db:*`: `export NODE_OPTIONS=--dns-result-order=ipv6first` (PowerShell: `$env:NODE_OPTIONS = "--dns-result-order=ipv6first"`) |
 | `Missing settings` / a variable named at startup                                   | It's missing or blank in `.env`. Every variable is required.                                                                                                                           |
+| `No database` or `… are both set` at startup                                       | Set exactly one: `USE_TEST_DATABASE=true` (shared test database) or `DATABASE_URL` (your own). Remove or comment out the other.                                                        |
+| `permission denied for table …` on the shared test database                        | A new migration on `main` hasn't reached the test database yet. Tell the maintainers in your issue or pull request, or use your own PostgreSQL meanwhile.                              |
 | Local PostgreSQL rejects the connection over SSL                                   | Use `?sslmode=disable` in `DATABASE_URL` for a database on your own machine only.                                                                                                      |
 | Login works but the browser seems logged out                                       | The session cookie is `Secure`. Use `http://localhost` (allowed by browsers) or HTTPS, not a LAN IP over plain http.                                                                   |
 | `403 FORBIDDEN_ORIGIN` from the frontend                                           | Add the page's origin, for example `http://localhost:5173`, to `CORS_ORIGINS`.                                                                                                         |
@@ -162,21 +178,23 @@ ADMIN_PASSWORD='choose-a-password' npm run admin:create -- <username> <email>
 All variables are documented in [`.env.example`](.env.example) and validated at startup in [`src/config/env.ts`](src/config/env.ts).
 
 - **Every variable is required.** There are no defaults in the code, so local and production differ only in their `.env`.
+- **The database is the one exception: set exactly one** of `USE_TEST_DATABASE=true` (contributors) or `DATABASE_URL` (production, or your own PostgreSQL). Both, or neither, stops the server.
 - **Never commit `.env`.** It's in `.gitignore`; `.env.example` holds placeholders only.
 
-| Variable            | Example (local)           | Production                           | What it does                                                                                       |
-| ------------------- | ------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `PORT`              | `3000`                    | `3000`                               | Port for HTTP and the WebSocket (`/ws`)                                                            |
-| `MAX_LIVE_GAMES`    | `5`                       | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
-| `CORS_ORIGINS`      | `http://localhost:5173`   | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted               |
-| `DATABASE_URL`      | your Neon or local string | Neon                                 | PostgreSQL connection string. Contains a password                                                  |
-| `JWT_SECRET`        | 64 random hex characters  | a different random value             | Signs login tokens. At least 32 characters                                                         |
-| `ACCESS_TOKEN_TTL`  | `15m`                     | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                            |
-| `REFRESH_TOKEN_TTL` | `7d`                      | `7d`                                 | How long a user can stay away before being logged out                                              |
+| Variable            | Example (local)          | Production                           | What it does                                                                                       |
+| ------------------- | ------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `PORT`              | `3000`                   | `3000`                               | Port for HTTP and the WebSocket (`/ws`)                                                            |
+| `MAX_LIVE_GAMES`    | `5`                      | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
+| `CORS_ORIGINS`      | `http://localhost:5173`  | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted               |
+| `USE_TEST_DATABASE` | `true`                   | **never set**                        | `true`: use the shared, public test database (no logs saved in it, small connection pool)          |
+| `DATABASE_URL`      | not set (or your own DB) | Neon production                      | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`      |
+| `JWT_SECRET`        | 64 random hex characters | a different random value             | Signs login tokens. At least 32 characters                                                         |
+| `ACCESS_TOKEN_TTL`  | `15m`                    | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                            |
+| `REFRESH_TOKEN_TTL` | `7d`                     | `7d`                                 | How long a user can stay away before being logged out                                              |
 
 **Optional:**
 
-- `DATABASE_URL_DIRECT`: Neon's direct (non-pooled) string, used only by `npm run db:migrate`.
+- `DATABASE_URL_DIRECT`: Neon's direct (non-pooled) string for the database **owner**, used only by `npm run db:migrate`.
 - `NODE_OPTIONS=--dns-result-order=ipv6first`: a local network workaround (see [Troubleshooting](#troubleshooting)).
 
 **Values are read from** real environment variables first, then from `.env`. The tests set their own values in [`tests/setup-env.ts`](tests/setup-env.ts), so your `.env` never affects them.
@@ -249,7 +267,7 @@ npm run check                 # typecheck + lint + format check + tests — run 
 | `npm run format` / `format:check`              | Prettier: write / check only                                            |
 | `npm run check`                                | All of the above checks in one command                                  |
 | `npm run db:generate`                          | After changing `src/db/schema/`: generate a new migration in `drizzle/` |
-| `npm run db:migrate`                           | Apply pending migrations                                                |
+| `npm run db:migrate`                           | Apply pending migrations (needs the owner; not on the shared test DB)   |
 | `npm run db:studio`                            | Browse the tables in a local web UI                                     |
 | `npm run admin:create`                         | Create an admin account for `/admin`                                    |
 
@@ -297,11 +315,12 @@ User-facing guides (how to play, rules, FAQ) are in the [frontend's docs](https:
 
 QuickChess runs in production at:
 
-| Part                | Where                                   | URL                                    |
-| ------------------- | --------------------------------------- | -------------------------------------- |
-| Frontend            | Static build served by nginx            | https://chess.kajalcyclestores.com     |
-| Backend (this repo) | Node.js on AWS EC2 behind nginx (HTTPS) | https://chess-api.kajalcyclestores.com |
-| Database            | Neon (managed PostgreSQL)               | —                                      |
+| Part                | Where                                    | URL                                    |
+| ------------------- | ---------------------------------------- | -------------------------------------- |
+| Frontend            | Static build served by nginx             | https://chess.kajalcyclestores.com     |
+| Backend (this repo) | Node.js on AWS EC2 behind nginx (HTTPS)  | https://chess-api.kajalcyclestores.com |
+| Database            | Neon (managed PostgreSQL)                | —                                      |
+| Test database       | Separate Neon project, shared and public | used by contributors' local servers    |
 
 - **Deployments are done by the maintainers** from `main`. Contributors don't need server access: once your pull request is merged, it goes out with the next deployment.
 - **Restarts end games in progress.** Live games are kept in memory, so a deploy ends them; finished games are safe in the database.

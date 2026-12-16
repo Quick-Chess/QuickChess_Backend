@@ -193,8 +193,14 @@ After each merge, **Main build** checks that `main` still builds.
 - **Database changes:**
   - Edit `src/db/schema/`, then run `npm run db:generate` and commit the generated migration.
   - Never edit an applied migration or change tables by hand.
+  - Try the migration on **your own PostgreSQL** (`DATABASE_URL` + `npm run db:migrate`, see the [README](README.md#use-your-own-postgresql-instead-optional)). The shared test database can't be migrated by contributors; once your pull request is merged, the maintainers' automation applies the migration there.
+- **The shared test database is public:**
+  - Use fake data only: never a real email or password.
+  - Everything older than 7 days is deleted every night, and logs are never saved in it.
+  - Don't rely on data in it for tests; tests use in-memory repositories.
 - **Secrets:**
   - Never commit `.env`, keys or connection strings.
+  - The one exception is `src/db/test_db.config.ts`: the shared test database's restricted, public login, on purpose. Never put any other connection string there.
   - Add new variables to `.env.example` with a placeholder.
 - **Decisions:** for a design choice others will wonder about later, add a short entry to [DECISIONS.md](DECISIONS.md): the decision, why, and alternatives considered.
 
