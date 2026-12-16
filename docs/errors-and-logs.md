@@ -1,0 +1,85 @@
+# Errors and logs
+
+[← Back to the README](../README.md)
+
+Every error response has the same shape:
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "details": [{ "path": "id", "message": "Must be a valid game id" }],
+    "requestId": "3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f"
+  }
+}
+```
+
+- `code`: stable, for programs. Clients should branch on this, not on `message`.
+- `message`: for humans. May change.
+- `details`: only for validation errors. One entry per problem; `path` is the field (`moves.1` =
+  second item of `moves`; `body` = the whole body is missing or not JSON).
+- `requestId`: the same value as the `X-Request-Id` response header and in the server logs. Ask
+  users to report it when something goes wrong.
+
+## Throwing errors in your code
+
+```ts
+import { NotFoundError } from '../lib/errors/index.js';
+
+throw new NotFoundError('Game not found', { code: 'GAME_NOT_FOUND' });
+```
+
+Available classes: `BadRequestError` (400), `ValidationError` (400), `UnauthorizedError` (401),
+`ForbiddenError` (403), `NotFoundError` (404), `ConflictError` (409),
+`InternalError` (500). Adding a new kind = one new class in
+[http-errors.ts](../src/lib/errors/http-errors.ts).
+
+Anything else that is thrown (a bug, a failed outside API call) becomes `500 INTERNAL_ERROR`. The
+real message is **never** sent to the client; it is logged with its stack trace.
+
+## Codes used so far
+
+| Status | Code                   | When                                                            |
+| ------ | ---------------------- | --------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                       |
+| 400    | `INVALID_JSON`         | Body is not valid JSON                                          |
+| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                            |
+| 401    | `MISSING_TOKEN`        | No session cookie (not logged in)                               |
+| 401    | `INVALID_TOKEN`        | Token unknown, expired or fake                                  |
+| 401    | `TOKEN_EXPIRED`        | Access token expired: `POST /auth/refresh`, then try again      |
+| 401    | `INVALID_CREDENTIALS`  | Login: wrong username/email or password                         |
+| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                |
+| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check) |
+| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                  |
+| 404    | `GAME_NOT_FOUND`       | No game with this id (or it was removed)                        |
+| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                  |
+| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                               |
+| 409    | `GAME_FULL`            | Joining a game that already has two players                     |
+| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                    |
+| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                |
+| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read               |
+| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                  |
+| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games   |
+
+WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
+`INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `NOT_A_PLAYER`,
+`GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
+`DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED` and
+`NO_REMATCH_OFFER`. See [WebSocket](websocket.md) for those and the close codes.
+
+## Logs
+
+- Each request produces **one** log line: method, URL, status, client IP, duration, request ID,
+  and the error `code` if there was one. (IP addresses can count as personal data, e.g. under
+  GDPR. Check how long you keep logs.) Successful `/health` and `/admin` requests are not logged: health
+  checks would flood the logs, and looking at the dashboard would add to them.
+- Every entry is written as one JSON line, locally and in production; there are no levels to
+  switch off.
+- Bugs (500s) also get a separate `unhandled error` line with the stack trace.
+- Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
+  added automatically.
+- Secrets are hidden automatically: fields named `password`, `passwordHash`, `accessToken`,
+  `refreshToken`, `authorization`, `cookie` or `params` are logged as `[redacted]`. This only works for
+  top-level field names. To protect another name, add it to `SENSITIVE_KEYS` in
+  [console-logger.ts](../src/lib/logger/console-logger.ts).

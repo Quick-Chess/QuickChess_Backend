@@ -1,0 +1,199 @@
+# WebSocket protocol
+
+[← Back to the README](../README.md)
+
+Live updates use a WebSocket on the same port: **`ws://localhost:3000/ws`**. Every message is one
+JSON object with a `type`.
+
+1. Connect. The browser sends the session cookie with the connection request; the server
+   answers `{ "type": "authenticated", "player" }`, or closes with `4401` (no cookie, or a bad
+   one) or `4409` (access token expired: renew, then connect again). Wait for `authenticated`
+   before sending anything.
+2. Send `{ "type": "enter_game", "gameId": "<id>" }` for a game you play in.
+3. From then on the server pushes `game_state` whenever the game changes (the opponent joined, a
+   move was played, a draw was offered, the game ended), and `opponent_presence` when the
+   opponent connects or disconnects.
+4. Play with `{ "type": "move", "gameId": "<id>", "from": "e2", "to": "e4" }`. A pawn reaching the
+   last rank also needs `"promotion": "q"` (or `"r"`, `"b"`, `"n"`).
+
+| Direction        | Message                                          | Meaning                                        |
+| ---------------- | ------------------------------------------------ | ---------------------------------------------- |
+| browser → server | `{ type: "enter_game", gameId }`                 | Receive updates for this game                  |
+| browser → server | `{ type: "move", gameId, from, to, promotion? }` | Play a move                                    |
+| browser → server | `{ type: "resign", gameId }`                     | Give up; the opponent wins                     |
+| browser → server | `{ type: "offer_draw", gameId }`                 | Offer a draw                                   |
+| browser → server | `{ type: "accept_draw", gameId }`                | Accept the opponent's offer; the game is drawn |
+| browser → server | `{ type: "decline_draw", gameId }`               | Decline the opponent's offer                   |
+| browser → server | `{ type: "offer_rematch", gameId }`              | After the end: offer another game              |
+| browser → server | `{ type: "accept_rematch", gameId }`             | Accept: a new game starts, colors swapped      |
+| browser → server | `{ type: "decline_rematch", gameId }`            | Decline the rematch                            |
+| server → browser | `{ type: "authenticated", player }`              | Session cookie accepted                        |
+| server → browser | `{ type: "game_state", game, yourColor }`        | Full current state of your game                |
+| server → browser | `{ type: "opponent_presence", connected }`       | Opponent has the game open (`true`) or not     |
+| server → browser | `{ type: "error", code, message }`               | A message was refused; connection stays open   |
+
+**Moves.** The server is the only judge: it checks, in order, that the game exists, that you play
+in it, that it has started, that it is your turn, and that the chess rules allow the move
+([chess.js](https://github.com/jhlywa/chess.js)). If all pass, it stores the move and sends the
+new `game_state` to **both** players; the browser does not update its board until then. The
+`game` object carries:
+
+- `fen`: the board position (the standard one-line text format).
+- `turn`: `"white"` or `"black"`.
+- `moves`: every move so far, e.g.
+  `{ color: "white", from: "e2", to: "e4", san: "e4", clockMsLeft: 600000 }`. `san` is the usual
+  written form (`Nf3`, `exd5`, `O-O`, `e8=Q+`); `clockMsLeft` is the mover's clock right after
+  the move.
+- `clock`, `firstMoveMsLeft`, `disconnectMsLeft`, `drawOffer`, `rematch` and `result`: see
+  below.
+
+## Game endings
+
+When a game ends, both players receive a `game_state` with `status: "finished"` and
+`result: { winner, reason }`. `winner` is `"white"`, `"black"`, or `null` (a draw; `reason` says
+which). Any further action gets `GAME_OVER`.
+
+| `reason`                | `winner`       | How                                                                     |
+| ----------------------- | -------------- | ----------------------------------------------------------------------- |
+| `checkmate`             | the mover      | Automatic                                                               |
+| `resignation`           | the other side | `resign` message                                                        |
+| `timeout`               | the other side | Clock reached 0 (`null` if the other side could not possibly checkmate) |
+| `stalemate`             | `null`         | Automatic: side to move has no legal move and is not in check           |
+| `insufficient_material` | `null`         | Automatic: neither side can checkmate (e.g. king vs king)               |
+| `threefold_repetition`  | `null`         | Automatic: same position for the third time                             |
+| `fifty_move_rule`       | `null`         | Automatic: 50 moves each without a capture or pawn move                 |
+| `draw_agreed`           | `null`         | One side offered, the other accepted                                    |
+| `no_first_move`         | Black          | White didn't play the opening move within 60 seconds                    |
+| `disconnected`          | the other side | A player had no connection to the game for 1 minute                     |
+
+Automatic draws end the game at once; nobody has to claim them.
+
+**Draw offers.** `offer_draw` sets `game.drawOffer` to your color and both players get the new
+`game_state`. Only after the first move of the game (`DRAW_TOO_EARLY` before). The offer stays
+open until the opponent sends `accept_draw` or `decline_draw`, or until **the next move by
+either player**: the opponent moving declines it, your own move withdraws it. If the opponent
+already offered, sending `offer_draw` yourself accepts theirs.
+
+**Rematch.** After the end, `offer_rematch` sets `game.rematch.offeredBy`. The opponent sends
+`accept_rematch` (or `offer_rematch` too) and the server creates a new game with the same players
+and colors swapped, already started; `game.rematch.nextGameId` in the finished game's last
+`game_state` (with `closed: true`) tells both browsers its id, and the finished game leaves memory
+at once (a late second `offer_rematch`/`accept_rematch` gets `GAME_NOT_FOUND`).
+`decline_rematch` sets `game.rematch.declinedBy`. Without a rematch, the window lasts 1 minute,
+or until either player leaves the game; then `game.rematch.closed` is `true` and the game leaves
+memory.
+
+**Absent players.** The two rules below catch a player who is **not there**; they never limit
+thinking time (only the clock does: a connected player who stops moving loses when their clock
+runs out). If several deadlines pass at once, the one that passed first decides.
+
+**Opening move: 60 seconds (White only).** After the opponent joins, White has 60 seconds for
+the opening move or loses (`no_first_move`). `game.firstMoveMsLeft` shows the time left (counted
+down by the browser like the clocks); `null` after the opening move. Black's clock starts the
+moment White moves; Black has no separate limit.
+
+**Disconnects: 1 minute to come back.** When a player has no connection open to the game (tab
+closed, network lost, or — during an active game — the page hidden: another tab, the app
+minimised; the frontend closes its connection then), `game.disconnectMsLeft.<color>` counts
+down from 1 minute; reconnecting clears it, otherwise they lose (`disconnected`). A closed tab
+is noticed at once, a lost network when the heartbeat notices it (within 10–20 s).
+
+**Reconnecting.** A page refresh or lost network is handled like a fresh start: connect, wait
+for `authenticated`, send `enter_game`, and the browser receives the full current state (board, moves, clocks, offers).
+**The clock keeps running while a player is away**; a player who never comes back loses on time.
+The opponent receives `{ type: "opponent_presence", connected: false }` when a player's last
+connection closes and `connected: true` when they are back. (A second tab of the same player
+changes nothing.) On `enter_game`, the server also says whether the opponent is connected right
+now.
+
+## Clocks
+
+Each player has 10 minutes. **No clock runs before White's first move**; that move costs White no
+time and starts Black's clock. From then on, each move stops the mover's clock and starts the
+opponent's. (The opening-move rule and the disconnect rule catch absent players; see
+[Game endings](websocket.md#game-endings).)
+
+- **The server holds the real time.** It does not tick: it stores each side's time left plus when
+  the running clock started, and subtracts the difference when a move arrives. One timer per game
+  fires the moment the side to move runs out.
+- **The browser shows a ticking clock** from the snapshot in every `game_state`:
+  `clock: { whiteMs, blackMs, running }` is the time left when the message was sent. The browser
+  counts the `running` side down on screen (e.g. every 100 ms) and replaces its numbers with the
+  server's on every update, so small drift is corrected each move. A paused or modified browser
+  cannot gain time.
+- **Running out of time** ends the game at once and both players receive a `game_state` with
+  `status: "finished"` and `result: { winner: "black", reason: "timeout" }`. If the opponent could
+  not possibly checkmate (only a king, or king + one bishop/knight against a lone king), the
+  result is a draw: `winner: null`.
+- A move that reaches the server after the mover's time ran out is refused with `GAME_OVER`, even
+  if the timer has not fired yet.
+
+**Errors** (as `error` messages, sent only to the connection that caused them):
+
+| Code                      | When                                                                      |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `INVALID_MESSAGE`         | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)               |
+| `NOT_AUTHENTICATED`       | A message sent before `authenticated` arrived                             |
+| `GAME_NOT_FOUND`          | No game with this id                                                      |
+| `NOT_A_PLAYER`            | You don't play in this game                                               |
+| `GAME_NOT_ACTIVE`         | Action sent before the opponent joined                                    |
+| `GAME_OVER`               | Action sent after the game finished (including your own time running out) |
+| `NOT_YOUR_TURN`           | Move sent on the opponent's turn                                          |
+| `ILLEGAL_MOVE`            | The rules don't allow it, or a promotion piece is missing (see message)   |
+| `DRAW_TOO_EARLY`          | `offer_draw` before the first move of the game                            |
+| `DRAW_ALREADY_OFFERED`    | `offer_draw` while your previous offer is still open                      |
+| `NO_DRAW_OFFER`           | `accept_draw` / `decline_draw` with no open offer from the opponent       |
+| `GAME_NOT_FINISHED`       | A rematch action while the game is still going                            |
+| `REMATCH_ALREADY_OFFERED` | `offer_rematch` while your offer is still open                            |
+| `NO_REMATCH_OFFER`        | `accept_rematch` / `decline_rematch` with no open offer                   |
+| `INTERNAL_ERROR`          | A bug on the server                                                       |
+
+**Close codes** (the connection is closed; the browser sees them in its `close` event):
+
+| Code   | Reason                                                    |
+| ------ | --------------------------------------------------------- |
+| `4401` | No session cookie, or its token is unknown or expired     |
+| `4409` | Access token expired: `POST /auth/refresh`, connect again |
+| `1001` | Server shutting down (reconnect when it is back)          |
+
+A connection request from a page whose origin isn't allowed is refused with HTTP `403` (no
+connection is opened; see CSRF protection above).
+
+The server pings every connection every 10 seconds and drops connections that stop answering
+(closed laptop, lost Wi-Fi). Messages over 16 KB close the connection.
+
+**Try it in a browser:** start the server, open `http://localhost:3000/health`, press F12 →
+Console, and paste (with an account you signed up):
+
+```js
+await fetch('/auth/login', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ login: 'alice', password: '…' }),
+}); // sets the session cookies
+const game = await (
+  await fetch('/games', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ color: 'white' }),
+  })
+).json();
+const ws = new WebSocket('ws://localhost:3000/ws'); // the cookie goes with it
+ws.onmessage = (e) => {
+  const message = JSON.parse(e.data);
+  console.log('←', message);
+  if (message.type === 'authenticated') {
+    ws.send(JSON.stringify({ type: 'enter_game', gameId: game.gameId }));
+  }
+};
+console.log('game id:', game.gameId);
+```
+
+Then, in a **private window or another browser** (the cookie is shared by all tabs of one
+browser), join that game id with another account (`POST /auth/login`, then `POST /games/<id>/join`):
+the first window logs a new `game_state` with `status: "active"`. Then play from the first
+window (it is white):
+
+```js
+ws.send(JSON.stringify({ type: 'move', gameId: game.gameId, from: 'e2', to: 'e4' }));
+```
