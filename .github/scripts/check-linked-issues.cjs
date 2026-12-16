@@ -1,21 +1,18 @@
 /**
- * Pull request checks about the issues a pull request closes. Three checks, each its own line
- * on the pull request:
+ * Pull request checks about the issues a pull request closes. Three steps of the "Issue checks"
+ * job in .github/workflows/pr-checks.yml (each writes its own table to the run summary):
  *
  *   Linked issue                  the description closes at least one existing issue
  *   Issue assigned to PR author   the author is among the assignees of every closed issue
- *   Issue status: In Code Review       every closed issue is on the team board with Status "In Code Review"
+ *   Issue status: In Code Review  every closed issue is on the team board with Status "In Code Review"
  *
  * Closing references, anywhere in the description (case doesn't matter, ":" optional):
  *   Closes #13 · Fixes owner/repo#13 · Resolves https://github.com/owner/repo/issues/13
  * (also close/closed, fix/fixed, resolve/resolved). Merging closes those issues, and the board's
  * "Item closed" workflow then moves them to Done.
  *
- * Used through actions/github-script by .github/workflows/pr-issue-checks.yml (the first two,
- * with the workflow's own token) and pr-checks.yml (the board, with PROJECT_TOKEN). Pull requests
- * from forks get no secrets there,
- * so for them pr-issue-status.yml (pull_request_target) checks the board as
- * "Issue status: In Code Review (fork)", and pr-checks.yml reads that result (checkForkStatus).
+ * The first two use the workflow's own token. The board needs the PROJECT_TOKEN secret, which
+ * pull requests from forks don't get: for them the workflow skips the board step with a notice.
  */
 
 const KEYWORD = String.raw`\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+`;
@@ -26,7 +23,7 @@ const CLOSING_REF = new RegExp(`${KEYWORD}(?:${ISSUE_URL}|${CROSS_REPO}|${SAME_R
 
 /** How to fix a check that board or assignee changes don't start again by themselves. */
 const RERUN =
-  'After fixing it on GitHub, press "Re-run" on this check: issue changes don\'t start it.';
+  'After fixing it on GitHub, press "Re-run" on "Issue checks": issue changes don\'t start it.';
 
 /**
  * The text GitHub reads closing keywords in: without code blocks, inline code and HTML comments
@@ -251,54 +248,9 @@ async function checkStatus({ github, context, core, board }) {
   );
 }
 
-/** The check that pr-issue-status.yml posts for pull requests from forks. */
-const FORK_STATUS_CHECK = 'Issue status: In Code Review (fork)';
-
-/**
- * For a pull request from a fork: pass or fail with the result of FORK_STATUS_CHECK on the pull
- * request's commit, waiting up to `waitMs` for it to finish.
- */
-async function checkForkStatus({ github, context, core, waitMs = 4 * 60_000 }) {
-  const ref = context.payload.pull_request.head.sha;
-  const deadline = Date.now() + waitMs;
-  for (;;) {
-    const { data } = await github.rest.checks.listForRef({
-      owner: context.repo.owner,
-      repo: context.repo.repo,
-      ref,
-      check_name: FORK_STATUS_CHECK,
-      filter: 'latest',
-    });
-    const run = data.check_runs[0];
-    if (run?.status === 'completed') {
-      if (run.conclusion === 'success') {
-        core.info(`${FORK_STATUS_CHECK} passed: ${run.html_url}`);
-      } else {
-        core.setFailed(
-          `${FORK_STATUS_CHECK} ${run.conclusion}: see ${run.html_url} for which issue isn't ` +
-            `In Code Review. After fixing it, re-run that check, then this one.`,
-        );
-      }
-      return;
-    }
-    if (Date.now() > deadline) {
-      core.setFailed(
-        `Pull requests from forks get no secrets here, so the board is checked by ` +
-          `"${FORK_STATUS_CHECK}" (pull_request_target), and it ${run ? 'has not finished' : 'did not run'}. ` +
-          `If GitHub's Actions policy blocks pull_request_target, a repository admin allows it ` +
-          `(Settings → Actions → Policies), then re-runs this check.`,
-      );
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 15_000));
-  }
-}
-
 module.exports = {
   checkLinkedIssue,
   checkAssignee,
   checkStatus,
-  checkForkStatus,
   findClosingRefs,
-  FORK_STATUS_CHECK,
 };

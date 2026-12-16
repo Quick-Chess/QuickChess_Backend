@@ -17,3 +17,4 @@ Closes #<!-- issue number -->
 - [ ] Tests added or updated for this change; no existing test removed without a replacement
 - [ ] Docs updated if behaviour, setup, environment variables or the API changed
 - [ ] No secrets, `.env` files or unrelated changes included
+- [ ] When it's ready for review: add the `READY_FOR_REVIEW` label (no checks run before that)

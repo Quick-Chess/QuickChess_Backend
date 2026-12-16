@@ -93,7 +93,7 @@ The tests do **not** need a database; only running the server does.
 
 ### 1. Get the code
 
-Contributors outside the team: **fork** the repository on GitHub first, then clone your fork. Team members can clone directly.
+Contributors outside the team: **fork** the repository on GitHub first, then clone your fork. Members of the developers and code_reviewers teams can clone directly.
 
 ```bash
 git clone https://github.com/Quick-Chess/QuickChess_Backend.git
@@ -328,23 +328,21 @@ QuickChess runs in production at:
 
 ## Continuous integration
 
-Every pull request runs these checks (GitHub Actions). **All of them must pass** before a pull request can be merged into `main`:
+Every pull request runs **one workflow, PR checks**. **Nothing runs until the pull request has the `READY_FOR_REVIEW` label**; then all seven checks run, and **all must pass** to merge into `main`:
 
-| Check                        | What it verifies                                                                                                 |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Ready-for-review label       | The pull request has the `READY_FOR_REVIEW` label (the code checks below run only then)                          |
-| Linked issue                 | The description closes an issue, for example `Closes #12`                                                        |
-| Issue assigned to PR author  | That issue is assigned to the pull request's author                                                              |
-| Issue status: In Code Review | That issue's Status is **In Code Review** on the [project board](https://github.com/orgs/Quick-Chess/projects/3) |
-| Type check (TypeScript)      | `npm run typecheck`                                                                                              |
-| Lint (ESLint)                | `npm run lint`                                                                                                   |
-| Formatting (Prettier)        | `npm run format:check`                                                                                           |
-| Unit tests (Jest)            | `npm test`                                                                                                       |
-| Production build             | `npm run build`                                                                                                  |
+| Check                   | What it verifies                                                                                                                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ready for review        | The pull request has the `READY_FOR_REVIEW` label. Without it, this fails within seconds and nothing else runs                                                                                |
+| Issue checks            | The description closes an issue (`Closes #12`), it's assigned to the PR's author, and its Status is **In Code Review** on the [project board](https://github.com/orgs/Quick-Chess/projects/3) |
+| Type check (TypeScript) | `npm run typecheck`                                                                                                                                                                           |
+| Lint (ESLint)           | `npm run lint`                                                                                                                                                                                |
+| Formatting (Prettier)   | `npm run format:check`                                                                                                                                                                        |
+| Unit tests (Jest)       | `npm test`                                                                                                                                                                                    |
+| Production build        | `npm run build`                                                                                                                                                                               |
 
-You may also see **Issue status: In Code Review (fork)** as "Skipped". It only does work on pull requests from forks, and it isn't required.
+**Merging** needs an approval from a member of the **code_reviewers** team, every check passing and every review conversation resolved. The author then merges with **Squash and merge**. Details, including the teams and roles, are in [CONTRIBUTING.md](CONTRIBUTING.md#roles-and-access).
 
-`main` is also built after every merge (**Main build**). Merging needs **one approving review**, and new commits dismiss earlier approvals. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
+`main` is also built after every merge (**Main build**).
 
 ## Contributing
 
