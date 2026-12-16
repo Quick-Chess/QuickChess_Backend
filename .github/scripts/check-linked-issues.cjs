@@ -1,6 +1,6 @@
 /**
- * Pull request checks about the issues a pull request closes. Three steps of the "Issue checks"
- * job in .github/workflows/pr-checks.yml (each writes its own table to the run summary):
+ * Pull request checks about the issues a pull request closes. Three required checks (jobs) in
+ * .github/workflows/pr-checks.yml, each writing its own table to the run summary:
  *
  *   Linked issue                  the description closes at least one existing issue
  *   Issue assigned to PR author   the author is among the assignees of every closed issue
@@ -23,7 +23,7 @@ const CLOSING_REF = new RegExp(`${KEYWORD}(?:${ISSUE_URL}|${CROSS_REPO}|${SAME_R
 
 /** How to fix a check that board or assignee changes don't start again by themselves. */
 const RERUN =
-  'After fixing it on GitHub, press "Re-run" on "Issue checks": issue changes don\'t start it.';
+  'After fixing it on GitHub, press "Re-run" on this check: issue changes don\'t start it.';
 
 /**
  * The text GitHub reads closing keywords in: without code blocks, inline code and HTML comments

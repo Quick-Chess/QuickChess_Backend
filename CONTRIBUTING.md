@@ -158,25 +158,27 @@ Examples: `fix/13-token-id-length`, `feat/21-ratings`, `docs/48-contributing-gui
 
 ## Pull request checks
 
-Every pull request runs **one workflow, PR checks**, with seven checks. **All are required** to merge into `main`.
+Every pull request runs **one workflow, PR checks**, with nine checks. **All are required** to merge into `main`.
 
 **Nothing runs until the pull request has the `READY_FOR_REVIEW` label.** Until then only **Ready for review** runs, and fails within seconds. That is on purpose: GitHub counts a skipped required check as passed, so this failing gate keeps an unlabelled pull request from being merged.
 
-| Check                       | Passes when                                                                                                                                                                                                                     | How to fix a failure                                                                                     |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| **Ready for review**        | The PR has the `READY_FOR_REVIEW` label                                                                                                                                                                                         | Add the label when the PR is ready (maintainers can add it for you). Everything else then runs           |
-| **Issue checks**            | The description closes an issue (`Closes #12`, `Fixes owner/repo#12` or an issue URL), that issue is **assigned to the PR's author**, and its Status is **In Code Review** on the board. The run summary has one table per part | Edit the description, assign the issue, or set its Status (sidebar → Projects → Status); then **Re-run** |
-| **Type check (TypeScript)** | `npm run typecheck` passes                                                                                                                                                                                                      | Run it locally and fix the errors                                                                        |
-| **Lint (ESLint)**           | `npm run lint` passes                                                                                                                                                                                                           | `npm run lint:fix` fixes most problems                                                                   |
-| **Formatting (Prettier)**   | `npm run format:check` passes                                                                                                                                                                                                   | Run `npm run format` and commit the result                                                               |
-| **Unit tests (Jest)**       | `npm test` passes                                                                                                                                                                                                               | Run the tests locally; see [Tests](#tests)                                                               |
-| **Production build**        | `npm run build` passes                                                                                                                                                                                                          | Run it locally                                                                                           |
+| Check                            | Passes when                                                                                     | How to fix a failure                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| **Ready for review**             | The PR has the `READY_FOR_REVIEW` label                                                         | Add the label when the PR is ready (maintainers can add it for you). Everything else then runs |
+| **Linked issue**                 | The description closes at least one issue (`Closes #12`, `Fixes owner/repo#12` or an issue URL) | Edit the description. Keywords inside code blocks or HTML comments don't count                 |
+| **Issue assigned to PR author**  | Every closed issue is assigned to the PR's author                                               | Ask a maintainer to assign the issue to you, then **Re-run**                                   |
+| **Issue status: In Code Review** | Every closed issue's Status is **In Code Review** on the board                                  | Set the Status (sidebar → Projects → Status), or ask a maintainer, then **Re-run**             |
+| **Type check (TypeScript)**      | `npm run typecheck` passes                                                                      | Run it locally and fix the errors                                                              |
+| **Lint (ESLint)**                | `npm run lint` passes                                                                           | `npm run lint:fix` fixes most problems                                                         |
+| **Formatting (Prettier)**        | `npm run format:check` passes                                                                   | Run `npm run format` and commit the result                                                     |
+| **Unit tests (Jest)**            | `npm test` passes                                                                               | Run the tests locally; see [Tests](#tests)                                                     |
+| **Production build**             | `npm run build` passes                                                                          | Run it locally                                                                                 |
 
 **Things to know:**
 
-- **Changing an issue doesn't restart the checks.** After you assign the issue or change its Status, open **Issue checks** and press **Re-run**. Adding the label, pushing a commit or editing the description starts a new run by itself.
+- **Changing an issue doesn't restart the checks.** After you assign the issue or change its Status, open the failed check (**Issue assigned to PR author** or **Issue status: In Code Review**) and press **Re-run**. Both only run once **Linked issue** passes. Adding the label, pushing a commit or editing the description starts a new run by itself.
 - **If a check's settings changed on `main`** (for example a renamed check), a re-run still uses the old settings. Get a fresh run instead: **Update branch**, or push a commit.
-- **Pull requests from forks:** GitHub gives fork runs no secrets, and the board can only be read with one. So for forks, **Issue checks** skips the board part with a notice, and the code reviewer checks the Status.
+- **Pull requests from forks:** GitHub gives fork runs no secrets, and the board can only be read with one. So for forks, **Issue status: In Code Review** passes with a notice instead of reading the board, and the code reviewer checks the Status.
 - **First-time fork contributors:** a maintainer has to approve the workflow run before any checks start. This is a GitHub safety feature.
 
 After each merge, **Main build** checks that `main` still builds.
