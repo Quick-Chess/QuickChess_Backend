@@ -1,7 +1,7 @@
-# Pull request check "Issue status: In review (fork)", for pull requests from FORKS only: every
+# Pull request check "Issue status: In Code Review (fork)", for pull requests from FORKS only: every
 # issue the pull request closes is on the team board (Quickchess_project) with Status
-# "In review". Pull requests from branches of this repository are checked inside pr-checks.yml
-# ("Issue status: In review"), which for forks takes over this check's result.
+# "In Code Review". Pull requests from branches of this repository are checked inside pr-checks.yml
+# ("Issue status: In Code Review"), which for forks takes over this check's result.
 # Logic: .github/scripts/check-linked-issues.cjs.
 #
 # Needs an Actions policy that allows pull_request_target (Settings → Actions → Policies):
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   status:
-    name: 'Issue status: In review (fork)'
+    name: 'Issue status: In Code Review (fork)'
     if: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -49,7 +49,7 @@ jobs:
           sparse-checkout: .github/scripts
           persist-credentials: false
 
-      - name: Every closed issue is In review on the board
+      - name: Every closed issue is In Code Review on the board
         uses: actions/github-script@v7
         with:
           github-token: ${{ secrets.PROJECT_TOKEN }}
@@ -59,5 +59,5 @@ jobs:
               github,
               context,
               core,
-              board: { owner: 'Quick-Chess', ownerType: 'organization', number: 3, status: 'In review' },
+              board: { owner: 'Quick-Chess', ownerType: 'organization', number: 3, status: 'In Code Review' },
             });
