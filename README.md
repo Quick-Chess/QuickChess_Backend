@@ -183,16 +183,20 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 - **The database is the one exception: set exactly one** of `USE_TEST_DATABASE=true` (contributors) or `DATABASE_URL` (production, or your own PostgreSQL). Both, or neither, stops the server.
 - **Never commit `.env`.** It's in `.gitignore`; `.env.example` holds placeholders only.
 
-| Variable            | Example (local)          | Production                           | What it does                                                                                       |
-| ------------------- | ------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `PORT`              | `3000`                   | `3000`                               | Port for HTTP and the WebSocket (`/ws`)                                                            |
-| `MAX_LIVE_GAMES`    | `5`                      | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
-| `CORS_ORIGINS`      | `http://localhost:5173`  | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted               |
-| `USE_TEST_DATABASE` | `true`                   | **never set**                        | `true`: use the shared, public test database (no logs saved in it, small connection pool)          |
-| `DATABASE_URL`      | not set (or your own DB) | Neon production                      | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`      |
-| `JWT_SECRET`        | 64 random hex characters | a different random value             | Signs login tokens. At least 32 characters                                                         |
-| `ACCESS_TOKEN_TTL`  | `15m`                    | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                            |
-| `REFRESH_TOKEN_TTL` | `7d`                     | `7d`                                 | How long a user can stay away before being logged out                                              |
+| Variable                        | Example (local)          | Production                           | What it does                                                                                       |
+| ------------------------------- | ------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `PORT`                          | `3000`                   | `3000`                               | Port for HTTP and the WebSocket (`/ws`)                                                            |
+| `MAX_LIVE_GAMES`                | `5`                      | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
+| `WS_MESSAGES_PER_SECOND`        | `10`                     | `10`                                 | WebSocket messages a connection may send per second, after its burst                               |
+| `WS_MESSAGE_BURST`              | `20`                     | `20`                                 | Messages a connection may send at once before the per-second rate applies                          |
+| `WS_STRIKES_BEFORE_CLOSE`       | `3`                      | `3`                                  | `RATE_LIMITED` warnings within a minute that close the connection (`4429`)                         |
+| `WS_MAX_CONNECTIONS_PER_PLAYER` | `10`                     | `10`                                 | Open WebSocket connections per player (one per game tab). One more is closed with `4429`           |
+| `CORS_ORIGINS`                  | `http://localhost:5173`  | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted               |
+| `USE_TEST_DATABASE`             | `true`                   | **never set**                        | `true`: use the shared, public test database (no logs saved in it, small connection pool)          |
+| `DATABASE_URL`                  | not set (or your own DB) | Neon production                      | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`      |
+| `JWT_SECRET`                    | 64 random hex characters | a different random value             | Signs login tokens. At least 32 characters                                                         |
+| `ACCESS_TOKEN_TTL`              | `15m`                    | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                            |
+| `REFRESH_TOKEN_TTL`             | `7d`                     | `7d`                                 | How long a user can stay away before being logged out                                              |
 
 **Optional:**
 

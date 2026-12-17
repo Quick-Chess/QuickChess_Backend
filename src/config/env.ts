@@ -55,6 +55,16 @@ const envSchema = z.object({
   // their rematch window. At the limit, creating a game is refused (503 TOO_MANY_LIVE_GAMES).
   MAX_LIVE_GAMES: z.coerce.number().int().min(1),
 
+  // WebSocket limits (GitHub issue #1), per connection: each message spends one of
+  // WS_MESSAGE_BURST allowances, which refill at WS_MESSAGES_PER_SECOND. A message with none left
+  // is dropped and answered with RATE_LIMITED (at most once a second); that many warnings within a
+  // minute (WS_STRIKES_BEFORE_CLOSE) closes the connection with 4429.
+  WS_MESSAGES_PER_SECOND: z.coerce.number().positive(),
+  WS_MESSAGE_BURST: z.coerce.number().int().min(1),
+  WS_STRIKES_BEFORE_CLOSE: z.coerce.number().int().min(1),
+  // Per player: open WebSocket connections at once (one per game tab). One more is closed with 4429.
+  WS_MAX_CONNECTIONS_PER_PLAYER: z.coerce.number().int().min(1),
+
   // The web pages (origins) allowed to use the API with the player's cookies. Comma-separated.
   CORS_ORIGINS: z
     .string()

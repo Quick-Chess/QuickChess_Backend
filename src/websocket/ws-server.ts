@@ -23,6 +23,7 @@
  */
 import type { Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import { env } from '../config/env.js';
 import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
 import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
@@ -37,6 +38,7 @@ import {
 import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
 import { GameRooms, type Connection } from './game-rooms.js';
+import { MessageRateLimiter, type MessageLimits } from './message-rate-limiter.js';
 import {
   CLOSE_CODES,
   clientMessage,
@@ -51,6 +53,13 @@ export const WEBSOCKET_PATH = '/ws';
 
 /** Messages are small JSON objects; anything bigger is refused (the connection is closed). */
 const MAX_MESSAGE_BYTES = 16 * 1024;
+
+/** Messages per connection (GitHub issue #1): see message-rate-limiter.ts and .env.example. */
+const MESSAGE_LIMITS: MessageLimits = {
+  messagesPerSecond: env.WS_MESSAGES_PER_SECOND,
+  burst: env.WS_MESSAGE_BURST,
+  strikesBeforeClose: env.WS_STRIKES_BEFORE_CLOSE,
+};
 
 export interface WebSocketServerOptions {
   /**
@@ -105,7 +114,12 @@ export function attachWebSocketServer(
   let connectionCount = 0;
 
   wss.on('connection', (socket, req) => {
-    const connection: Connection = { id: `c${++connectionCount}`, socket, isAlive: true };
+    const connection: Connection = {
+      id: `c${++connectionCount}`,
+      socket,
+      isAlive: true,
+      rateLimiter: new MessageRateLimiter(MESSAGE_LIMITS, Date.now()),
+    };
     connections.set(socket, connection);
     openConnections.add(connection);
 
@@ -168,6 +182,12 @@ export function attachWebSocketServer(
 
   // ── Incoming messages ──────────────────────────────────────────────────────
   function handleMessage(connection: Connection, data: RawData, isBinary: boolean): void {
+    // Closing (e.g. just closed for too many messages): what is still arriving is ignored.
+    if (connection.socket.readyState !== WebSocket.OPEN) return;
+
+    // First, before any other work: junk and unauthenticated messages count too.
+    if (!allowMessage(connection)) return;
+
     // The cookie is still being checked: clients must wait for 'authenticated'.
     if (!connection.player) {
       send(connection, {
@@ -210,11 +230,37 @@ export function attachWebSocketServer(
   }
 
   /**
+   * Count the message against the connection's limit. False: ignore it (an error RATE_LIMITED
+   * was sent, or the connection was closed for sending too many).
+   */
+  function allowMessage(connection: Connection): boolean {
+    const decision = connection.rateLimiter.checkMessage(Date.now());
+    if (decision === 'allow') return true;
+
+    if (decision === 'warn') {
+      send(connection, {
+        type: 'error',
+        code: 'RATE_LIMITED',
+        message: 'Too many messages: slow down',
+      });
+    } else if (decision === 'close') {
+      logger.warn('websocket closed: too many messages', {
+        conn: connection.id,
+        ...(connection.player && getPlayerLogFields(connection.player)),
+      });
+      connection.socket.close(CLOSE_CODES.TOO_MANY_REQUESTS, 'Too many messages');
+    }
+    return false;
+  }
+
+  /**
    * The session cookies → the connection's player. With an expired access token the browser
    * must renew it first (over HTTP: only that can hand out new cookies).
    */
   async function authenticate(connection: Connection, tokens: SessionTokens): Promise<void> {
     const session = await authenticatePlayer(tokens);
+    // Closed during the check (the browser left, or too many messages): nothing to do.
+    if (connection.socket.readyState !== WebSocket.OPEN) return;
     if ('problem' in session) {
       const closeCode =
         session.problem === 'TOKEN_EXPIRED' ? CLOSE_CODES.TOKEN_EXPIRED : CLOSE_CODES.AUTH_FAILED;
@@ -222,8 +268,27 @@ export function attachWebSocketServer(
       return;
     }
 
+    if (countConnectionsOf(session.player.playerId) >= env.WS_MAX_CONNECTIONS_PER_PLAYER) {
+      logger.warn('websocket refused: too many connections', {
+        conn: connection.id,
+        limit: env.WS_MAX_CONNECTIONS_PER_PLAYER,
+        ...getPlayerLogFields(session.player),
+      });
+      connection.socket.close(CLOSE_CODES.TOO_MANY_REQUESTS, 'Too many connections');
+      return;
+    }
+
     connection.player = session.player;
     send(connection, { type: 'authenticated', player: buildPlayerView(session.player) });
+  }
+
+  /** Open, authenticated connections of this player (one per game tab). */
+  function countConnectionsOf(playerId: string): number {
+    let count = 0;
+    for (const connection of connections.values()) {
+      if (connection.player?.playerId === playerId) count++;
+    }
+    return count;
   }
 
   function handleAuthenticatedMessage(connection: Connection, message: ClientMessage): void {

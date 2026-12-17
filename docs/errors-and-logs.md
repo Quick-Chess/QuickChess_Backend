@@ -63,7 +63,7 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games   |
 
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
-`INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `NOT_A_PLAYER`,
+`INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`, `NOT_A_PLAYER`,
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
 `DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED` and
 `NO_REMATCH_OFFER`. See [WebSocket](websocket.md) for those and the close codes.

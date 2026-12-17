@@ -33,6 +33,10 @@
  *
  * Authentication failures close the connection with a code from CLOSE_CODES instead of an
  * 'error' message: an unauthenticated connection has nothing else to do.
+ *
+ * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
+ * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
+ * and open connections per player (one more → closed with 4429).
  */
 import { z } from 'zod';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
@@ -83,4 +87,9 @@ export const CLOSE_CODES = {
   AUTH_FAILED: 4401,
   /** The access token has expired: renew it (POST /auth/refresh), then connect again. */
   TOKEN_EXPIRED: 4409,
+  /**
+   * Too many messages (RATE_LIMITED warnings ignored), or this player already has
+   * WS_MAX_CONNECTIONS_PER_PLAYER connections open. Don't reconnect automatically.
+   */
+  TOO_MANY_REQUESTS: 4429,
 } as const;

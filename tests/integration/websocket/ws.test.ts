@@ -724,3 +724,82 @@ describe('rematch window over WebSocket', () => {
     expect((await request(server).get(`/games/${gameId}`)).status).toBe(404);
   });
 });
+
+// GitHub issue #1. The limits are the production values, from tests/setup-env.ts: a burst of 20
+// messages, 10 a second, 3 warnings → closed; 10 connections per player. Every other test in this
+// file plays normally under them.
+describe('limits (GitHub issue #1)', () => {
+  const junk = { type: 'dance' }; // answered with INVALID_MESSAGE: one answer per message handled
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('a burst of 25 messages: 20 handled, then RATE_LIMITED once; the rest refill over time', async () => {
+    const client = await authenticatedClient(await createTestPlayer());
+
+    for (let i = 0; i < 25; i++) client.send(junk);
+
+    for (let i = 0; i < 20; i++) {
+      expect(await client.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
+    }
+    expect(await client.next()).toEqual({
+      type: 'error',
+      code: 'RATE_LIMITED',
+      message: 'Too many messages: slow down',
+    });
+    expect(client.ws.readyState).toBe(WebSocket.OPEN);
+
+    await wait(250); // 2 messages refilled
+    client.send(junk);
+    client.send(junk);
+    expect(await client.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
+    expect(await client.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
+  });
+
+  it('100 messages a second: RATE_LIMITED twice, a second apart, then closed with 4429', async () => {
+    const client = await authenticatedClient(await createTestPlayer());
+    const warnings: number[] = [];
+    let handled = 0;
+    client.ws.on('message', (data) => {
+      const message = JSON.parse(data.toString()) as Message;
+      if (message.code === 'RATE_LIMITED') warnings.push(Date.now());
+      else handled++;
+    });
+
+    const flood = setInterval(() => {
+      if (client.ws.readyState === WebSocket.OPEN) client.send(junk);
+    }, 10);
+    const closed = await client.closed;
+    clearInterval(flood);
+
+    expect(closed).toEqual({ code: CLOSE_CODES.TOO_MANY_REQUESTS, reason: 'Too many messages' });
+    expect(warnings).toHaveLength(2);
+    expect(warnings[1]! - warnings[0]!).toBeGreaterThanOrEqual(900); // timer precision
+    expect(handled).toBeGreaterThanOrEqual(20); // the burst, plus what refilled
+  }, 10_000);
+
+  it('a player can have 10 connections; the 11th is closed with 4429, the others stay open', async () => {
+    const alice = await createTestPlayer();
+    const tabs: TestClient[] = [];
+    for (let i = 0; i < 10; i++) tabs.push(await authenticatedClient(alice));
+
+    const eleventh = await connect(alice.cookie);
+
+    expect(await eleventh.closed).toEqual({
+      code: CLOSE_CODES.TOO_MANY_REQUESTS,
+      reason: 'Too many connections',
+    });
+    expect(tabs.every((tab) => tab.ws.readyState === WebSocket.OPEN)).toBe(true);
+  });
+
+  it('the limit is per player: another player connects; closing a tab frees its place', async () => {
+    const alice = await createTestPlayer();
+    const tabs: TestClient[] = [];
+    for (let i = 0; i < 10; i++) tabs.push(await authenticatedClient(alice));
+
+    await authenticatedClient(await createTestPlayer()); // someone else: not limited by Alice's
+
+    tabs[0]!.ws.close();
+    await tabs[0]!.closed;
+    await wait(50); // the server has handled the close too
+    await authenticatedClient(alice);
+  });
+});

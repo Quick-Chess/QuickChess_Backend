@@ -6,6 +6,7 @@
  */
 import type { WebSocket } from 'ws';
 import type { Player } from '../game/types.js';
+import type { MessageRateLimiter } from './message-rate-limiter.js';
 
 /** One browser connection, and what the server knows about it. */
 export interface Connection {
@@ -18,6 +19,8 @@ export interface Connection {
   gameId?: string;
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */
   isAlive: boolean;
+  /** How many messages this connection may still send (GitHub issue #1). */
+  rateLimiter: MessageRateLimiter;
 }
 
 export class GameRooms {
