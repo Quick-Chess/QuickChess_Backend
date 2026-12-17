@@ -9,6 +9,10 @@
  * values differ (your machine's .env, the server's .env). A missing or blank one stops the
  * server at startup, naming it. .env.example lists them all.
  *
+ * Exception: the WebSocket limits (WS_*) are optional, with defaults in the schema below
+ * (user's choice: they are tuning values that rarely differ between machines). A value that is
+ * set must still be valid.
+ *
  * The one exception is the database, which comes from exactly ONE of two variables:
  *   USE_TEST_DATABASE=true  → the shared, public test database (db/test_db.config.ts): contributors
  *   DATABASE_URL=…          → any other Postgres: production on EC2, or your own
@@ -59,11 +63,11 @@ const envSchema = z.object({
   // WS_MESSAGE_BURST allowances, which refill at WS_MESSAGES_PER_SECOND. A message with none left
   // is dropped and answered with RATE_LIMITED (at most once a second); that many warnings within a
   // minute (WS_STRIKES_BEFORE_CLOSE) closes the connection with 4429.
-  WS_MESSAGES_PER_SECOND: z.coerce.number().positive(),
-  WS_MESSAGE_BURST: z.coerce.number().int().min(1),
-  WS_STRIKES_BEFORE_CLOSE: z.coerce.number().int().min(1),
+  WS_MESSAGES_PER_SECOND: z.coerce.number().positive().default(10),
+  WS_MESSAGE_BURST: z.coerce.number().int().min(1).default(20),
+  WS_STRIKES_BEFORE_CLOSE: z.coerce.number().int().min(1).default(3),
   // Per player: open WebSocket connections at once (one per game tab). One more is closed with 4429.
-  WS_MAX_CONNECTIONS_PER_PLAYER: z.coerce.number().int().min(1),
+  WS_MAX_CONNECTIONS_PER_PLAYER: z.coerce.number().int().min(1).default(10),
 
   // The web pages (origins) allowed to use the API with the player's cookies. Comma-separated.
   CORS_ORIGINS: z

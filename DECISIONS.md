@@ -1497,8 +1497,12 @@ A second review, done one item at a time.
   one player can be in several games. Checked in `authenticate()`, when the player is known;
   one more is closed with 4429 and logged. Counts only authenticated, open connections of that
   player; other players are unaffected.
-- **Limits in `.env`, required** (user's choice over code constants): `WS_MESSAGES_PER_SECOND`,
-  `WS_MESSAGE_BURST`, `WS_STRIKES_BEFORE_CLOSE`, `WS_MAX_CONNECTIONS_PER_PLAYER`. The two fixed
+- **Limits in `.env`, optional with defaults** (user's choice over code constants; then, before
+  the push, over making them required): `WS_MESSAGES_PER_SECOND` (10), `WS_MESSAGE_BURST` (20),
+  `WS_STRIKES_BEFORE_CLOSE` (3), `WS_MAX_CONNECTIONS_PER_PLAYER` (10). The only variables with a
+  default in the code, an exception to the "no code defaults" rule: they are tuning values that
+  rarely differ between machines, and a server whose `.env` doesn't list them still starts. A
+  value that is set must still be valid. `.env.example` lists them commented out. The two fixed
   times (one warning a second, the one-minute strike window) stay in the code. Tests use the
   production values, so the existing WebSocket tests show normal play stays under them.
 - **One close code, 4429, for both** (user: fine for now, can be split later).
@@ -1520,7 +1524,8 @@ A second review, done one item at a time.
   expire after a minute, separate limiters per connection). WebSocket tests with real sockets:
   a burst of 25 → 20 handled + one `RATE_LIMITED`, then refill; 100 a second → two warnings
   about a second apart, then 4429; a player's 11th connection → 4429 while 10 stay open;
-  another player unaffected, and closing a tab frees its place.
+  another player unaffected, and closing a tab frees its place. Env tests: set values are read,
+  missing or blank `WS_*` → the defaults, a bad value stops the start.
 
 ## Open items (known gaps)
 

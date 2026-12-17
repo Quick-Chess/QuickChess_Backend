@@ -164,7 +164,7 @@ connection is opened; see CSRF protection above).
 The server pings every connection every 10 seconds and drops connections that stop answering
 (closed laptop, lost Wi-Fi). Messages over 16 KB close the connection.
 
-**Limits** (GitHub issue #1; values from `.env`, production values shown). Normal play stays far
+**Limits** (GitHub issue #1; optional `.env` values, defaults shown). Normal play stays far
 below them.
 
 - **Messages per connection:** a burst of `WS_MESSAGE_BURST` (20), then `WS_MESSAGES_PER_SECOND`
