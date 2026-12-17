@@ -12,8 +12,8 @@ function parseError(source: NodeJS.ProcessEnv): string {
   throw new Error('expected parseEnv to throw');
 }
 
-/** A complete, valid set; every test source starts from this. */
-const VALID = {
+/** Every required variable, valid. */
+const REQUIRED = {
   PORT: '3000',
   MAX_LIVE_GAMES: '5',
   CORS_ORIGINS: 'http://localhost:5173',
@@ -23,6 +23,17 @@ const VALID = {
   REFRESH_TOKEN_TTL: '7d',
 };
 
+/** The WebSocket limits (optional), set to values other than their defaults. */
+const WS_LIMITS = {
+  WS_MESSAGES_PER_SECOND: '5',
+  WS_MESSAGE_BURST: '8',
+  WS_STRIKES_BEFORE_CLOSE: '2',
+  WS_MAX_CONNECTIONS_PER_PLAYER: '4',
+};
+
+/** A complete, valid set; every test source starts from this. */
+const VALID = { ...REQUIRED, ...WS_LIMITS };
+
 describe('parseEnv', () => {
   it('reads a complete set, converting numbers and lists', () => {
     const { DATABASE_URL, ...rest } = VALID;
@@ -30,15 +41,39 @@ describe('parseEnv', () => {
       ...rest,
       PORT: 3000,
       MAX_LIVE_GAMES: 5,
+      WS_MESSAGES_PER_SECOND: 5,
+      WS_MESSAGE_BURST: 8,
+      WS_STRIKES_BEFORE_CLOSE: 2,
+      WS_MAX_CONNECTIONS_PER_PLAYER: 4,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
       databaseUrl: DATABASE_URL,
       databaseTarget: 'configured',
     });
   });
 
-  it.each(Object.keys(VALID))('%s missing or blank → refuses to start, naming it', (key) => {
+  it.each(Object.keys(REQUIRED))('%s missing or blank → refuses to start, naming it', (key) => {
     expect(parseError({ ...VALID, [key]: undefined })).toContain(key);
     expect(parseError({ ...VALID, [key]: '   ' })).toContain(key);
+  });
+
+  it('the WebSocket limits missing or blank → their defaults (10, 20, 3, 10)', () => {
+    const defaults = {
+      WS_MESSAGES_PER_SECOND: 10,
+      WS_MESSAGE_BURST: 20,
+      WS_STRIKES_BEFORE_CLOSE: 3,
+      WS_MAX_CONNECTIONS_PER_PLAYER: 10,
+    };
+    const blank = Object.fromEntries(Object.keys(WS_LIMITS).map((key) => [key, '  ']));
+
+    expect(parseEnv({ ...REQUIRED })).toMatchObject(defaults);
+    expect(parseEnv({ ...REQUIRED, ...blank })).toMatchObject(defaults);
+  });
+
+  it('a WebSocket limit set to a bad value → refuses to start, naming it', () => {
+    expect(parseError({ ...VALID, WS_MESSAGE_BURST: '0' })).toContain('WS_MESSAGE_BURST');
+    expect(parseError({ ...VALID, WS_MESSAGES_PER_SECOND: 'fast' })).toContain(
+      'WS_MESSAGES_PER_SECOND',
+    );
   });
 
   it('reports every invalid variable at once', () => {

@@ -1480,6 +1480,53 @@ A second review, done one item at a time.
   run counted 1/1/1 and changed nothing, the real run deleted exactly those, the newer game kept
   its row with the old player set to null. The seeded rows were removed afterwards.
 
+## Step 58 — WebSocket message and connection limits (GitHub issue #1)
+
+- **Problem:** every WebSocket message was parsed and handled, with no limit per connection,
+  player or IP (only the 16 KB size cap). One client could keep the event loop busy and get an
+  `error` answer for every junk message. After Step 55 a message is cheap (about 0.03 ms), so
+  this is about one client crowding out the others, not about one slow message.
+- **Messages per connection: token bucket** (`websocket/message-rate-limiter.ts`). A burst of 20,
+  refilled at 10 a second. Checked first in `handleMessage`, before the "not authenticated"
+  check and the parsing, so junk counts too. Over the limit: the message is ignored and
+  `RATE_LIMITED` is sent at most once a second (a flood must not get a flood of answers). Each
+  such answer is a strike; 3 within a minute close the connection with **4429** and log one
+  warning (one `logs` row per closed connection, not per message). The limiter takes the time
+  as a parameter, so it can be tested exactly without test hooks.
+- **Connections per player: 10** (user's choice; the issue suggested 5). One per game tab, and
+  one player can be in several games. Checked in `authenticate()`, when the player is known;
+  one more is closed with 4429 and logged. Counts only authenticated, open connections of that
+  player; other players are unaffected.
+- **Limits in `.env`, optional with defaults** (user's choice over code constants; then, before
+  the push, over making them required): `WS_MESSAGES_PER_SECOND` (10), `WS_MESSAGE_BURST` (20),
+  `WS_STRIKES_BEFORE_CLOSE` (3), `WS_MAX_CONNECTIONS_PER_PLAYER` (10). The only variables with a
+  default in the code, an exception to the "no code defaults" rule: they are tuning values that
+  rarely differ between machines, and a server whose `.env` doesn't list them still starts. A
+  value that is set must still be valid. `.env.example` lists them commented out. The two fixed
+  times (one warning a second, the one-minute strike window) stay in the code. Tests use the
+  production values, so the existing WebSocket tests show normal play stays under them.
+- **One close code, 4429, for both** (user: fine for now, can be split later).
+- **Not done here:**
+  - **Per-IP limit on new connections:** waits for GitHub issue #6. Express doesn't trust
+    nginx's forwarded IP yet, so `req.ip` is nginx's address for everyone, and a per-IP limit
+    would limit all players together.
+  - **Closing sockets that send nothing valid within 10 s** (issue's point 4): connections are
+    authenticated from the cookie right away and closed on failure (4401/4409), and messages
+    during that check count against the message limit.
+  - **The frontend** must treat 4429 as "don't reconnect" and show a message
+    (QuickChess_Frontend#37). Today it reconnects with backoff on any unknown close code.
+- **Checked live** (in-memory backend): 100 messages a second from one connection → two
+  `RATE_LIMITED` answers a second apart, then closed with 4429 after about 2.4 s; one player's
+  11th connection closed with 4429 while the first 10 stayed; after closing one, a new one was
+  accepted. Both warnings appeared in the log output.
+- **Tests:** unit tests for the limiter with exact times (burst, refill, cap at the burst, a
+  steady 10 a second never limited, one warning a second, close on the 3rd strike, strikes
+  expire after a minute, separate limiters per connection). WebSocket tests with real sockets:
+  a burst of 25 → 20 handled + one `RATE_LIMITED`, then refill; 100 a second → two warnings
+  about a second apart, then 4429; a player's 11th connection → 4429 while 10 stay open;
+  another player unaffected, and closing a tab frees its place. Env tests: set values are read,
+  missing or blank `WS_*` → the defaults, a bad value stops the start.
+
 ## Open items (known gaps)
 
 - **Production database growth** (issue #47): production `logs` and expired logins are never
@@ -1497,7 +1544,8 @@ A second review, done one item at a time.
 - **Active games are never removed from memory** while being played (they end by themselves
   through the clocks and the absence rules). Finished games leave after the rematch window
   (Step 17); waiting ones when the creator is away for 1 minute (Step 47).
-- No limits on how many games one client can create (no rate limiting).
+- No limits on how many games one client can create (no rate limiting on HTTP).
+- **No per-IP WebSocket limit** until the real client IP reaches Node (issue #6; Step 58).
 - No limit on repeated draw offers: a player can offer again right after a decline (annoying
   for the opponent, harmless otherwise).
 - Clock display ignores network delay (see step 5).

@@ -134,6 +134,7 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 | ------------------------- | ------------------------------------------------------------------------- |
 | `INVALID_MESSAGE`         | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)               |
 | `NOT_AUTHENTICATED`       | A message sent before `authenticated` arrived                             |
+| `RATE_LIMITED`            | Too many messages: this one (and more) was ignored. See limits below      |
 | `GAME_NOT_FOUND`          | No game with this id                                                      |
 | `NOT_A_PLAYER`            | You don't play in this game                                               |
 | `GAME_NOT_ACTIVE`         | Action sent before the opponent joined                                    |
@@ -154,6 +155,7 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 | ------ | --------------------------------------------------------- |
 | `4401` | No session cookie, or its token is unknown or expired     |
 | `4409` | Access token expired: `POST /auth/refresh`, connect again |
+| `4429` | Too many messages, or too many connections: don't retry   |
 | `1001` | Server shutting down (reconnect when it is back)          |
 
 A connection request from a page whose origin isn't allowed is refused with HTTP `403` (no
@@ -161,6 +163,19 @@ connection is opened; see CSRF protection above).
 
 The server pings every connection every 10 seconds and drops connections that stop answering
 (closed laptop, lost Wi-Fi). Messages over 16 KB close the connection.
+
+**Limits** (GitHub issue #1; optional `.env` values, defaults shown). Normal play stays far
+below them.
+
+- **Messages per connection:** a burst of `WS_MESSAGE_BURST` (20), then `WS_MESSAGES_PER_SECOND`
+  (10). Any message counts, even an invalid one or one sent before `authenticated`. A message
+  over the limit is ignored, and the server answers `RATE_LIMITED`, at most once a second.
+  `WS_STRIKES_BEFORE_CLOSE` (3) such answers within one minute close the connection with `4429`.
+- **Connections per player:** at most `WS_MAX_CONNECTIONS_PER_PLAYER` (10) open at once (one per
+  game tab). One more is closed with `4429` right after the session check. Closing a tab frees
+  its place.
+- **Per IP:** not yet. Behind nginx every connection looks like it comes from nginx itself, so
+  this waits for the real client IP (GitHub issue #6).
 
 **Try it in a browser:** start the server, open `http://localhost:3000/health`, press F12 →
 Console, and paste (with an account you signed up):
