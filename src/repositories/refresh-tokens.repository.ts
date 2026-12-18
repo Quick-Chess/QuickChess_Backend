@@ -19,7 +19,8 @@ export interface RefreshTokensRepository {
     key: RefreshTokenKey,
     renewal: { newTokenId: string; now: Date; expiresAt: Date },
   ): Promise<string | undefined>;
-  remove(key: RefreshTokenKey): Promise<void>;
+  /** Delete this login. True if a row was deleted (false: it was already gone or replaced). */
+  remove(key: RefreshTokenKey): Promise<boolean>;
   /** Remove this user's rows that expired (logins that were never logged out). */
   removeExpiredTokens(userId: string, now: Date): Promise<void>;
 }
@@ -51,9 +52,11 @@ const postgresRefreshTokensRepository: RefreshTokensRepository = {
   },
 
   async remove({ userId, tokenId }) {
-    await getDb()
+    const deleted = await getDb()
       .delete(refreshTokens)
-      .where(and(eq(refreshTokens.userId, userId), eq(refreshTokens.tokenId, tokenId)));
+      .where(and(eq(refreshTokens.userId, userId), eq(refreshTokens.tokenId, tokenId)))
+      .returning({ userId: refreshTokens.userId });
+    return deleted.length > 0;
   },
 
   async removeExpiredTokens(userId, now) {

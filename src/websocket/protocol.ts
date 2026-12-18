@@ -32,7 +32,9 @@
  *   { type: 'error', code, message, details? } something you sent was refused
  *
  * Authentication failures close the connection with a code from CLOSE_CODES instead of an
- * 'error' message: an unauthenticated connection has nothing else to do.
+ * 'error' message: an unauthenticated connection has nothing else to do. The session is checked
+ * again while connected: when the access token runs out or the user logs out, the connection is
+ * closed with TOKEN_EXPIRED (GitHub issue #2).
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
@@ -85,7 +87,11 @@ export const CLOSE_CODES = {
   SERVER_SHUTDOWN: 1001,
   /** No session cookie, or its token is unknown or expired. */
   AUTH_FAILED: 4401,
-  /** The access token has expired: renew it (POST /auth/refresh), then connect again. */
+  /**
+   * Renew the session (POST /auth/refresh), then connect again. Sent when connecting with an
+   * expired access token, when it runs out while connected (reason "Access expired"), and when
+   * the user logs out (reason "Logged out"; GitHub issue #2). If the renewal fails: log in.
+   */
   TOKEN_EXPIRED: 4409,
   /**
    * Too many messages (RATE_LIMITED warnings ignored), or this player already has
