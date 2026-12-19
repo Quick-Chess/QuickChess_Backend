@@ -305,16 +305,18 @@ A request flows **route → controller → service → repository**. See [docs/a
 
 ## Documentation
 
-| Document                                                     | Contents                                                             |
-| ------------------------------------------------------------ | -------------------------------------------------------------------- |
-| [docs/api.md](docs/api.md)                                   | HTTP endpoints, sessions and cookies, the game object                |
-| [docs/websocket.md](docs/websocket.md)                       | Live game protocol: messages, endings, clocks, error and close codes |
-| [docs/errors-and-logs.md](docs/errors-and-logs.md)           | Error response format, all error codes, logging                      |
-| [docs/architecture.md](docs/architecture.md)                 | Folder map, database, adding an endpoint                             |
-| [docs/production-checklist.md](docs/production-checklist.md) | What a production server needs                                       |
-| [docs/test-database.md](docs/test-database.md)               | The shared test database: rules, safety, nightly cleanup, migrations |
-| [DECISIONS.md](DECISIONS.md)                                 | Why things are built the way they are                                |
-| [CONTRIBUTING.md](CONTRIBUTING.md)                           | How to contribute: issues, branches, pull requests, checks           |
+| Document                                                     | Contents                                                                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| [AGENTS.md](AGENTS.md)                                       | Short project context for contributors and AI coding assistants (`CLAUDE.md` loads it) |
+| [docs/codebase-map.md](docs/codebase-map.md)                 | Every source file and what it exports; state, timers, error codes, tests, workflows    |
+| [docs/api.md](docs/api.md)                                   | HTTP endpoints, sessions and cookies, the game object                                  |
+| [docs/websocket.md](docs/websocket.md)                       | Live game protocol: messages, endings, clocks, error and close codes                   |
+| [docs/errors-and-logs.md](docs/errors-and-logs.md)           | Error response format, all error codes, logging                                        |
+| [docs/architecture.md](docs/architecture.md)                 | Folder map, database, adding an endpoint                                               |
+| [docs/production-checklist.md](docs/production-checklist.md) | What a production server needs                                                         |
+| [docs/test-database.md](docs/test-database.md)               | The shared test database: rules, safety, nightly cleanup, migrations                   |
+| [DECISIONS.md](DECISIONS.md)                                 | Why things are built the way they are                                                  |
+| [CONTRIBUTING.md](CONTRIBUTING.md)                           | How to contribute: issues, branches, pull requests, checks                             |
 
 User-facing guides (how to play, rules, FAQ) are in the [frontend's docs](https://github.com/Quick-Chess/QuickChess_Frontend/tree/main/docs).
 
