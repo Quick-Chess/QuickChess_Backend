@@ -57,10 +57,17 @@ export async function deleteExpiredRefreshTokens(userId: string): Promise<void> 
   await getRefreshTokensRepository().removeExpiredTokens(userId, new Date());
 }
 
-/** Logout: that device's row is gone, so its refresh token is worthless. */
-export async function deleteRefreshToken(refreshToken: string): Promise<void> {
+/**
+ * Logout: that device's row is gone, so its refresh token is worthless. Returns whose login
+ * ended, or undefined if none did: the token is fake or expired, or its row is already gone
+ * (logged out before, or replaced by a renewal). A valid signature alone doesn't mean the login
+ * still exists.
+ */
+export async function deleteRefreshToken(refreshToken: string): Promise<string | undefined> {
   const tokenKey = await readRefreshToken(refreshToken);
-  if (tokenKey) await getRefreshTokensRepository().remove(tokenKey);
+  if (!tokenKey) return undefined;
+  const deleted = await getRefreshTokensRepository().remove(tokenKey);
+  return deleted ? tokenKey.userId : undefined;
 }
 
 function getExpiryDate(now: Date): Date {

@@ -14,6 +14,9 @@
  *   4. from then on the server pushes 'game_state' whenever that game changes, and
  *      'opponent_presence' when the opponent connects or disconnects
  *   5. browser sends game actions (move, resign, draw offers, rematch)
+ *   6. the access token runs out (checked on each message and by the heartbeat), or the user
+ *      logs out → closed with TOKEN_EXPIRED: renew over HTTP, then connect again. After a
+ *      logout only the other devices can renew; the browser that logged out goes to login.
  *
  * Reconnecting (page refresh, lost network) is the same as connecting the first time: wait
  * for 'authenticated', then enter_game; the browser receives the full current state. Clocks
@@ -35,6 +38,7 @@ import {
   authenticatePlayer,
   getPlayerLogFields,
 } from '../services/players.service.js';
+import { onSessionEnded } from '../services/session-events.js';
 import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
 import { GameRooms, type Connection } from './game-rooms.js';
@@ -153,10 +157,16 @@ export function attachWebSocketServer(
   // A browser that loses its network (laptop closed, Wi-Fi gone) does not say goodbye; its
   // connection would look open forever. Every interval we ping each connection; one that did
   // not answer the PREVIOUS ping is dead and gets terminated (which triggers 'close' above).
+  // A connection whose access token ran out is closed too, even if it sends nothing.
   const heartbeat = setInterval(() => {
+    const now = Date.now();
     for (const connection of connections.values()) {
       if (!connection.isAlive) {
         connection.socket.terminate();
+        continue;
+      }
+      if (hasSessionExpired(connection, now)) {
+        closeExpiredSession(connection);
         continue;
       }
       connection.isAlive = false;
@@ -180,6 +190,28 @@ export function attachWebSocketServer(
     if (game.status === 'finished') endRematchWindowIfPlayerLeft(game.gameId);
   });
 
+  // ── Logout: the user's open connections must renew their session ──────────
+  const stopListeningToSessions = onSessionEnded((userId) => {
+    closeConnectionsOf(userId);
+  });
+
+  /**
+   * Close every open connection of this user with TOKEN_EXPIRED. Each one tries to renew its
+   * session: tabs of the browser that logged out can't (its cookies and login are gone) and go
+   * to the login page; the user's other devices renew and reconnect. Logout ends one device's
+   * login, so it must not log the other devices out.
+   */
+  function closeConnectionsOf(userId: string): void {
+    for (const connection of connections.values()) {
+      if (connection.player?.playerId !== userId) continue;
+      logger.info('websocket closed: logged out', {
+        conn: connection.id,
+        ...getPlayerLogFields(connection.player),
+      });
+      connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, 'Logged out');
+    }
+  }
+
   // ── Incoming messages ──────────────────────────────────────────────────────
   function handleMessage(connection: Connection, data: RawData, isBinary: boolean): void {
     // Closing (e.g. just closed for too many messages): what is still arriving is ignored.
@@ -195,6 +227,19 @@ export function attachWebSocketServer(
         code: 'NOT_AUTHENTICATED',
         message: "Wait for 'authenticated' before sending messages",
       });
+      return;
+    }
+
+    // The access token ran out while connected: renew it over HTTP, then connect again.
+    // The error first, so the page knows this message was not handled (e.g. drops a move it
+    // shows as sent); frames arrive in order, so it comes before the close.
+    if (hasSessionExpired(connection, Date.now())) {
+      send(connection, {
+        type: 'error',
+        code: 'TOKEN_EXPIRED',
+        message: SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED,
+      });
+      closeExpiredSession(connection);
       return;
     }
 
@@ -279,7 +324,21 @@ export function attachWebSocketServer(
     }
 
     connection.player = session.player;
+    connection.sessionExpiresAt = session.sessionExpiresAt;
     send(connection, { type: 'authenticated', player: buildPlayerView(session.player) });
+  }
+
+  /** The access token this connection was opened with has run out (GitHub issue #2). */
+  function hasSessionExpired(connection: Connection, now: number): boolean {
+    return connection.sessionExpiresAt !== undefined && now >= connection.sessionExpiresAt;
+  }
+
+  function closeExpiredSession(connection: Connection): void {
+    logger.info('websocket closed: access expired', {
+      conn: connection.id,
+      ...(connection.player && getPlayerLogFields(connection.player)),
+    });
+    connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED);
   }
 
   /** Open, authenticated connections of this player (one per game tab). */
@@ -440,6 +499,7 @@ export function attachWebSocketServer(
     close() {
       clearInterval(heartbeat);
       stopListening();
+      stopListeningToSessions();
       for (const connection of connections.values()) {
         connection.socket.close(CLOSE_CODES.SERVER_SHUTDOWN, 'Server shutting down');
       }

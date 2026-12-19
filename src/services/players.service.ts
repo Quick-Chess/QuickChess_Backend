@@ -25,14 +25,22 @@ export const SESSION_PROBLEM_MESSAGES: Record<SessionProblem, string> = {
  *   no valid access token, but a refresh token    → TOKEN_EXPIRED: renew (POST /auth/refresh),
  *                                                   then try again
  *   anything else                                 → INVALID_TOKEN: log in
+ *
+ * sessionExpiresAt: when the access token runs out (ms since 1970). The WebSocket uses it to
+ * close a connection that stays open longer than that (GitHub issue #2).
  */
 export async function authenticatePlayer(
   tokens: SessionTokens,
-): Promise<{ player: Player } | { problem: SessionProblem }> {
+): Promise<{ player: Player; sessionExpiresAt: number } | { problem: SessionProblem }> {
   if (!tokens.access && !tokens.refresh) return { problem: 'MISSING_TOKEN' };
 
   const tokenUser = tokens.access && (await readAccessToken(tokens.access));
-  if (tokenUser) return { player: { playerId: tokenUser.userId, name: tokenUser.username } };
+  if (tokenUser) {
+    return {
+      player: { playerId: tokenUser.userId, name: tokenUser.username },
+      sessionExpiresAt: tokenUser.expiresAt,
+    };
+  }
 
   return { problem: tokens.refresh ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN' };
 }

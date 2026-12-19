@@ -15,6 +15,11 @@ export interface Connection {
   socket: WebSocket;
   /** Set once the session cookie has been checked ('authenticated' was sent). */
   player?: Player;
+  /**
+   * Set with `player`: when the access token runs out (ms since 1970). After that the
+   * connection is closed with TOKEN_EXPIRED (GitHub issue #2).
+   */
+  sessionExpiresAt?: number;
   /** The game this connection entered, if any. */
   gameId?: string;
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */

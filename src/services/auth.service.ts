@@ -20,6 +20,7 @@ import {
   deleteRefreshToken,
   issueTokens,
 } from './refresh-tokens.service.js';
+import { emitSessionEnded } from './session-events.js';
 
 const logger = rootLogger.child({ service: 'auth' });
 
@@ -84,9 +85,13 @@ async function startSession(user: UserRow, logMessage: string): Promise<AuthResu
   return { user: buildPublicUser(user), tokens };
 }
 
-/** Log out: the user's login on this device ends. */
+/**
+ * Log out: the user's login on this device ends. The user's open WebSocket connections are told
+ * to renew their session (GitHub issue #2): this browser's can't any more, other devices' can.
+ */
 export async function logout(tokens: SessionTokens): Promise<void> {
-  if (tokens.refresh) await deleteRefreshToken(tokens.refresh);
+  const userId = tokens.refresh && (await deleteRefreshToken(tokens.refresh));
+  if (userId) emitSessionEnded(userId);
 }
 
 /** The user a valid token belongs to. 401 if the account no longer exists (deleted). */

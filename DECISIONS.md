@@ -1527,6 +1527,82 @@ A second review, done one item at a time.
   another player unaffected, and closing a tab frees its place. Env tests: set values are read,
   missing or blank `WS_*` → the defaults, a bad value stops the start.
 
+## Step 59 — WebSocket: re-check the session while connected, close sockets on logout (GitHub issue #2)
+
+- **Problem:** the session cookie was checked once, when the connection opened. After that the
+  connection's player was trusted for as long as it stayed open (hours): moves were accepted
+  after the 15-minute access token ran out, and a socket in another tab kept working after
+  logout.
+- **Expiry stored per connection:** `readAccessToken` now also returns the token's expiry
+  (`exp`), `authenticatePlayer` passes it on as `sessionExpiresAt`, and `authenticate()` stores
+  it on the connection next to the player. HTTP ignores it (every request is checked anyway).
+- **Checked on every message:** after the "not authenticated" check, before parsing. An expired
+  session closes the connection with **4409** ("Access expired"); the message is not handled.
+  The rate limit still comes first.
+- **Error before the close (PR review):** that message first gets an `error` `TOKEN_EXPIRED`.
+  Without it, a move sent in the seconds after expiry was lost silently: the page kept showing
+  it as sent (it drops a pending move only on a newer error or a new move count), so after the
+  reconnect it was not the player's turn on their own screen and their clock ran out. Frames
+  arrive in order, so the error comes before the close. Expiry closes are logged
+  (`websocket closed: access expired`), like logout closes.
+- **Expiry counts from when the token was issued**, not from when the socket opened: a socket
+  opened with a 14-minute-old token closes after about a minute. Harmless (written in
+  `docs/websocket.md`).
+- **And by the heartbeat:** the existing 10-second loop also closes expired connections, so one
+  that sends nothing (waiting for the opponent) closes within 10 s of expiry.
+- **Logout closes the user's sockets:** `deleteRefreshToken` returns the user id from the refresh
+  token; `logout` then emits a "session ended" event (new `services/session-events.ts`, the same
+  pattern as `game-events.ts`, so the auth service knows nothing about WebSockets). The
+  WebSocket server closes every open connection of that user. A separate file, not a new event
+  in `game-events.ts`: sessions are not game events.
+- **Only when a login really ended:** the repository's `remove` reports whether it deleted a
+  row, and `deleteRefreshToken` returns the user only then. A refresh token's signature stays
+  valid for 7 days after its row is gone (logged out before, or replaced by a renewal), so a
+  second tab logging out again would otherwise close the user's other devices' connections
+  for nothing (a reconnect blip mid-game). Found while discussing one login per user (a
+  separate issue), which needs the same rule.
+- **4409 on logout, not 4401** (user's choice; the issue suggested 4401). Logout ends one
+  device's login, but the event only knows the user, so all their connections close. With 4401
+  the frontend would send every device to the login page. With 4409 each one tries to renew:
+  the browser that logged out can't (cookies and row gone) and goes to login; other devices
+  renew and reconnect in about a second. Closing only the logged-out device's sockets isn't
+  possible: a socket doesn't know which login row it belongs to (each renewal gives the row a
+  new id). No frontend change needed: it already handles 4409 and 4401.
+- **The cost:** in a game, a short reconnect about every 15 minutes; the opponent briefly sees
+  "disconnected" then "connected". The 1-minute disconnect rule covers it. Accepted, as the
+  issue says.
+- **Not done:**
+  - **`reauthenticate` message** (issue's item 5, user: skip). It would keep the socket open
+    after a renewal, but the new tokens are in httpOnly cookies: the browser sends cookies only
+    when a connection opens, and page scripts can't read them to send them. It would need the
+    tokens in the refresh response body, against the "tokens only in cookies" rule.
+  - **Deleted or banned users:** no such feature exists yet. The session event is the hook it
+    can use (issue #15 and later).
+  - **A timer per connection closing at the exact expiry** (reviewer's optional idea). Skipped:
+    a message arriving at a socket that is already closing is ignored without an error, so the
+    lost-move problem would come back. The heartbeat's up-to-10-second window is when the server
+    can still answer with the error. A move in flight while any close happens is a frontend fix
+    (drop pending moves when the socket closes), tracked separately by the reviewer.
+  - **More than one server** (issue #56): the session event exists only inside one Node
+    process, so a logout would not close the user's sockets on other servers. Needs a shared
+    channel (e.g. Redis pub/sub) when that lands.
+- **Also:** removed the token id's length from two comments in `lib/auth/tokens.ts` (it was
+  wrong: "4-character", the code makes 16).
+- **Checked live** (in-memory backend, `ACCESS_TOKEN_TTL=5s`): a message after expiry → closed
+  4409 "Access expired" 3 ms later; an idle socket → closed by the heartbeat at expiry; logout
+  on one device → all 3 of the user's sockets (2 devices) closed 4409 "Logged out" within 6 ms,
+  another user's stayed open; then renewal failed (401) on the device that logged out and
+  worked (204, reconnected) on the other.
+- **Tests:** unit: `readAccessToken` returns the expiry; `authenticatePlayer` passes it on;
+  `logout` announces the user and leaves the other device's login working; nothing announced
+  for a missing or fake token, a login already gone, a token replaced by a renewal, or a second
+  logout with the same token. WebSocket tests with real sockets move
+  `Date.now` forward instead of waiting 15 minutes: a message 1 minute before expiry is
+  handled, one after it gets an error `TOKEN_EXPIRED` and then closes with 4409; a silent socket is closed by the heartbeat (second
+  server with a 50 ms heartbeat); logout closes both devices' sockets within 1 s while another
+  player's stays open; afterwards device 1 can't renew and device 2 renews and reconnects;
+  logout without a cookie closes nobody.
+
 ## Open items (known gaps)
 
 - **Production database growth** (issue #47): production `logs` and expired logins are never
@@ -1550,7 +1626,7 @@ A second review, done one item at a time.
   for the opponent, harmless otherwise).
 - Clock display ignores network delay (see step 5).
 - An access token can't be cancelled: a copied one works until it expires (15 minutes), also
-  after logout (Step 36).
+  after logout (Step 36). (Open WebSocket connections are closed on logout: Step 59.)
 - A thief who renews a stolen refresh token before the user does keeps that login for as long as
   they use it; the user can't end it (no "log out everywhere"; Step 36, accepted).
 - If the answer with the renewed tokens never reaches the browser (network lost at that moment),

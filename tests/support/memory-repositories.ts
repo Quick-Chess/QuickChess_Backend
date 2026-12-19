@@ -98,7 +98,9 @@ export const memoryRefreshTokensRepository: RefreshTokensRepository = {
     return accounts.get(key.userId)?.username;
   },
   async remove({ userId, tokenId }) {
+    const before = logins.length;
     logins = logins.filter((r) => r.userId !== userId || r.tokenId !== tokenId);
+    return logins.length < before;
   },
   async removeExpiredTokens(userId, now) {
     logins = logins.filter((row) => row.userId !== userId || row.expiresAt > now);
