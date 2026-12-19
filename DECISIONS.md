@@ -1568,9 +1568,17 @@ A second review, done one item at a time.
   the in-memory stand-in). Needs a separate test database (a Neon branch or Postgres in
   Docker) and a decision on how to run it.
 
-## Step 59 — Refresh token id is 16 characters (corrects Step 36)
+## Step 60 — Refresh token id is 16 characters (corrects Step 36)
 
-- **The refresh-token id is a 16-character random id** (`TOKEN_ID_LENGTH` in `services/refresh-tokens.service.ts`), not the 4-character id recorded in Step 36. Step 36 is kept above as the original design record; this step supersedes that length in current behavior.
-- **Why 16:** it keeps the id wide enough to avoid collisions among one user's refresh logins while staying short for a signed lookup key; the signed JWT still prevents an attacker from guessing ids.
-- **Docs/comment correction only:** no runtime code, schema, or behavior change; comments in `src/lib/auth/tokens.ts` now match `TOKEN_ID_LENGTH`. Addresses issue #88.
-
+- **The refresh-token id is a 16-character random id**
+  (`TOKEN_ID_LENGTH` in `services/refresh-tokens.service.ts`), not
+  the 4-character id recorded in Step 36. Step 36 remains above as
+  the original design record; this step supersedes that length in
+  current behavior.
+- **History and current length:** the change to 16 characters came
+  in commit `efbb980`; no reason was recorded at the time. Sixteen
+  characters make an id practically impossible to guess or collide,
+  and the signed token protects it either way.
+- **Decision-log correction only:** no runtime code, schema, or
+  behavior change. This step updates the log for #88; the stale
+  comment wording in `src/lib/auth/tokens.ts` is handled by #84.
