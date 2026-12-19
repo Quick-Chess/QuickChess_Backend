@@ -56,10 +56,12 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   - **Refresh token**, 7 days (`REFRESH_TOKEN_TTL`): valid only with its row in the
     `refresh_tokens` table (one row per device).
 - **Renewal:** a request with an expired access token gets `401 TOKEN_EXPIRED` (the WebSocket
-  closes with `4409`). The page then calls `POST /auth/refresh`, which sets two new cookies and
+  closes with `4409`, also when the token runs out while it is open). The page then calls `POST /auth/refresh`, which sets two new cookies and
   starts the 7 days again, and repeats the request. So only 7 days without using the app logs a
   user out. A refresh token works once: each renewal replaces it.
-- **Logout** deletes that device's row; other devices stay logged in.
+- **Logout** deletes that device's row; other devices stay logged in. The user's open WebSocket
+  connections are closed with `4409`: this browser's can't renew (→ login page), other devices
+  renew and reconnect.
 - **Players in a game** are `{ name }` (the username). Account ids are never sent to browsers:
   the server tells a page which side it plays with `yourColor`.
 - **Errors:** no cookie → `401 MISSING_TOKEN`; access token expired (refresh token present) →

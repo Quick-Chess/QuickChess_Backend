@@ -15,6 +15,9 @@ JSON object with a `type`.
    opponent connects or disconnects.
 4. Play with `{ "type": "move", "gameId": "<id>", "from": "e2", "to": "e4" }`. A pawn reaching the
    last rank also needs `"promotion": "q"` (or `"r"`, `"b"`, `"n"`).
+5. When the access token runs out (15 minutes) or the user logs out, the server closes the
+   connection with `4409`: renew, then connect again (see
+   [Session expiry and logout](#session-expiry-and-logout)).
 
 | Direction        | Message                                          | Meaning                                        |
 | ---------------- | ------------------------------------------------ | ---------------------------------------------- |
@@ -151,12 +154,12 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                    |
-| ------ | --------------------------------------------------------- |
-| `4401` | No session cookie, or its token is unknown or expired     |
-| `4409` | Access token expired: `POST /auth/refresh`, connect again |
-| `4429` | Too many messages, or too many connections: don't retry   |
-| `1001` | Server shutting down (reconnect when it is back)          |
+| Code   | Reason                                                                                          |
+| ------ | ----------------------------------------------------------------------------------------------- |
+| `4401` | No session cookie, or its token is unknown or expired                                           |
+| `4409` | Access token expired, or the user logged out: `POST /auth/refresh`, connect again (401: log in) |
+| `4429` | Too many messages, or too many connections: don't retry                                         |
+| `1001` | Server shutting down (reconnect when it is back)                                                |
 
 A connection request from a page whose origin isn't allowed is refused with HTTP `403` (no
 connection is opened; see CSRF protection above).
@@ -176,6 +179,27 @@ below them.
   its place.
 - **Per IP:** not yet. Behind nginx every connection looks like it comes from nginx itself, so
   this waits for the real client IP (GitHub issue #6).
+
+## Session expiry and logout
+
+The session cookie is checked when the connection opens, and again while it stays open
+(GitHub issue #2):
+
+- **The access token runs out** (15 minutes, `ACCESS_TOKEN_TTL`): the next message is not
+  handled; it gets `{ type: "error", code: "TOKEN_EXPIRED" }` (so the page can drop a move it
+  already shows), then the connection is closed with `4409` (reason `Access expired`). A
+  connection that sends nothing is closed by the heartbeat, within 10 seconds of the token
+  running out. The 15 minutes count from when the token was issued (login or the last renewal),
+  not from when the connection opened: a connection opened with a 14-minute-old token is closed
+  after about a minute.
+- **The user logs out** (`POST /auth/logout`): every open connection of that user is closed with
+  `4409` (reason `Logged out`) within a moment. Each one tries `POST /auth/refresh`: tabs of the
+  browser that logged out get `401` (their login is gone) and go to the login page; the user's
+  other devices are still logged in, renew, and reconnect.
+
+After a renewal the browser connects again and sends `enter_game`. In a game this is a short
+reconnect about every 15 minutes: the opponent briefly sees `opponent_presence: false`, then
+`true`; the 1-minute disconnect rule easily covers it.
 
 **Try it in a browser:** start the server, open `http://localhost:3000/health`, press F12 →
 Console, and paste (with an account you signed up):

@@ -2,7 +2,16 @@
  * The WebSocket server, tested with a REAL port and real WebSocket clients
  * (unlike the HTTP tests, a WebSocket needs an actual network connection).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +23,8 @@ import {
   attachWebSocketServer,
   type WebSocketServerHandle,
 } from '../../../src/websocket/ws-server.js';
+import { ACCESS_TOKEN_TTL_MS } from '../../../src/lib/auth/tokens.js';
+import { issueTokens } from '../../../src/services/refresh-tokens.service.js';
 import { clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { clearGames } from '../../../src/services/games.service.js';
@@ -79,8 +90,8 @@ function messageQueue() {
 }
 
 /** Connect with this session cookie (none: like a browser that isn't logged in). */
-async function connect(cookie?: string): Promise<TestClient> {
-  const ws = new WebSocket(wsUrl, {
+async function connect(cookie?: string, url = wsUrl): Promise<TestClient> {
+  const ws = new WebSocket(url, {
     origin: TEST_ORIGIN,
     headers: cookie ? { Cookie: cookie } : {},
   });
@@ -801,5 +812,147 @@ describe('limits (GitHub issue #1)', () => {
     await tabs[0]!.closed;
     await wait(50); // the server has handled the close too
     await authenticatedClient(alice);
+  });
+});
+
+// The access token lasts ACCESS_TOKEN_TTL (15 minutes in the tests). Instead of waiting, the
+// tests move the server's clock (Date.now) forward after connecting.
+describe('session expiry and logout (GitHub issue #2)', () => {
+  const junk = { type: 'dance' }; // answered with INVALID_MESSAGE when handled
+  const realNow = Date.now.bind(Date);
+
+  /** From now on Date.now() is `ms` ahead of the real time (replaces an earlier shift). */
+  function moveClockForward(ms: number): void {
+    jest.spyOn(Date, 'now').mockImplementation(() => realNow() + ms);
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** Two logins (devices) of the same new account: their session cookies. */
+  async function loginTwice(): Promise<{ player: TestPlayer; devices: [string, string] }> {
+    const player = await createTestPlayer();
+    const user = { id: player.playerId, username: player.name };
+    const cookieOf = ({
+      accessToken,
+      refreshToken,
+    }: {
+      accessToken: string;
+      refreshToken: string;
+    }) => `qc_access=${accessToken}; qc_refresh=${refreshToken}`;
+    return {
+      player,
+      devices: [cookieOf(await issueTokens(user)), cookieOf(await issueTokens(user))],
+    };
+  }
+
+  it('before the token runs out messages are handled; after, the next one closes with 4409', async () => {
+    const client = await authenticatedClient(await createTestPlayer());
+
+    moveClockForward(ACCESS_TOKEN_TTL_MS - 60_000); // 1 minute left
+    client.send(junk);
+    expect(await client.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
+
+    moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
+    client.send(junk);
+
+    expect(await client.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Access expired',
+    });
+  });
+
+  it('a move after the token ran out → error TOKEN_EXPIRED first, then 4409; the move is not played', async () => {
+    const { gameId, white, black } = await playingPair();
+
+    moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
+    white.send({ type: 'move', gameId, from: 'e2', to: 'e4' });
+
+    // The error arrives before the close, so the page can drop the move it shows as sent.
+    expect(await white.next()).toEqual({
+      type: 'error',
+      code: 'TOKEN_EXPIRED',
+      message: 'Access expired',
+    });
+    expect(await white.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Access expired',
+    });
+
+    // White left: Black is told, and the board still has no move.
+    expect(await black.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
+    expect(await black.next()).toMatchObject({ type: 'game_state', game: { moves: [] } });
+  });
+
+  it('a connection that sends nothing is closed by the heartbeat once the token ran out', async () => {
+    // A second server with a fast heartbeat (the shared one checks every 10 s).
+    const fastServer = createServer(createApp());
+    const fastWs = attachWebSocketServer(fastServer, { heartbeatIntervalMs: 50 });
+    fastServer.listen(0);
+    await once(fastServer, 'listening');
+    const fastUrl = `ws://localhost:${(fastServer.address() as AddressInfo).port}/ws`;
+    try {
+      const client = await connect((await createTestPlayer()).cookie, fastUrl);
+      expect((await client.next()).type).toBe('authenticated');
+
+      moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
+
+      expect(await client.closed).toEqual({
+        code: CLOSE_CODES.TOKEN_EXPIRED,
+        reason: 'Access expired',
+      });
+    } finally {
+      fastWs.close();
+      fastServer.close();
+    }
+  });
+
+  it("logout closes all the user's connections with 4409 at once; another player's stay open", async () => {
+    const { devices } = await loginTwice();
+    const [device1, device2] = devices;
+    const device1Tabs = [await connect(device1), await connect(device1)];
+    const device2Tab = await connect(device2);
+    for (const tab of [...device1Tabs, device2Tab]) {
+      expect((await tab.next()).type).toBe('authenticated');
+    }
+    const bob = await authenticatedClient(await createTestPlayer());
+
+    const start = Date.now();
+    await request(server).post('/auth/logout').set('Cookie', device1).expect(204);
+
+    for (const tab of [...device1Tabs, device2Tab]) {
+      expect(await tab.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Logged out' });
+    }
+    expect(Date.now() - start).toBeLessThan(1_000);
+    expect(bob.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('after logout: the device that logged out cannot renew, the other device renews and reconnects', async () => {
+    const { devices } = await loginTwice();
+    const [device1, device2] = devices;
+    const device2Tab = await connect(device2);
+    expect((await device2Tab.next()).type).toBe('authenticated');
+
+    await request(server).post('/auth/logout').set('Cookie', device1).expect(204);
+    await device2Tab.closed;
+
+    // What the frontend does on 4409: renew, then connect again.
+    await request(server).post('/auth/refresh').set('Cookie', device1).expect(401);
+    const renewed = await request(server).post('/auth/refresh').set('Cookie', device2).expect(204);
+    const newCookie = (renewed.headers['set-cookie'] as unknown as string[])
+      .map((cookie) => cookie.split(';')[0])
+      .join('; ');
+    const reconnected = await connect(newCookie);
+    expect((await reconnected.next()).type).toBe('authenticated');
+  });
+
+  it('logout without a session cookie closes nobody', async () => {
+    const alice = await authenticatedClient(await createTestPlayer());
+
+    await request(server).post('/auth/logout').expect(204);
+
+    alice.send(junk);
+    expect(await alice.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
   });
 });
