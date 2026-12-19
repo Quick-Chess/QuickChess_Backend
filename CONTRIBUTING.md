@@ -240,6 +240,7 @@ Update the docs in the same pull request as the code:
 - [README.md](README.md): setup, environment variables, scripts
 - [docs/](docs/): API, WebSocket protocol, errors, architecture
 - [.env.example](.env.example): every environment variable
+- [AGENTS.md](AGENTS.md) and [docs/codebase-map.md](docs/codebase-map.md): the short project context and the file-by-file map, read by new contributors and AI coding assistants. Update them when you add, rename or remove files, or change commands, structure or rules.
 - User-facing guides live in the [frontend's docs](https://github.com/Quick-Chess/QuickChess_Frontend/tree/main/docs).
 
 ## Reporting bugs and requesting features
