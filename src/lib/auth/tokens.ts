@@ -3,7 +3,7 @@
  *
  *   access token  (ACCESS_TOKEN_TTL)  user id + username. Enough to know who is calling, so
  *                                     checking it needs no database call.
- *   refresh token (REFRESH_TOKEN_TTL) user id + 16-character token id. Only good for getting
+ *   refresh token (REFRESH_TOKEN_TTL) user id + token id. Only good for getting
  *                                     new tokens, and only while its refresh_tokens row exists
  *                                     (services/refresh-tokens.service.ts).
  *
@@ -41,10 +41,16 @@ export interface AccessTokenClaims {
   username: string;
 }
 
+/** What a valid access token says, and until when it is good. */
+export interface AccessTokenContents extends AccessTokenClaims {
+  /** When the token stops working (ms since 1970). */
+  expiresAt: number;
+}
+
 /** What a refresh token holds: the key of its login row in `refresh_tokens`. */
 export interface RefreshTokenKey {
   userId: string;
-  /** The 16-character id; with the user id, it says which refresh_tokens row. */
+  /** With the user id, it says which refresh_tokens row. */
   tokenId: string;
 }
 
@@ -57,9 +63,15 @@ export function createRefreshToken({ userId, tokenId }: RefreshTokenKey): Promis
 }
 
 /** What a valid access token says, or undefined if it is fake, changed or expired. */
-export async function readAccessToken(token: string): Promise<AccessTokenClaims | undefined> {
+export async function readAccessToken(token: string): Promise<AccessTokenContents | undefined> {
   const tokenUser = await verifyToken('access', token);
-  return tokenUser && { userId: tokenUser.sub!, username: tokenUser.username as string };
+  return (
+    tokenUser && {
+      userId: tokenUser.sub!,
+      username: tokenUser.username as string,
+      expiresAt: tokenUser.exp! * 1000,
+    }
+  );
 }
 
 /** What a valid refresh token says, or undefined if it is fake, changed or expired. */
