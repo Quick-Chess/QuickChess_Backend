@@ -863,6 +863,28 @@ describe('session expiry and logout (GitHub issue #2)', () => {
     });
   });
 
+  it('a move after the token ran out → error TOKEN_EXPIRED first, then 4409; the move is not played', async () => {
+    const { gameId, white, black } = await playingPair();
+
+    moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
+    white.send({ type: 'move', gameId, from: 'e2', to: 'e4' });
+
+    // The error arrives before the close, so the page can drop the move it shows as sent.
+    expect(await white.next()).toEqual({
+      type: 'error',
+      code: 'TOKEN_EXPIRED',
+      message: 'Access expired',
+    });
+    expect(await white.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Access expired',
+    });
+
+    // White left: Black is told, and the board still has no move.
+    expect(await black.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
+    expect(await black.next()).toMatchObject({ type: 'game_state', game: { moves: [] } });
+  });
+
   it('a connection that sends nothing is closed by the heartbeat once the token ran out', async () => {
     // A second server with a fast heartbeat (the shared one checks every 10 s).
     const fastServer = createServer(createApp());

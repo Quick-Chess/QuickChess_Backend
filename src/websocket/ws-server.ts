@@ -231,7 +231,14 @@ export function attachWebSocketServer(
     }
 
     // The access token ran out while connected: renew it over HTTP, then connect again.
+    // The error first, so the page knows this message was not handled (e.g. drops a move it
+    // shows as sent); frames arrive in order, so it comes before the close.
     if (hasSessionExpired(connection, Date.now())) {
+      send(connection, {
+        type: 'error',
+        code: 'TOKEN_EXPIRED',
+        message: SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED,
+      });
       closeExpiredSession(connection);
       return;
     }
@@ -327,6 +334,10 @@ export function attachWebSocketServer(
   }
 
   function closeExpiredSession(connection: Connection): void {
+    logger.info('websocket closed: access expired', {
+      conn: connection.id,
+      ...(connection.player && getPlayerLogFields(connection.player)),
+    });
     connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED);
   }
 

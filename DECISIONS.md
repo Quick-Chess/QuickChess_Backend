@@ -1537,8 +1537,17 @@ A second review, done one item at a time.
   (`exp`), `authenticatePlayer` passes it on as `sessionExpiresAt`, and `authenticate()` stores
   it on the connection next to the player. HTTP ignores it (every request is checked anyway).
 - **Checked on every message:** after the "not authenticated" check, before parsing. An expired
-  session closes the connection with **4409** ("Access expired"); the message is dropped. The
-  rate limit still comes first.
+  session closes the connection with **4409** ("Access expired"); the message is not handled.
+  The rate limit still comes first.
+- **Error before the close (PR review):** that message first gets an `error` `TOKEN_EXPIRED`.
+  Without it, a move sent in the seconds after expiry was lost silently: the page kept showing
+  it as sent (it drops a pending move only on a newer error or a new move count), so after the
+  reconnect it was not the player's turn on their own screen and their clock ran out. Frames
+  arrive in order, so the error comes before the close. Expiry closes are logged
+  (`websocket closed: access expired`), like logout closes.
+- **Expiry counts from when the token was issued**, not from when the socket opened: a socket
+  opened with a 14-minute-old token closes after about a minute. Harmless (written in
+  `docs/websocket.md`).
 - **And by the heartbeat:** the existing 10-second loop also closes expired connections, so one
   that sends nothing (waiting for the opponent) closes within 10 s of expiry.
 - **Logout closes the user's sockets:** `deleteRefreshToken` returns the user id from the refresh
@@ -1569,6 +1578,14 @@ A second review, done one item at a time.
     tokens in the refresh response body, against the "tokens only in cookies" rule.
   - **Deleted or banned users:** no such feature exists yet. The session event is the hook it
     can use (issue #15 and later).
+  - **A timer per connection closing at the exact expiry** (reviewer's optional idea). Skipped:
+    a message arriving at a socket that is already closing is ignored without an error, so the
+    lost-move problem would come back. The heartbeat's up-to-10-second window is when the server
+    can still answer with the error. A move in flight while any close happens is a frontend fix
+    (drop pending moves when the socket closes), tracked separately by the reviewer.
+  - **More than one server** (issue #56): the session event exists only inside one Node
+    process, so a logout would not close the user's sockets on other servers. Needs a shared
+    channel (e.g. Redis pub/sub) when that lands.
 - **Also:** removed the token id's length from two comments in `lib/auth/tokens.ts` (it was
   wrong: "4-character", the code makes 16).
 - **Checked live** (in-memory backend, `ACCESS_TOKEN_TTL=5s`): a message after expiry → closed
@@ -1581,7 +1598,7 @@ A second review, done one item at a time.
   for a missing or fake token, a login already gone, a token replaced by a renewal, or a second
   logout with the same token. WebSocket tests with real sockets move
   `Date.now` forward instead of waiting 15 minutes: a message 1 minute before expiry is
-  handled, one after it closes with 4409; a silent socket is closed by the heartbeat (second
+  handled, one after it gets an error `TOKEN_EXPIRED` and then closes with 4409; a silent socket is closed by the heartbeat (second
   server with a 50 ms heartbeat); logout closes both devices' sockets within 1 s while another
   player's stays open; afterwards device 1 can't renew and device 2 renews and reconnects;
   logout without a cookie closes nobody.

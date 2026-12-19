@@ -186,8 +186,12 @@ The session cookie is checked when the connection opens, and again while it stay
 (GitHub issue #2):
 
 - **The access token runs out** (15 minutes, `ACCESS_TOKEN_TTL`): the next message is not
-  handled; the connection is closed with `4409` (reason `Access expired`). A connection that
-  sends nothing is closed by the heartbeat, within 10 seconds of the token running out.
+  handled; it gets `{ type: "error", code: "TOKEN_EXPIRED" }` (so the page can drop a move it
+  already shows), then the connection is closed with `4409` (reason `Access expired`). A
+  connection that sends nothing is closed by the heartbeat, within 10 seconds of the token
+  running out. The 15 minutes count from when the token was issued (login or the last renewal),
+  not from when the connection opened: a connection opened with a 14-minute-old token is closed
+  after about a minute.
 - **The user logs out** (`POST /auth/logout`): every open connection of that user is closed with
   `4409` (reason `Logged out`) within a moment. Each one tries `POST /auth/refresh`: tabs of the
   browser that logged out get `401` (their login is gone) and go to the login page; the user's

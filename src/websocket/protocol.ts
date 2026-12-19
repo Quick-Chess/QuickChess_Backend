@@ -34,7 +34,8 @@
  * Authentication failures close the connection with a code from CLOSE_CODES instead of an
  * 'error' message: an unauthenticated connection has nothing else to do. The session is checked
  * again while connected: when the access token runs out or the user logs out, the connection is
- * closed with TOKEN_EXPIRED (GitHub issue #2).
+ * closed with TOKEN_EXPIRED (GitHub issue #2). A message that arrives after the token ran out is
+ * not handled: it gets an error TOKEN_EXPIRED, then the close.
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
