@@ -3,7 +3,7 @@
  *
  *   access token  (ACCESS_TOKEN_TTL)  user id + username. Enough to know who is calling, so
  *                                     checking it needs no database call.
- *   refresh token (REFRESH_TOKEN_TTL) user id + 4-character token id. Only good for getting
+ *   refresh token (REFRESH_TOKEN_TTL) user id + 16-character token id. Only good for getting
  *                                     new tokens, and only while its refresh_tokens row exists
  *                                     (services/refresh-tokens.service.ts).
  *
@@ -44,7 +44,7 @@ export interface AccessTokenClaims {
 /** What a refresh token holds: the key of its login row in `refresh_tokens`. */
 export interface RefreshTokenKey {
   userId: string;
-  /** The 4-character id; with the user id, it says which refresh_tokens row. */
+  /** The 16-character id; with the user id, it says which refresh_tokens row. */
   tokenId: string;
 }
 
