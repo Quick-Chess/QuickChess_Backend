@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@jest/globals';
 import {
   CLEANUP_STEPS,
+  KEPT_USERNAME_PREFIX,
   RETENTION_DAYS,
   TEST_DATABASE_ROLE,
   cleanTestDatabase,
@@ -69,10 +70,19 @@ describe('cleanTestDatabase', () => {
     expect(statements[1]).toContain(sevenDays);
     expect(deletes(statements)).toEqual([
       `delete from games where ended_at < ${sevenDays}`,
-      `delete from users where created_at < ${sevenDays}`,
+      `delete from users where created_at < ${sevenDays} and username not like 'e2e\\_%' escape '\\'`,
       'delete from refresh_tokens where expires_at < now()',
       `delete from logs where logged_at < ${sevenDays}`,
     ]);
+  });
+
+  it('keeps the end-to-end test accounts (e2e_…, exactly that prefix), not their old games', () => {
+    expect(KEPT_USERNAME_PREFIX).toBe('e2e_');
+    const users = CLEANUP_STEPS.find((step) => step.table === 'users')!;
+    // "_" is escaped: "e2ex" or "e2e-…" are cleaned up like any other account.
+    expect(users.where).toContain("username not like 'e2e\\_%' escape '\\'");
+    const games = CLEANUP_STEPS.find((step) => step.table === 'games')!;
+    expect(games.where).not.toContain('username');
   });
 
   it('never touches admin accounts', () => {

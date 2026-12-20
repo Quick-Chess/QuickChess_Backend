@@ -1830,3 +1830,15 @@ A second review, done one item at a time.
   the build and `drizzle-kit generate`. `npm audit`: 0 vulnerabilities.
 - **Remove each override** once jest, test-exclude and drizzle-kit require the fixed versions
   themselves (`npm ls glob minimatch esbuild`); a stale override can hide a later conflict.
+
+## Step 66 — The test database keeps the end-to-end test accounts (GitHub issue #110)
+
+- **Why:** the Playwright suite (QuickChess_E2E) logs in with two permanent accounts on the
+  shared test database, and the nightly cleanup deleted every account older than 7 days.
+- **Rule:** usernames starting with `e2e_` are kept (`not like 'e2e\_%' escape '\'`: exactly the
+  prefix, checked on Postgres). Their games older than 7 days and their expired logins are still
+  deleted, so the database doesn't grow. _Alternative:_ a list of exact usernames (a cleanup
+  change for every new test account) or new accounts on every run (not the one-time users the
+  suite was asked to use).
+- **Risk:** the test database is public, so anyone could sign up an `e2e_…` account there and
+  keep it. It is fake data only, by the database's own rules; a username like that is harmless.

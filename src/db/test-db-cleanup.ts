@@ -21,6 +21,14 @@ export const TEST_DATABASE_ROLE = 'user_dev';
 const CUTOFF = `now() - interval '${RETENTION_DAYS} days'`;
 
 /**
+ * Accounts kept however old: the end-to-end suite's permanent test users (QuickChess_E2E,
+ * GitHub issue #110). Their games and logins are still pruned like everyone else's.
+ */
+export const KEPT_USERNAME_PREFIX = 'e2e_';
+// LIKE pattern with "_" escaped: exactly the prefix, not "e2e" + any character.
+const KEPT_USERNAMES = `'${KEPT_USERNAME_PREFIX.replace(/_/g, '\\_')}%' escape '\\'`;
+
+/**
  * What is deleted, in this order. Games before users: a user's games older than the cutoff are
  * deleted, not just unlinked. Not listed, so never touched: admin_users (admins are kept), and
  * games still being played (they live in memory, not in the database).
@@ -28,8 +36,9 @@ const CUTOFF = `now() - interval '${RETENTION_DAYS} days'`;
 export const CLEANUP_STEPS = [
   // Finished games (their moves go with them: ON DELETE CASCADE).
   { table: 'games', where: `ended_at < ${CUTOFF}` },
-  // Accounts (their logins go with them; their newer games stay, with the player set to null).
-  { table: 'users', where: `created_at < ${CUTOFF}` },
+  // Accounts (their logins go with them; their newer games stay, with the player set to null),
+  // except the end-to-end test accounts.
+  { table: 'users', where: `created_at < ${CUTOFF} and username not like ${KEPT_USERNAMES}` },
   // Logins that have expired (normally none left: they are renewed or deleted with the user).
   { table: 'refresh_tokens', where: 'expires_at < now()' },
   // Log entries (normally none: logs are never saved in the test database).
