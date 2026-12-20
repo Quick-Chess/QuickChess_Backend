@@ -82,7 +82,6 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 - **The shared test database is public** (anyone can read it): fake data only, data older than 7 days is deleted nightly, logs are never saved there, contributors can't migrate it ([docs/test-database.md](docs/test-database.md)).
 - Database choice: exactly one of `USE_TEST_DATABASE=true` or `DATABASE_URL`; both or neither stops the server.
 - `GET /games/:id` is public (anyone with the link sees the game).
-- Waiting-game removals (cancel, creator away, the 4-hour cleanup) emit no event today (#86 adds one).
 - A finished game whose id is already saved is stored under a new id (#89).
 - Windows: `tsx watch` can outlive its terminal and keep port 3000 busy; find the PID before starting another server.
 

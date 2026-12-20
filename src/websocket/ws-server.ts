@@ -32,7 +32,7 @@
  *
  * Message format: see protocol.ts.
  */
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { env } from '../config/env.js';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
@@ -104,6 +104,10 @@ export function attachWebSocketServer(
 ): WebSocketServerHandle {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
 
+  // The game id read from the URL in verifyClient, handed to the 'connection' handler (`ws`
+  // passes the same request object to both). Weak, so a request that never connects is dropped.
+  const gameIdsOfAcceptedRequests = new WeakMap<IncomingMessage, string>();
+
   const wss = new WebSocketServer({
     server,
     maxPayload: MAX_MESSAGE_BYTES,
@@ -116,10 +120,12 @@ export function attachWebSocketServer(
       }
       // Only /ws/games/<gameId>. Whether the game exists is checked after the session (a 404
       // here would tell anyone, logged in or not, which game ids exist).
-      if (readGameIdFromUrl(req.url) === undefined) {
+      const gameId = readGameIdFromUrl(req.url);
+      if (gameId === undefined) {
         done(false, 404, 'Not found');
         return;
       }
+      gameIdsOfAcceptedRequests.set(req, gameId);
       done(true);
     },
   });
@@ -129,10 +135,17 @@ export function attachWebSocketServer(
   let connectionCount = 0;
 
   wss.on('connection', (socket, req) => {
+    const gameId = gameIdsOfAcceptedRequests.get(req);
+    gameIdsOfAcceptedRequests.delete(req);
+    // Can't happen: every request reaching here passed verifyClient, which stored its game id.
+    if (gameId === undefined) {
+      socket.terminate();
+      return;
+    }
     const connection: Connection = {
       id: `c${++connectionCount}`,
       socket,
-      gameId: readGameIdFromUrl(req.url)!, // checked in verifyClient
+      gameId,
       isAlive: true,
       rateLimiter: new MessageRateLimiter(MESSAGE_LIMITS, Date.now()),
     };
