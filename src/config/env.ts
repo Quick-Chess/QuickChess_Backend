@@ -80,6 +80,20 @@ const envSchema = z.object({
     )
     .pipe(z.array(origin).min(1)),
 
+  // The origins of the mobile apps (GitHub issue #99): the bundled Android app's page runs on
+  // https://localhost. They may call the API with tokens (Authorization: Bearer) and open
+  // WebSockets with a ticket, but never with cookies. Comma-separated.
+  APP_ORIGINS: z
+    .string()
+    .default('https://localhost')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    )
+    .pipe(z.array(origin)),
+
   // The database: exactly one of these two (checked below, in withDatabase).
   // true → the shared test database; false or unset → DATABASE_URL.
   USE_TEST_DATABASE: z

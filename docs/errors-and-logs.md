@@ -45,6 +45,9 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                       |
 | 400    | `INVALID_JSON`         | Body is not valid JSON                                          |
 | 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                            |
+| 400    | `BAD_CLIENT`           | App header `X-QuickChess-Client` isn't a known app and version  |
+| 400    | `BAD_AUTHORIZATION`    | `Authorization` header isn't `Bearer <token>`                   |
+| 400    | `MULTIPLE_CREDENTIALS` | Both a session cookie and a bearer token                        |
 | 401    | `MISSING_TOKEN`        | No session cookie (not logged in)                               |
 | 401    | `INVALID_TOKEN`        | Token unknown, expired or fake                                  |
 | 401    | `TOKEN_EXPIRED`        | Access token expired: `POST /auth/refresh`, then try again      |
@@ -57,6 +60,7 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                               |
 | 409    | `GAME_FULL`            | Joining a game that already has two players                     |
 | 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                    |
+| 429    | `RATE_LIMITED`         | Too many WebSocket tickets (`POST /ws-tickets`)                 |
 | 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                |
 | 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read               |
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                  |

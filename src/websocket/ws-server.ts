@@ -36,7 +36,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { env } from '../config/env.js';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
-import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
+import { isAllowedOrigin, isAppOrigin } from '../lib/auth/allowed-origins.js';
 import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
@@ -48,6 +48,7 @@ import {
   getPlayerLogFields,
 } from '../services/players.service.js';
 import { onSessionEnded } from '../services/session-events.js';
+import { consumeTicket } from '../services/ws-tickets.service.js';
 import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
 import { GameRooms, type Connection } from './game-rooms.js';
@@ -108,14 +109,24 @@ export function attachWebSocketServer(
   // passes the same request object to both). Weak, so a request that never connects is dropped.
   const gameIdsOfAcceptedRequests = new WeakMap<IncomingMessage, string>();
 
+  /** The player one connection request authenticates as (see Credentials). */
+  type Credentials = { ticket: string } | { cookies: SessionTokens };
+
   const wss = new WebSocketServer({
     server,
     maxPayload: MAX_MESSAGE_BYTES,
     verifyClient: ({ req }, done) => {
       // CSRF for WebSockets: the browser sends the session cookie with ANY page's connection
       // request, and CORS doesn't apply, so the page's origin is checked here.
-      if (!isAllowedOrigin(req.headers.origin, req.headers.host)) {
+      // The apps' page (APP_ORIGINS, GitHub issue #99) may connect only with a ticket: it never
+      // uses cookies.
+      const fromApp = isAppOrigin(req.headers.origin);
+      if (!fromApp && !isAllowedOrigin(req.headers.origin, req.headers.host)) {
         done(false, 403, 'Origin not allowed');
+        return;
+      }
+      if (fromApp && readTicketFromUrl(req.url) === undefined) {
+        done(false, 403, 'Origin not allowed without a ticket');
         return;
       }
       // Only /ws/games/<gameId>. Whether the game exists is checked after the session (a 404
@@ -171,7 +182,12 @@ export function attachWebSocketServer(
       logger.warn('websocket error', { ...getConnectionLogFields(connection), err: error });
     });
 
-    void connectToGame(connection, readSessionTokens(req.headers.cookie));
+    // A ticket, if the URL has one, replaces the cookies: it says exactly who and which game.
+    const ticket = readTicketFromUrl(req.url);
+    void connectToGame(
+      connection,
+      ticket !== undefined ? { ticket } : { cookies: readSessionTokens(req.headers.cookie) },
+    );
   });
 
   // ── Heartbeat ──────────────────────────────────────────────────────────────
@@ -323,12 +339,18 @@ export function attachWebSocketServer(
   }
 
   /**
-   * Check the session cookies, the game and the seat; then put the connection in the game's
-   * room and send the current state. With an expired access token the browser must renew it
-   * first (over HTTP: only that can hand out new cookies).
+   * Check the session cookies (or the app's ticket), the game and the seat; then put the
+   * connection in the game's room and send the current state. With an expired access token the
+   * browser must renew it first (over HTTP: only that can hand out new cookies). A bad ticket
+   * (unknown, used, expired, another game's) closes with AUTH_FAILED: the app asks for a new one.
    */
-  async function connectToGame(connection: Connection, tokens: SessionTokens): Promise<void> {
-    const session = await authenticatePlayer(tokens);
+  async function connectToGame(connection: Connection, credentials: Credentials): Promise<void> {
+    const session =
+      'ticket' in credentials
+        ? (consumeTicket(credentials.ticket, connection.gameId) ?? {
+            problem: 'INVALID_TOKEN' as const,
+          })
+        : await authenticatePlayer(credentials.cookies);
     // Closed during the check (the browser left, or too many messages): nothing to do.
     if (connection.socket.readyState !== WebSocket.OPEN) return;
     if ('problem' in session) {
@@ -540,6 +562,11 @@ export function attachWebSocketServer(
  * The game id in a connection URL "/ws/games/<gameId>" (a query string is ignored), or
  * undefined if the URL is anything else or the id is not well-formed.
  */
+function readTicketFromUrl(url: string | undefined): string | undefined {
+  const query = url?.split('?')[1];
+  return new URLSearchParams(query ?? '').get('ticket') ?? undefined;
+}
+
 function readGameIdFromUrl(url: string | undefined): string | undefined {
   const prefix = `${WEBSOCKET_PATH}/`;
   const path = url?.split('?')[0];

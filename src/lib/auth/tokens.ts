@@ -12,7 +12,7 @@
  *
  * This is the ONLY file that knows we use `jose`.
  */
-import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
+import { SignJWT, errors, jwtVerify, type JWTPayload } from 'jose';
 import { env } from '../../config/env.js';
 
 const secretKey = new TextEncoder().encode(env.JWT_SECRET);
@@ -72,6 +72,30 @@ export async function readAccessToken(token: string): Promise<AccessTokenContent
       expiresAt: tokenUser.exp! * 1000,
     }
   );
+}
+
+/**
+ * Like readAccessToken, but says why a token is no good: 'expired' (genuine, but too old: renew
+ * it) or 'invalid' (fake, changed, or another kind of token). For tokens sent as
+ * "Authorization: Bearer" (apps), where there is no refresh cookie to tell the two apart.
+ */
+export async function checkAccessToken(
+  token: string,
+): Promise<AccessTokenContents | 'expired' | 'invalid'> {
+  try {
+    const { payload } = await jwtVerify(token, secretKey, {
+      algorithms: [ALGORITHM],
+      audience: 'access',
+    });
+    return {
+      userId: payload.sub!,
+      username: payload.username as string,
+      expiresAt: payload.exp! * 1000,
+    };
+  } catch (error) {
+    // jose checks the signature before the expiry: an expired token is a genuine one.
+    return error instanceof errors.JWTExpired ? 'expired' : 'invalid';
+  }
 }
 
 /** What a valid refresh token says, or undefined if it is fake, changed or expired. */

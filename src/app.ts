@@ -7,7 +7,7 @@
 import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
-import { isAllowedOrigin } from './lib/auth/allowed-origins.js';
+import { isAllowedOrigin, isAppOrigin } from './lib/auth/allowed-origins.js';
 import { checkOrigin } from './middlewares/check-origin.js';
 import { errorHandler } from './middlewares/error-handler.js';
 import { notFound } from './middlewares/not-found.js';
@@ -33,14 +33,19 @@ export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Ex
   app.use(helmet());
 
   // 4. CORS — which other browser origins may call this API (lib/auth/allowed-origins.ts).
-  //    credentials: those pages may send the session cookie (fetch with credentials:'include').
-  //    exposedHeaders: browsers hide most response headers from web-page JavaScript unless
-  //    listed here.
+  //    The website (CORS_ORIGINS): with credentials, so it may send the session cookie (fetch
+  //    with credentials:'include'). The apps (APP_ORIGINS, GitHub issue #99): without, they use
+  //    bearer tokens. exposedHeaders: browsers hide most response headers from web-page
+  //    JavaScript unless listed here.
   app.use(
-    cors({
-      origin: (origin, done) => done(null, isAllowedOrigin(origin, undefined)),
-      credentials: true,
-      exposedHeaders: ['X-Request-Id'],
+    cors((req, done) => {
+      const origin = req.headers.origin;
+      const website = isAllowedOrigin(origin, undefined);
+      done(null, {
+        origin: website || isAppOrigin(origin),
+        credentials: website,
+        exposedHeaders: ['X-Request-Id'],
+      });
     }),
   );
 

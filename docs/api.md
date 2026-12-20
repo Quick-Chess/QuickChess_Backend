@@ -20,6 +20,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `GET /games/:id`         | —                  | `200 game`                                         |
 | `POST /games/:id/join`   | a user             | `200 { ...game, yourColor }`                       |
 | `DELETE /games/:id`      | the game's creator | `204` — cancel before anyone joined                |
+| `POST /ws-tickets`       | a user             | `201 { ticket, expiresAt }` (apps, see below)      |
 
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
@@ -39,6 +40,9 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   on `/games/:id`; saved games are in `/me/past-games`.
 
 **Sessions (who is calling)**
+
+The website uses the cookies below. The **mobile apps** use tokens instead: see
+[Apps: token login](#apps-token-login).
 
 - **The tokens are in httpOnly cookies**, set by sign-up and login, removed by
   `POST /auth/logout`: `qc_access` and `qc_refresh`. Page JavaScript can't read them, so an
@@ -117,3 +121,32 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 - **A waiting game is removed** when its creator has had no connection to it for 1 minute (tab
   closed, page left; counted from creation until their page connects). Its link then gives
   `404 GAME_NOT_FOUND`. A cleanup every 4 hours also removes any game still waiting after 4 hours.
+
+## Apps: token login
+
+GitHub issue #99. The Android app bundles the web build and runs it on `https://localhost`, a
+different site from the API, where the API's cookies are never sent. So apps log in with tokens:
+
+- **Every app request** carries `X-QuickChess-Client: android/<version>` (for example
+  `android/1.4.2`, or `android/1.4.2-debug`). A value that isn't a known app and version →
+  `400 BAD_CLIENT`. Websites never send it.
+- **`POST /auth/signup` and `POST /auth/login`** answer as usual, plus
+  `tokens: { accessToken, refreshToken, accessTokenExpiresAt }`, and set **no** cookie. The app
+  keeps the tokens in the phone's secure storage.
+- **Every protected request:** `Authorization: Bearer <accessToken>`. An expired token →
+  `401 TOKEN_EXPIRED`; a fake one → `401 INVALID_TOKEN`; a malformed header →
+  `400 BAD_AUTHORIZATION`; a cookie **and** a bearer token on one request →
+  `400 MULTIPLE_CREDENTIALS`.
+- **`POST /auth/refresh`** with `{ refreshToken }` → `200 { tokens }`. The refresh token rotates
+  like the cookie: the old one stops working at once.
+- **`POST /auth/logout`** with `{ refreshToken }` → `204`; the app deletes its tokens.
+- **WebSocket:** a browser can't put a header on a WebSocket request, and a token in a URL ends
+  up in logs, so the app first asks for a **ticket**: `POST /ws-tickets { gameId }` (bearer
+  token) → `201 { ticket, expiresAt }`, then connects to `/ws/games/<gameId>?ticket=<ticket>`
+  within 30 seconds. A ticket is random (128 bits), for one player and one game, works once,
+  and lives only in server memory. `403 NOT_A_PLAYER` / `404 GAME_NOT_FOUND` as usual; more
+  than 20 unused tickets, or 30 requests a minute, → `429 RATE_LIMITED`.
+- **CORS and CSRF:** the app origins (`APP_ORIGINS`, default `https://localhost`) may call the
+  API **without credentials** (no cookies). A POST/DELETE with the client header and no session
+  cookie skips the origin check: CSRF needs the browser's cookies, and a custom header from
+  another site must pass CORS first. With a cookie, the normal check applies.
