@@ -11,9 +11,9 @@ This repository is the **game server**. It handles accounts, validates every mov
 
 |                       | URL                                                                                                                                  |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 🎮 **Play**           | https://chess.kajalcyclestores.com                                                                                                   |
-| 🔌 **API**            | https://chess-api.kajalcyclestores.com                                                                                               |
-| ❤️ **Health check**   | https://chess-api.kajalcyclestores.com/health                                                                                        |
+| 🎮 **Play**           | https://chess.quadtekk.in                                                                                                            |
+| 🔌 **API**            | https://chess-api.quadtekk.in                                                                                                        |
+| ❤️ **Health check**   | https://chess-api.quadtekk.in/health                                                                                                 |
 | 🗂️ **Issues & board** | [Issues](https://github.com/Quick-Chess/QuickChess_Backend/issues) · [Project board](https://github.com/orgs/Quick-Chess/projects/3) |
 
 ---
@@ -65,9 +65,9 @@ Games in progress live in server memory; accounts and finished games are stored 
 ## How it fits together
 
 ```
- Browser ──HTTPS──▶ chess.kajalcyclestores.com       QuickChess_Frontend (static React build)
+ Browser ──HTTPS──▶ chess.quadtekk.in        QuickChess_Frontend (static React build)
     │
-    └──HTTPS / WSS──▶ chess-api.kajalcyclestores.com  nginx ──▶ this server (Node.js, port 3000)
+    └──HTTPS / WSS──▶ chess-api.quadtekk.in  nginx ──▶ this server (Node.js, port 3000)
                                                                      │
                                                                      ▼
                                                            PostgreSQL (Neon)
@@ -184,23 +184,23 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 - **The WebSocket limits (`WS_*`) are optional.** Unset, the defaults in the table are used; a value that is set must be valid.
 - **Never commit `.env`.** It's in `.gitignore`; `.env.example` holds placeholders only.
 
-| Variable                        | Example (local)                              | Production                           | What it does                                                                                                                    |
-| ------------------------------- | -------------------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                          | `3000`                                       | `3000`                               | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                                              |
-| `MAX_LIVE_GAMES`                | `5`                                          | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES`                              |
-| `WS_MESSAGES_PER_SECOND`        | not set (default `10`)                       | not set (default `10`)               | Optional. WebSocket messages a connection may send per second, after its burst                                                  |
-| `WS_MESSAGE_BURST`              | not set (default `20`)                       | not set (default `20`)               | Optional. Messages a connection may send at once before the per-second rate applies                                             |
-| `WS_STRIKES_BEFORE_CLOSE`       | not set (default `3`)                        | not set (default `3`)                | Optional. `RATE_LIMITED` warnings within a minute that close the connection (`4429`)                                            |
-| `WS_MAX_CONNECTIONS_PER_PLAYER` | not set (default `10`)                       | not set (default `10`)               | Optional. Open WebSocket connections per player (one per game tab). One more is closed with `4429`                              |
-| `CORS_ORIGINS`                  | `http://localhost:5173`                      | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted                                            |
-| `APP_ORIGINS`                   | not set (default `https://localhost`)        | not set                              | Optional. The mobile apps' page origins: token login and WebSocket tickets only, never cookies                                  |
-| `MIN_ANDROID_VERSION`           | not set                                      | not set until needed                 | Optional. Oldest Android app version served; older apps get `426 UPGRADE_REQUIRED`. Raise it only after the new APK is released |
-| `ANDROID_DOWNLOAD_URL`          | not set (default: latest GitHub release APK) | not set                              | Optional. Where a too-old app downloads the current APK                                                                         |
-| `USE_TEST_DATABASE`             | `true`                                       | **never set**                        | `true`: use the shared, public test database (no logs saved in it, small connection pool)                                       |
-| `DATABASE_URL`                  | not set (or your own DB)                     | Neon production                      | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`                                   |
-| `JWT_SECRET`                    | 64 random hex characters                     | a different random value             | Signs login tokens. At least 32 characters                                                                                      |
-| `ACCESS_TOKEN_TTL`              | `15m`                                        | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                                                         |
-| `REFRESH_TOKEN_TTL`             | `7d`                                         | `7d`                                 | How long a user can stay away before being logged out                                                                           |
+| Variable                        | Example (local)                              | Production                  | What it does                                                                                                                    |
+| ------------------------------- | -------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                          | `3000`                                       | `3000`                      | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                                              |
+| `MAX_LIVE_GAMES`                | `5`                                          | sized to the server         | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES`                              |
+| `WS_MESSAGES_PER_SECOND`        | not set (default `10`)                       | not set (default `10`)      | Optional. WebSocket messages a connection may send per second, after its burst                                                  |
+| `WS_MESSAGE_BURST`              | not set (default `20`)                       | not set (default `20`)      | Optional. Messages a connection may send at once before the per-second rate applies                                             |
+| `WS_STRIKES_BEFORE_CLOSE`       | not set (default `3`)                        | not set (default `3`)       | Optional. `RATE_LIMITED` warnings within a minute that close the connection (`4429`)                                            |
+| `WS_MAX_CONNECTIONS_PER_PLAYER` | not set (default `10`)                       | not set (default `10`)      | Optional. Open WebSocket connections per player (one per game tab). One more is closed with `4429`                              |
+| `CORS_ORIGINS`                  | `http://localhost:5173`                      | `https://chess.quadtekk.in` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted                                            |
+| `APP_ORIGINS`                   | not set (default `https://localhost`)        | not set                     | Optional. The mobile apps' page origins: token login and WebSocket tickets only, never cookies                                  |
+| `MIN_ANDROID_VERSION`           | not set                                      | not set until needed        | Optional. Oldest Android app version served; older apps get `426 UPGRADE_REQUIRED`. Raise it only after the new APK is released |
+| `ANDROID_DOWNLOAD_URL`          | not set (default: latest GitHub release APK) | not set                     | Optional. Where a too-old app downloads the current APK                                                                         |
+| `USE_TEST_DATABASE`             | `true`                                       | **never set**               | `true`: use the shared, public test database (no logs saved in it, small connection pool)                                       |
+| `DATABASE_URL`                  | not set (or your own DB)                     | Neon production             | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`                                   |
+| `JWT_SECRET`                    | 64 random hex characters                     | a different random value    | Signs login tokens. At least 32 characters                                                                                      |
+| `ACCESS_TOKEN_TTL`              | `15m`                                        | `15m`                       | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                                                         |
+| `REFRESH_TOKEN_TTL`             | `7d`                                         | `7d`                        | How long a user can stay away before being logged out                                                                           |
 
 **Optional:**
 
@@ -329,12 +329,12 @@ User-facing guides (how to play, rules, FAQ) are in the [frontend's docs](https:
 
 QuickChess runs in production at:
 
-| Part                | Where                                    | URL                                    |
-| ------------------- | ---------------------------------------- | -------------------------------------- |
-| Frontend            | Static build served by nginx             | https://chess.kajalcyclestores.com     |
-| Backend (this repo) | Node.js on AWS EC2 behind nginx (HTTPS)  | https://chess-api.kajalcyclestores.com |
-| Database            | Neon (managed PostgreSQL)                | —                                      |
-| Test database       | Separate Neon project, shared and public | used by contributors' local servers    |
+| Part                | Where                                    | URL                                 |
+| ------------------- | ---------------------------------------- | ----------------------------------- |
+| Frontend            | Static build on AWS Amplify              | https://chess.quadtekk.in           |
+| Backend (this repo) | Node.js on AWS EC2 behind nginx (HTTPS)  | https://chess-api.quadtekk.in       |
+| Database            | Neon (managed PostgreSQL)                | —                                   |
+| Test database       | Separate Neon project, shared and public | used by contributors' local servers |
 
 - **Deployments are done by the maintainers** from `main`. Contributors don't need server access: once your pull request is merged, it goes out with the next deployment.
 - **Restarts end games in progress.** Live games are kept in memory, so a deploy ends them; finished games are safe in the database.
