@@ -186,7 +186,7 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 
 | Variable                        | Example (local)          | Production                           | What it does                                                                                       |
 | ------------------------------- | ------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `PORT`                          | `3000`                   | `3000`                               | Port for HTTP and the WebSocket (`/ws`)                                                            |
+| `PORT`                          | `3000`                   | `3000`                               | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                 |
 | `MAX_LIVE_GAMES`                | `5`                      | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
 | `WS_MESSAGES_PER_SECOND`        | not set (default `10`)   | not set (default `10`)               | Optional. WebSocket messages a connection may send per second, after its burst                     |
 | `WS_MESSAGE_BURST`              | not set (default `20`)   | not set (default `20`)               | Optional. Messages a connection may send at once before the per-second rate applies                |
@@ -292,7 +292,7 @@ src/
   repositories/       Database access (Drizzle); swapped for in-memory versions in tests
   db/                 Connection pool and table schemas
   game/               Chess types, rules (the only chess.js user), clocks, game ids
-  websocket/          /ws server, message protocol, game rooms
+  websocket/          /ws/games/<id> server, message protocol, game rooms
   middlewares/        Request ids, logging, origin (CSRF) check, auth guards, errors
   lib/                Auth, errors, logger, request context
 public/admin/         Admin dashboard (plain HTML/CSS/JS)

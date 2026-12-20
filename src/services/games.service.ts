@@ -46,7 +46,7 @@ import {
   ServiceUnavailableError,
 } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { emitGameUpdated } from './game-events.js';
+import { emitGameRemoved, emitGameUpdated } from './game-events.js';
 import { saveFinishedGame } from './game-records.service.js';
 
 const logger = rootLogger.child({ service: 'games' });
@@ -178,7 +178,7 @@ export function getColorOf(game: Game, playerId: string): Color | undefined {
 
 /**
  * Check that this player is in the game; returns the game and their color in it. The start of
- * every action by a player (and of entering a game over the WebSocket).
+ * every action by a player (and of connecting to a game over the WebSocket).
  *   404 GAME_NOT_FOUND  no such game
  *   403 NOT_A_PLAYER    the player is not in this game
  */
@@ -253,15 +253,19 @@ export function cancelWaitingGame(gameId: string, playerId: string): void {
   removeWaitingGame(game);
 }
 
+/**
+ * Take a waiting game out of memory (cancelled, creator away, or the 4-hour cleanup). The
+ * creator's connections still open to it are closed (game-removed event).
+ */
 function removeWaitingGame(game: Game): void {
   cancelGameTimer(game.gameId);
   games.delete(game.gameId);
+  emitGameRemoved(game.gameId);
 }
 
 /**
  * Remove a waiting game whose creator has been away for CREATOR_AWAY_TIMEOUT_MS (see
- * syncPresence). Nobody is told: the creator is gone and nobody else has entered a waiting game.
- * Returns true if it was removed.
+ * syncPresence). Returns true if it was removed.
  */
 function removeIfCreatorAway(game: Game, now: number): boolean {
   const deadline = game.creatorAwayDeadline;
@@ -568,7 +572,8 @@ function startRematchWindow(game: Game): void {
  * when the game ended).
  *
  * The players' pages get one last update (rematch.closed = true) so they stop offering a
- * rematch. Afterwards the game id gives 404 GAME_NOT_FOUND; a saved game is in "past games".
+ * rematch, then their connections to it are closed (game-removed event). Afterwards the game id
+ * gives 404 GAME_NOT_FOUND; a saved game is in "past games".
  * Does nothing for a game that isn't finished or is already removed.
  */
 export function closeFinishedGame(gameId: string): void {
@@ -582,6 +587,7 @@ export function closeFinishedGame(gameId: string): void {
   game.rematch.offeredBy = null;
   game.rematch.closed = true;
   emitGameUpdated(game);
+  emitGameRemoved(gameId);
 }
 
 // ── Deadlines: first move, disconnect, clocks ────────────────────────────────

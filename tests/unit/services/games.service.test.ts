@@ -22,7 +22,7 @@ import {
   syncPresence,
   getGameView,
 } from '../../../src/services/games.service.js';
-import { onGameUpdated } from '../../../src/services/game-events.js';
+import { onGameRemoved, onGameUpdated } from '../../../src/services/game-events.js';
 import {
   CREATOR_AWAY_TIMEOUT_MS,
   REMATCH_WINDOW_MS,
@@ -1164,5 +1164,104 @@ describe('removeStaleWaitingGames', () => {
 
     expect(removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS - 1000)).toBe(0);
     expect(getGame(game.gameId).status).toBe('waiting');
+  });
+});
+
+// The WebSocket layer closes a game's connections on this event (GitHub issue #86).
+describe('the game-removed event', () => {
+  let events: string[];
+  let stopListening: () => void;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    events = [];
+    const stopUpdates = onGameUpdated((game) =>
+      events.push(`updated ${game.gameId}${game.rematch.closed ? ' closed' : ''}`),
+    );
+    const stopRemovals = onGameRemoved((gameId) => events.push(`removed ${gameId}`));
+    stopListening = () => {
+      stopUpdates();
+      stopRemovals();
+    };
+  });
+  afterEach(() => {
+    stopListening();
+    jest.useRealTimers();
+  });
+
+  /** A finished game: alice (White) resigned. Events before this point are dropped. */
+  function finishedGame() {
+    const g = activeGame();
+    resign(g.gameId, g.alice.playerId);
+    events = [];
+    return g;
+  }
+
+  it('a cancelled waiting game', () => {
+    const alice = newPlayer();
+    const { gameId } = createGame(alice, 'white');
+
+    cancelWaitingGame(gameId, alice.playerId);
+
+    expect(events).toEqual([`removed ${gameId}`]);
+  });
+
+  it('a waiting game whose creator was away for the minute', () => {
+    const { gameId } = createGame(newPlayer(), 'white');
+
+    jest.advanceTimersByTime(CREATOR_AWAY_TIMEOUT_MS);
+
+    expect(events).toEqual([`removed ${gameId}`]);
+  });
+
+  it('the 4-hour cleanup: only the games it removes', () => {
+    const stale = createGame(newPlayer(), 'white');
+    syncPresence(stale, { white: true, black: false }); // creator still there: only the cleanup removes it
+    const { gameId: activeId } = activeGame();
+    events = [];
+
+    removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS + 1);
+
+    expect(events).toEqual([`removed ${stale.gameId}`]);
+    expect(getGame(activeId).status).toBe('active');
+  });
+
+  it('the rematch window ending: after the last update', () => {
+    const { gameId } = finishedGame();
+
+    jest.advanceTimersByTime(REMATCH_WINDOW_MS);
+
+    expect(events).toEqual([`updated ${gameId} closed`, `removed ${gameId}`]);
+  });
+
+  it('a player leaving the finished game (closeFinishedGame): after the last update', () => {
+    const { gameId } = finishedGame();
+
+    closeFinishedGame(gameId);
+
+    expect(events).toEqual([`updated ${gameId} closed`, `removed ${gameId}`]);
+  });
+
+  it('a rematch: the old game is removed after the update with nextGameId; the new one stays', () => {
+    const { gameId, alice, bob } = finishedGame();
+    offerRematch(gameId, alice.playerId);
+    events = [];
+    let nextGameIdInUpdate: string | null = null;
+    const stop = onGameUpdated((game) => (nextGameIdInUpdate = game.rematch.nextGameId));
+
+    const nextGameId = acceptRematch(gameId, bob.playerId).rematch.nextGameId!;
+    stop();
+
+    expect(nextGameIdInUpdate).toBe(nextGameId);
+    expect(events).toEqual([`updated ${gameId} closed`, `removed ${gameId}`]);
+    expect(getGame(nextGameId).status).toBe('active');
+  });
+
+  it('not for games that stay in memory: joined, finished, or closeFinishedGame on an active one', () => {
+    const { gameId, alice } = activeGame();
+    closeFinishedGame(gameId);
+    resign(gameId, alice.playerId); // finished: in memory for the rematch window
+
+    expect(events.filter((event) => event.startsWith('removed'))).toEqual([]);
   });
 });

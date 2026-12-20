@@ -1,75 +1,74 @@
 /**
  * The WebSocket message protocol: every message is one JSON object with a `type`.
  *
- * Who is connecting comes from the session cookie sent with the connection request (no message
- * needed). Wait for 'authenticated' before sending anything.
+ * One connection = one player's seat in one game (GitHub issue #86). The browser connects to
+ * /ws/games/<gameId>; who is connecting comes from the session cookie sent with the connection
+ * request. No message is needed to start: once the server has checked the session and the seat,
+ * it sends 'authenticated', 'game_state' and 'opponent_presence'. Wait for 'authenticated'
+ * before sending anything.
  *
- * Browser → server (validated with zod, like HTTP request bodies):
- *   { type: 'enter_game', gameId }   start receiving updates for a game you play in
- *   { type: 'move', gameId, from, to, promotion? }
+ * Browser → server (validated with zod, like HTTP request bodies). Every action is on the game
+ * the connection was opened for:
+ *   { type: 'move', from, to, promotion? }
  *                                    play a move, e.g. from 'e2' to 'e4'; promotion
  *                                    ('q','r','b','n') only when a pawn reaches the last rank.
  *                                    On success both players receive the new 'game_state'.
- *   { type: 'resign', gameId }       give up; the opponent wins
- *   { type: 'offer_draw', gameId }   offer a draw (open until answered or the next move)
- *   { type: 'accept_draw', gameId }  accept the opponent's draw offer
- *   { type: 'decline_draw', gameId } decline the opponent's draw offer
- *   { type: 'offer_rematch', gameId }     after the end: offer another game to the same opponent
- *   { type: 'accept_rematch', gameId }    accept it: a new game starts (colors swapped);
- *                                         game.rematch.nextGameId tells both browsers its id
- *   { type: 'decline_rematch', gameId }   decline it
+ *   { type: 'resign' }               give up; the opponent wins
+ *   { type: 'offer_draw' }           offer a draw (open until answered or the next move)
+ *   { type: 'accept_draw' }          accept the opponent's draw offer
+ *   { type: 'decline_draw' }         decline the opponent's draw offer
+ *   { type: 'offer_rematch' }        after the end: offer another game to the same opponent
+ *   { type: 'accept_rematch' }       accept it: a new game starts (colors swapped);
+ *                                    game.rematch.nextGameId tells both browsers its id, and
+ *                                    they connect again to /ws/games/<nextGameId>
+ *   { type: 'decline_rematch' }      decline it
  *
  * Leaving the game page during an active game (closing it, switching to another tab or app)
  * closes the connection; being away for 1 minute loses (see DISCONNECT_TIMEOUT_MS). Before
  * anyone joins, the creator being away for 1 minute removes the game (CREATOR_AWAY_TIMEOUT_MS).
  *
  * Server → browser:
- *   { type: 'authenticated', player }          the session cookie was accepted
+ *   { type: 'authenticated', player }          the session and the seat were accepted
  *   { type: 'game_state', game, yourColor }    the full current state of your game; game.clock
  *                                              is the time left at the moment of sending
  *   { type: 'opponent_presence', connected }   whether the opponent has the game open; sent when
- *                                              you enter a game and whenever it changes
+ *                                              you connect and whenever it changes
  *   { type: 'error', code, message, details? } something you sent was refused
  *
- * Authentication failures close the connection with a code from CLOSE_CODES instead of an
- * 'error' message: an unauthenticated connection has nothing else to do. The session is checked
- * again while connected: when the access token runs out or the user logs out, the connection is
- * closed with TOKEN_EXPIRED (GitHub issue #2). A message that arrives after the token ran out is
- * not handled: it gets an error TOKEN_EXPIRED, then the close.
+ * A connection that can't be used closes with a code from CLOSE_CODES instead of an 'error'
+ * message: a bad session, a game that doesn't exist, a seat that isn't yours. When the game leaves
+ * server memory (rematch window over, rematch started, cancelled, removed) the connection is
+ * closed with GAME_ENDED, after the last 'game_state'.
+ *
+ * The session is checked again while connected: when the access token runs out or the user logs
+ * out, the connection is closed with TOKEN_EXPIRED (GitHub issue #2). A message that arrives
+ * after the token ran out is not handled: it gets an error TOKEN_EXPIRED, then the close.
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
  * and open connections per player (one more → closed with 4429).
  */
 import { z } from 'zod';
-import { GAME_ID_PATTERN } from '../game/game-id.js';
 import type { Color, GameView, PlayerView } from '../game/types.js';
 
 /** A square name: file a–h, rank 1–8, e.g. "e4". */
 const square = z.string().regex(/^[a-h][1-8]$/, 'Must be a square like "e4"');
 
-const gameId = z.string().regex(GAME_ID_PATTERN, 'Must be a valid game id');
-
 export const clientMessage = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('enter_game'), gameId }),
   z.object({
     type: z.literal('move'),
-    gameId,
     from: square,
     to: square,
     promotion: z.enum(['q', 'r', 'b', 'n'], { error: 'Must be "q", "r", "b" or "n"' }).optional(),
   }),
-  z.object({ type: z.literal('resign'), gameId }),
-  z.object({ type: z.literal('offer_draw'), gameId }),
-  z.object({ type: z.literal('accept_draw'), gameId }),
-  z.object({ type: z.literal('decline_draw'), gameId }),
-  z.object({ type: z.literal('offer_rematch'), gameId }),
-  z.object({ type: z.literal('accept_rematch'), gameId }),
-  z.object({ type: z.literal('decline_rematch'), gameId }),
+  z.object({ type: z.literal('resign') }),
+  z.object({ type: z.literal('offer_draw') }),
+  z.object({ type: z.literal('accept_draw') }),
+  z.object({ type: z.literal('decline_draw') }),
+  z.object({ type: z.literal('offer_rematch') }),
+  z.object({ type: z.literal('accept_rematch') }),
+  z.object({ type: z.literal('decline_rematch') }),
 ]);
-
-/** Every message that is an action on a game (everything except enter_game). */
-export type GameActionMessage = Exclude<ClientMessage, { type: 'enter_game' }>;
 
 export type ClientMessage = z.infer<typeof clientMessage>;
 
@@ -86,8 +85,18 @@ export type ServerMessage =
 export const CLOSE_CODES = {
   /** Server is stopping (standard code: "going away"). */
   SERVER_SHUTDOWN: 1001,
+  /**
+   * The game left server memory: rematch window over, rematch started (connect to
+   * game.rematch.nextGameId), cancelled, or removed. Sent after the last 'game_state'.
+   * Don't reconnect to this game.
+   */
+  GAME_ENDED: 4000,
   /** No session cookie, or its token is unknown or expired. */
   AUTH_FAILED: 4401,
+  /** The game exists, but you are not one of its players. Don't reconnect. */
+  NOT_A_PLAYER: 4403,
+  /** No such game in server memory (never existed, or already removed). Don't reconnect. */
+  GAME_NOT_FOUND: 4404,
   /**
    * Renew the session (POST /auth/refresh), then connect again. Sent when connecting with an
    * expired access token, when it runs out while connected (reason "Access expired"), and when

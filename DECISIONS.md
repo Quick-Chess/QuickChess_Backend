@@ -1658,3 +1658,71 @@ A second review, done one item at a time.
 - **Decision-log correction only:** no runtime code, schema, or
   behavior change. This step updates the log for #88; the stale
   comment wording in `src/lib/auth/tokens.ts` is handled by #84.
+
+## Step 61 — One WebSocket connection per game: `/ws/games/<id>`, closed when the game ends (GitHub issue #86, part of #85)
+
+- **Problem:** a connection opened at `/ws`, waited for `authenticated`, then sent `enter_game`
+  with the game id, and every action repeated the game id. That allowed states the product never
+  needs: a socket in no game, a socket switching games, an action on a game the socket never
+  entered (with its own special case to still send the result). And when a game left memory the
+  sockets stayed open: after the rematch window, a cancel, or the 4-hour cleanup (where a
+  connected creator's socket stayed in the room of a deleted game).
+- **One connection = one seat in one game.** The browser connects to `/ws/games/<gameId>`. The
+  id is read once, when the connection opens, and kept on the connection (`Connection.gameId` is
+  now required). Actions carry no game id; the server uses the connection's. `enter_game` is
+  gone (an old client gets `INVALID_MESSAGE`); a leftover `gameId` field is ignored (zod drops
+  unknown keys). Replaces Step 3's `/ws` + `enter_game` and Step 32's `enter_game` error.
+- **Connect order** (`connectToGame`, was `authenticate`): the session (4401 / 4409), then the
+  seat (`verifyPlayerInGame` → **4404** no such game, **4403** not a player), then the
+  per-player limit (4429), then `authenticated` → into the room → `game_state` →
+  `opponent_presence`, with no client message.
+- **URL checked before the upgrade:** after the origin (403), anything but
+  `/ws/games/<well-formed id>` gets **HTTP 404**, no connection (the `ws` library's exact `path`
+  option is gone; `verifyClient` reads the URL). _Why 404 only for the URL's form, and 4404 for an
+  unknown game after the session:_ a 404 at the upgrade would tell anyone, logged in or not,
+  which game ids exist.
+- **Closed with 4000 "Game ended" when the game leaves memory**, after its last `game_state`.
+  New event `game-removed` in `game-events.ts` (`emitGameRemoved` / `onGameRemoved`), emitted in
+  the service's two removal points: `removeWaitingGame` (cancel, creator away, 4-hour cleanup)
+  and `closeFinishedGame` (rematch window over, a player left, rematch accepted), after its last
+  update. _Alternative:_ the WebSocket layer infers removal from the last update — skipped: the
+  waiting-game removals send no update, so they would be missed. One event at the source can't
+  miss a path.
+- **Rematch:** both old sockets get the last `game_state` with `rematch.nextGameId`, then 4000;
+  the pages connect to the new id. (The issue says both players' disconnect countdowns start at
+  once; they don't. The new game emits nothing when created, so nothing starts until the first
+  player connects, and then only the other player gets the 1-minute countdown, as before.)
+- **4000, not 4410** (user's choice): the code the issue and the frontend issue (#44) specify.
+- **Rooms simplified:** `GameRooms.enter` no longer switches rooms; `leave` reports whether the
+  connection was in the room, so a connection refused while connecting changes nothing.
+- **Log lines** about a connection now carry its `gameId` from the first one
+  (`getConnectionLogFields`).
+- **Breaking change:** the frontend must change with it (QuickChess_Frontend#44, user's choice:
+  done right after this, shipped together). Open old tabs get 404 until reloaded.
+- **nginx (production):** its config isn't in this repo. The WebSocket `location` must match
+  `/ws/games/...` as a prefix (e.g. `location /ws/` or `location /`), not `location = /ws`.
+  Check on EC2 before deploying.
+- **Not done:** matchmaking (#66), spectators, live games surviving a restart (#4, #53–55),
+  several servers (#56–57): as the issue lists.
+- **Checked live** (in-memory backend on a spare port, real sockets): `/ws`, `/ws/games`,
+  malformed ids and other paths → HTTP 404; bad origin → 403; no cookie → 4401; unknown game →
+  4404; another player's game → 4403. Creator connects and gets `authenticated`, `game_state`,
+  `opponent_presence` without sending anything; moves without `gameId` work; an old-style
+  `gameId` is ignored; `enter_game` → `INVALID_MESSAGE`. Resign → rematch accepted → both old
+  sockets get `nextGameId` then 4000; the old id then gives 4404; the new game plays normally.
+  A player leaving a finished game → the other gets the closed state then 4000. DELETE cancel,
+  the 4-hour cleanup and the rematch-window end → 4000 after the last state.
+- **Tests:** the WebSocket tests (real sockets) now connect to `/ws/games/<id>` and send no game
+  id; helpers `enterGame` and `connectToOwnGame`. New: connecting with no message (waiting game,
+  and a second tab on a finished game); HTTP 404 for `/ws`, `/ws/games`, `/ws/games/`, short or
+  malformed ids, extra path parts and other paths; 403 for a bad origin; 4401 before the game is
+  looked up; 4404 for an unknown or cancelled game; 4403 with nothing sent for someone else's
+  game; `enter_game` → `INVALID_MESSAGE`; a leftover `gameId` (of another game) is ignored.
+  4000 after the last state for: an accepted rematch (both old sockets), a player leaving a
+  finished game, a game ending while a player is away, the rematch window ending, DELETE cancel,
+  the 4-hour cleanup; another game's removal closes nothing else. Rematch reconnect: colors
+  swapped, the first to connect sees only the opponent's countdown, it clears when they connect,
+  moves work; the old id → 4404. Unit: the `game-removed` event fires for cancel, creator away,
+  the 4-hour cleanup (only the removed game), the rematch window, `closeFinishedGame` and a
+  rematch, always after the last update, and not for games that stay in memory; `GameRooms`
+  (own room per game, second tab, leaving without entering or twice reports false).

@@ -55,7 +55,7 @@ src/
     chess-rules.ts     Move legality and game endings — the only file that uses chess.js
     clock.ts           Clock arithmetic (time left, switching sides); pure, time passed in
 
-  websocket/           WebSocket server at /ws (same port as HTTP)
+  websocket/           WebSocket server at /ws/games/<id> (same port as HTTP)
     ws-server.ts       Connections: origin check, cookie auth, messages, heartbeat, presence, updates
     protocol.ts        Every message format (zod schemas) and close codes
     game-rooms.ts      Which connections receive updates for which game
