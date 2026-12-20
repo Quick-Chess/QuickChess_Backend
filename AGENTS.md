@@ -33,7 +33,7 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 ## Architecture in one screen
 
 ```
-src/server.ts      start: DB check → log saving → createApp → HTTP server → WebSocket on /ws → listen
+src/server.ts      start: DB check → log saving → createApp → HTTP server → WebSocket on /ws/games/<id> → listen
                    every 4 h: remove stale waiting games; SIGINT/SIGTERM: graceful shutdown (10 s max)
 src/app.ts         middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
                    → json (100 kb) → routes → notFound → errorHandler
@@ -56,8 +56,7 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 - **Session:** httpOnly cookies `qc_access` (15 min JWT, checked without the DB) and `qc_refresh` (7 days, one `refresh_tokens` row per device, rotated on every renewal). An expired access token → `401 TOKEN_EXPIRED` → the frontend calls `POST /auth/refresh` and retries. Logout deletes this device's row and closes the user's WebSockets with `4409`. Admins use a separate cookie and token (8 h) with a DB lookup.
 - **Game lifecycle** (`services/games.service.ts`, all state in module-level `Map`s): `POST /games` creates a **waiting** game (creator's color) → the opponent `POST /games/:id/join` → **active** (white must move within 60 s) → moves, draw offers, resign, clocks (10+0), disconnects (60 s to come back) → **finished**. The result is saved in the background (`game-records.service.ts`); the game stays in memory for a 60 s **rematch window**, then `closeFinishedGame` removes it. Accepting a rematch creates a new game with colors swapped (`rematch.nextGameId`).
 - **Timers:** one timer per game for its earliest deadline (first move, clock, disconnect, creator away); expired deadlines are also checked lazily on every action (`endGameIfTimeIsUp`).
-- **WebSocket** ([docs/websocket.md](docs/websocket.md)): connect to `/ws` (Origin checked) → cookie checked → `authenticated` → `enter_game {gameId}` → `game_state` (full state, per player) + `opponent_presence` → actions (`move`, `resign`, `offer_draw`/`accept_draw`/`decline_draw`, `offer_rematch`/`accept_rematch`/`decline_rematch`). Services emit `game-updated` (`services/game-events.ts`); the WebSocket layer pushes the new state to the game's room. Close codes: `1001` shutdown, `4401` auth failed, `4409` renew the session (token expired or logged out), `4429` too many messages/connections. Limits are in `.env` (`WS_*`).
-- **Planned change:** issue #85 (#86) replaces `enter_game` with `/ws/games/<id>` and closes with `4000` when the game ends. Check its status before changing the socket flow.
+- **WebSocket** ([docs/websocket.md](docs/websocket.md)): one connection = one seat in one game (#86). Connect to `/ws/games/<gameId>` (Origin checked: 403; other URLs: 404) → cookie checked → game and seat checked (`4404` / `4403`) → `authenticated` + `game_state` (full state, per player) + `opponent_presence`, with no client message → actions without a game id (`move`, `resign`, `offer_draw`/`accept_draw`/`decline_draw`, `offer_rematch`/`accept_rematch`/`decline_rematch`). Services emit `game-updated` and `game-removed` (`services/game-events.ts`); the WebSocket layer pushes the new state to the game's room, and closes the room with `4000` when the game leaves memory. Close codes: `1001` shutdown, `4000` game ended, `4401` auth failed, `4403` not a player, `4404` game not found, `4409` renew the session (token expired or logged out), `4429` too many messages/connections. Limits are in `.env` (`WS_*`).
 
 ## Rules
 
@@ -74,7 +73,7 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 ## Tests
 
 - Jest with ts-jest (ESM). `tests/setup-env.ts` sets the env; `tests/setup-repositories.ts` installs the in-memory repositories (`tests/support/memory-repositories.ts`) before every test: **tests never use a real database or network** beyond localhost sockets.
-- HTTP: `tests/support/request.ts` (supertest with an allowed `Origin`), `tests/support/players.ts` (`createTestPlayer`). WebSocket: `tests/integration/websocket/ws.test.ts` starts a real server on a random port; helpers `connect`, `authenticatedClient`, `createGame`, `playingPair`.
+- HTTP: `tests/support/request.ts` (supertest with an allowed `Origin`), `tests/support/players.ts` (`createTestPlayer`). WebSocket: `tests/integration/websocket/ws.test.ts` starts a real server on a random port; helpers `connect(gameId, cookie)`, `authenticatedClient`, `enterGame`, `connectToOwnGame`, `createGame`, `playingPair`.
 - Time: fake timers or `jest.spyOn(Date, 'now')`; never real waits.
 - Every change needs tests; a bug fix starts with a failing test. Don't remove a test without a replacement.
 
@@ -83,7 +82,6 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 - **The shared test database is public** (anyone can read it): fake data only, data older than 7 days is deleted nightly, logs are never saved there, contributors can't migrate it ([docs/test-database.md](docs/test-database.md)).
 - Database choice: exactly one of `USE_TEST_DATABASE=true` or `DATABASE_URL`; both or neither stops the server.
 - `GET /games/:id` is public (anyone with the link sees the game).
-- Waiting-game removals (cancel, creator away, the 4-hour cleanup) emit no event today (#86 adds one).
 - A finished game whose id is already saved is stored under a new id (#89).
 - Windows: `tsx watch` can outlive its terminal and keep port 3000 busy; find the PID before starting another server.
 

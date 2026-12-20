@@ -1,8 +1,10 @@
 /**
  * Game rooms — which connections should receive updates for which game.
  *
- * A "room" is the set of connections that entered a game (normally the two players; one
- * player with two tabs open is two connections). Each connection is in at most one room.
+ * A "room" is the set of connections to one game (normally the two players; one player with two
+ * tabs open is two connections). A connection belongs to one game for its whole life (the game
+ * id is in the URL it was opened with), and is in that game's room once its session and seat
+ * were checked.
  */
 import type { WebSocket } from 'ws';
 import type { Player } from '../game/types.js';
@@ -13,15 +15,15 @@ export interface Connection {
   /** Short id ("c1", "c2", …) that tells connections apart in the error logs. */
   id: string;
   socket: WebSocket;
-  /** Set once the session cookie has been checked ('authenticated' was sent). */
+  /** The game this connection was opened for (from the URL /ws/games/<gameId>). */
+  gameId: string;
+  /** Set once the session cookie and the seat have been checked ('authenticated' was sent). */
   player?: Player;
   /**
    * Set with `player`: when the access token runs out (ms since 1970). After that the
    * connection is closed with TOKEN_EXPIRED (GitHub issue #2).
    */
   sessionExpiresAt?: number;
-  /** The game this connection entered, if any. */
-  gameId?: string;
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */
   isAlive: boolean;
   /** How many messages this connection may still send (GitHub issue #1). */
@@ -31,28 +33,25 @@ export interface Connection {
 export class GameRooms {
   private readonly rooms = new Map<string, Set<Connection>>();
 
-  /** Put the connection in this game's room (leaving its previous room, if any). */
-  enter(connection: Connection, gameId: string): void {
-    this.leave(connection);
-
-    let room = this.rooms.get(gameId);
+  /** Put the connection in its game's room. */
+  enter(connection: Connection): void {
+    let room = this.rooms.get(connection.gameId);
     if (!room) {
       room = new Set();
-      this.rooms.set(gameId, room);
+      this.rooms.set(connection.gameId, room);
     }
     room.add(connection);
-    connection.gameId = gameId;
   }
 
-  /** Take the connection out of its room. Empty rooms are deleted. */
-  leave(connection: Connection): void {
-    const { gameId } = connection;
-    if (gameId === undefined) return;
-
-    const room = this.rooms.get(gameId);
-    room?.delete(connection);
-    if (room?.size === 0) this.rooms.delete(gameId);
-    connection.gameId = undefined;
+  /**
+   * Take the connection out of its game's room. Empty rooms are deleted. Returns false if it
+   * was not in the room (e.g. refused before entering).
+   */
+  leave(connection: Connection): boolean {
+    const room = this.rooms.get(connection.gameId);
+    if (!room?.delete(connection)) return false;
+    if (room.size === 0) this.rooms.delete(connection.gameId);
+    return true;
   }
 
   /** Does this player have at least one connection in this game's room? */

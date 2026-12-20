@@ -56,7 +56,7 @@ async function start(): Promise<void> {
 
   const app = createApp();
   const server = createServer(app);
-  // WebSockets share the HTTP server's port (path /ws).
+  // WebSockets share the HTTP server's port (path /ws/games/<gameId>).
   const wsServer = attachWebSocketServer(server);
 
   server.on('error', (error) => {
@@ -69,7 +69,7 @@ async function start(): Promise<void> {
   server.listen(env.PORT, () => {
     logger.info('server listening', {
       url: `http://localhost:${env.PORT}`,
-      websocket: `ws://localhost:${env.PORT}${WEBSOCKET_PATH}`,
+      websocket: `ws://localhost:${env.PORT}${WEBSOCKET_PATH}/<gameId>`,
     });
   });
 

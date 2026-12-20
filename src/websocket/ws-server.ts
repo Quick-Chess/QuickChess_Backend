@@ -1,37 +1,46 @@
 /**
  * The WebSocket server: real-time connection between the players' browsers and the server.
  *
- * It shares the HTTP server's port, at the path /ws (ws://localhost:3000/ws).
+ * It shares the HTTP server's port. One connection = one player's seat in one game (GitHub
+ * issue #86): the browser connects to /ws/games/<gameId> (ws://localhost:3000/ws/games/<gameId>).
  *
  * Life of a connection:
  *   1. browser connects; the connection request carries the session cookies and an Origin
- *      header. A page from a site that isn't allowed is refused (HTTP 403, no connection).
- *   2. the server checks the cookies → sends 'authenticated'
- *      (no cookie, or a bad token → closed with AUTH_FAILED; access token expired but a
- *      refresh token sent → closed with TOKEN_EXPIRED: renew over HTTP, then connect again)
- *   3. browser sends { type: 'enter_game', gameId } → server answers 'game_state' and
- *      'opponent_presence'
- *   4. from then on the server pushes 'game_state' whenever that game changes, and
+ *      header. A page from a site that isn't allowed is refused (HTTP 403), and a URL that isn't
+ *      /ws/games/<well-formed game id> too (HTTP 404); no connection either way.
+ *   2. the server checks, in order:
+ *        the cookies   (no cookie or a bad token → closed with AUTH_FAILED; access token
+ *                       expired but a refresh token sent → closed with TOKEN_EXPIRED: renew
+ *                       over HTTP, then connect again)
+ *        the game      (not in memory → closed with GAME_NOT_FOUND)
+ *        the seat      (not one of its players → closed with NOT_A_PLAYER)
+ *        the limit     (too many connections → closed with TOO_MANY_REQUESTS)
+ *      then sends 'authenticated', 'game_state' and 'opponent_presence'; nothing to send first
+ *   3. from then on the server pushes 'game_state' whenever the game changes, and
  *      'opponent_presence' when the opponent connects or disconnects
- *   5. browser sends game actions (move, resign, draw offers, rematch)
- *   6. the access token runs out (checked on each message and by the heartbeat), or the user
- *      logs out → closed with TOKEN_EXPIRED: renew over HTTP, then connect again. After a
- *      logout only the other devices can renew; the browser that logged out goes to login.
+ *   4. browser sends game actions (move, resign, draw offers, rematch), all on this game
+ *   5. it ends when:
+ *        the game leaves server memory (rematch window over, rematch started, cancelled,
+ *        removed) → closed with GAME_ENDED, after the last 'game_state'. After a rematch the
+ *        browser connects to game.rematch.nextGameId
+ *        the access token runs out (checked on each message and by the heartbeat), or the user
+ *        logs out → closed with TOKEN_EXPIRED: renew over HTTP, then connect again. After a
+ *        logout only the other devices can renew; the browser that logged out goes to login.
  *
- * Reconnecting (page refresh, lost network) is the same as connecting the first time: wait
- * for 'authenticated', then enter_game; the browser receives the full current state. Clocks
- * keep running while a player is disconnected.
+ * Reconnecting (page refresh, lost network) is the same as connecting the first time; the
+ * browser receives the full current state. Clocks keep running while a player is disconnected.
  *
  * Message format: see protocol.ts.
  */
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { env } from '../config/env.js';
+import { GAME_ID_PATTERN } from '../game/game-id.js';
 import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
 import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { emitGameUpdated, onGameUpdated } from '../services/game-events.js';
+import { emitGameUpdated, onGameRemoved, onGameUpdated } from '../services/game-events.js';
 import * as gamesService from '../services/games.service.js';
 import {
   SESSION_PROBLEM_MESSAGES,
@@ -43,17 +52,12 @@ import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
 import { GameRooms, type Connection } from './game-rooms.js';
 import { MessageRateLimiter, type MessageLimits } from './message-rate-limiter.js';
-import {
-  CLOSE_CODES,
-  clientMessage,
-  type ClientMessage,
-  type GameActionMessage,
-  type ServerMessage,
-} from './protocol.js';
+import { CLOSE_CODES, clientMessage, type ClientMessage, type ServerMessage } from './protocol.js';
 
 const logger = rootLogger.child({ service: 'websocket' });
 
-export const WEBSOCKET_PATH = '/ws';
+/** Connections are opened at WEBSOCKET_PATH/<gameId>. */
+export const WEBSOCKET_PATH = '/ws/games';
 
 /** Messages are small JSON objects; anything bigger is refused (the connection is closed). */
 const MAX_MESSAGE_BYTES = 16 * 1024;
@@ -100,16 +104,29 @@ export function attachWebSocketServer(
 ): WebSocketServerHandle {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
 
+  // The game id read from the URL in verifyClient, handed to the 'connection' handler (`ws`
+  // passes the same request object to both). Weak, so a request that never connects is dropped.
+  const gameIdsOfAcceptedRequests = new WeakMap<IncomingMessage, string>();
+
   const wss = new WebSocketServer({
     server,
-    path: WEBSOCKET_PATH,
     maxPayload: MAX_MESSAGE_BYTES,
-    // CSRF for WebSockets: the browser sends the session cookie with ANY page's connection
-    // request, and CORS doesn't apply, so the page's origin is checked here.
     verifyClient: ({ req }, done) => {
-      const allowed = isAllowedOrigin(req.headers.origin, req.headers.host);
-      if (allowed) done(true);
-      else done(false, 403, 'Origin not allowed');
+      // CSRF for WebSockets: the browser sends the session cookie with ANY page's connection
+      // request, and CORS doesn't apply, so the page's origin is checked here.
+      if (!isAllowedOrigin(req.headers.origin, req.headers.host)) {
+        done(false, 403, 'Origin not allowed');
+        return;
+      }
+      // Only /ws/games/<gameId>. Whether the game exists is checked after the session (a 404
+      // here would tell anyone, logged in or not, which game ids exist).
+      const gameId = readGameIdFromUrl(req.url);
+      if (gameId === undefined) {
+        done(false, 404, 'Not found');
+        return;
+      }
+      gameIdsOfAcceptedRequests.set(req, gameId);
+      done(true);
     },
   });
   const connections = new Map<WebSocket, Connection>();
@@ -118,9 +135,17 @@ export function attachWebSocketServer(
   let connectionCount = 0;
 
   wss.on('connection', (socket, req) => {
+    const gameId = gameIdsOfAcceptedRequests.get(req);
+    gameIdsOfAcceptedRequests.delete(req);
+    // Can't happen: every request reaching here passed verifyClient, which stored its game id.
+    if (gameId === undefined) {
+      socket.terminate();
+      return;
+    }
     const connection: Connection = {
       id: `c${++connectionCount}`,
       socket,
+      gameId,
       isAlive: true,
       rateLimiter: new MessageRateLimiter(MESSAGE_LIMITS, Date.now()),
     };
@@ -143,14 +168,10 @@ export function attachWebSocketServer(
 
     socket.on('error', (error) => {
       // e.g. a message over MAX_MESSAGE_BYTES. `ws` closes the connection itself.
-      logger.warn('websocket error', {
-        conn: connection.id,
-        err: error,
-        ...(connection.player && getPlayerLogFields(connection.player)),
-      });
+      logger.warn('websocket error', { ...getConnectionLogFields(connection), err: error });
     });
 
-    void authenticate(connection, readSessionTokens(req.headers.cookie));
+    void connectToGame(connection, readSessionTokens(req.headers.cookie));
   });
 
   // ── Heartbeat ──────────────────────────────────────────────────────────────
@@ -190,6 +211,15 @@ export function attachWebSocketServer(
     if (game.status === 'finished') endRematchWindowIfPlayerLeft(game.gameId);
   });
 
+  // ── A game left server memory: its connections have nothing left to do ────
+  // The service emits this after the game's last update, so the pages see the final state
+  // (e.g. rematch.nextGameId) before the close.
+  const stopListeningToRemovals = onGameRemoved((gameId) => {
+    for (const connection of rooms.connectionsIn(gameId)) {
+      connection.socket.close(CLOSE_CODES.GAME_ENDED, 'Game ended');
+    }
+  });
+
   // ── Logout: the user's open connections must renew their session ──────────
   const stopListeningToSessions = onSessionEnded((userId) => {
     closeConnectionsOf(userId);
@@ -204,10 +234,7 @@ export function attachWebSocketServer(
   function closeConnectionsOf(userId: string): void {
     for (const connection of connections.values()) {
       if (connection.player?.playerId !== userId) continue;
-      logger.info('websocket closed: logged out', {
-        conn: connection.id,
-        ...getPlayerLogFields(connection.player),
-      });
+      logger.info('websocket closed: logged out', getConnectionLogFields(connection));
       connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, 'Logged out');
     }
   }
@@ -220,7 +247,7 @@ export function attachWebSocketServer(
     // First, before any other work: junk and unauthenticated messages count too.
     if (!allowMessage(connection)) return;
 
-    // The cookie is still being checked: clients must wait for 'authenticated'.
+    // The session and seat are still being checked: clients must wait for 'authenticated'.
     if (!connection.player) {
       send(connection, {
         type: 'error',
@@ -255,15 +282,15 @@ export function attachWebSocketServer(
     }
 
     try {
-      handleAuthenticatedMessage(connection, message.data);
+      runGameAction(connection.player.playerId, connection.gameId, message.data);
     } catch (error) {
       if (error instanceof AppError && error.isOperational) {
         send(connection, { type: 'error', code: error.code, message: error.message });
       } else {
         logger.error('unhandled websocket error', {
+          ...getConnectionLogFields(connection),
           err: error,
           type: message.data.type,
-          ...(connection.player && getPlayerLogFields(connection.player)),
         });
         send(connection, {
           type: 'error',
@@ -289,20 +316,18 @@ export function attachWebSocketServer(
         message: 'Too many messages: slow down',
       });
     } else if (decision === 'close') {
-      logger.warn('websocket closed: too many messages', {
-        conn: connection.id,
-        ...(connection.player && getPlayerLogFields(connection.player)),
-      });
+      logger.warn('websocket closed: too many messages', getConnectionLogFields(connection));
       connection.socket.close(CLOSE_CODES.TOO_MANY_REQUESTS, 'Too many messages');
     }
     return false;
   }
 
   /**
-   * The session cookies → the connection's player. With an expired access token the browser
-   * must renew it first (over HTTP: only that can hand out new cookies).
+   * Check the session cookies, the game and the seat; then put the connection in the game's
+   * room and send the current state. With an expired access token the browser must renew it
+   * first (over HTTP: only that can hand out new cookies).
    */
-  async function authenticate(connection: Connection, tokens: SessionTokens): Promise<void> {
+  async function connectToGame(connection: Connection, tokens: SessionTokens): Promise<void> {
     const session = await authenticatePlayer(tokens);
     // Closed during the check (the browser left, or too many messages): nothing to do.
     if (connection.socket.readyState !== WebSocket.OPEN) return;
@@ -313,9 +338,12 @@ export function attachWebSocketServer(
       return;
     }
 
+    const game = findSeat(connection, session.player.playerId);
+    if (!game) return; // closed with GAME_NOT_FOUND or NOT_A_PLAYER
+
     if (countConnectionsOf(session.player.playerId) >= env.WS_MAX_CONNECTIONS_PER_PLAYER) {
       logger.warn('websocket refused: too many connections', {
-        conn: connection.id,
+        ...getConnectionLogFields(connection),
         limit: env.WS_MAX_CONNECTIONS_PER_PLAYER,
         ...getPlayerLogFields(session.player),
       });
@@ -326,6 +354,31 @@ export function attachWebSocketServer(
     connection.player = session.player;
     connection.sessionExpiresAt = session.sessionExpiresAt;
     send(connection, { type: 'authenticated', player: buildPlayerView(session.player) });
+
+    const alreadySent = enterRoom(connection);
+    if (!alreadySent) sendGameState(connection, game);
+    send(connection, {
+      type: 'opponent_presence',
+      connected: isOpponentPresent(connection.gameId, session.player.playerId),
+    });
+  }
+
+  /**
+   * The connection's game, if this player has a seat in it. Otherwise the connection is closed
+   * (GAME_NOT_FOUND or NOT_A_PLAYER) and undefined is returned.
+   */
+  function findSeat(connection: Connection, playerId: string): Game | undefined {
+    try {
+      return gamesService.verifyPlayerInGame(connection.gameId, playerId).game;
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      if (error.code === 'NOT_A_PLAYER') {
+        connection.socket.close(CLOSE_CODES.NOT_A_PLAYER, 'Not a player in this game');
+      } else {
+        connection.socket.close(CLOSE_CODES.GAME_NOT_FOUND, 'Game not found');
+      }
+      return undefined;
+    }
   }
 
   /** The access token this connection was opened with has run out (GitHub issue #2). */
@@ -334,10 +387,7 @@ export function attachWebSocketServer(
   }
 
   function closeExpiredSession(connection: Connection): void {
-    logger.info('websocket closed: access expired', {
-      conn: connection.id,
-      ...(connection.player && getPlayerLogFields(connection.player)),
-    });
+    logger.info('websocket closed: access expired', getConnectionLogFields(connection));
     connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED);
   }
 
@@ -350,61 +400,40 @@ export function attachWebSocketServer(
     return count;
   }
 
-  function handleAuthenticatedMessage(connection: Connection, message: ClientMessage): void {
-    switch (message.type) {
-      case 'enter_game': {
-        // 404 GAME_NOT_FOUND / 403 NOT_A_PLAYER, thrown like the game actions' errors
-        // (handleMessage sends them to this connection).
-        const { game } = gamesService.verifyPlayerInGame(
-          message.gameId,
-          connection.player!.playerId,
-        );
-        const alreadySent = enterRoom(connection, game.gameId);
-        if (!alreadySent) sendGameState(connection, game);
-        send(connection, {
-          type: 'opponent_presence',
-          connected: isOpponentPresent(game.gameId, connection.player!.playerId),
-        });
-        return;
-      }
-
-      // Game actions. The service throws an AppError (GAME_NOT_FOUND, NOT_YOUR_TURN,
-      // ILLEGAL_MOVE, NO_DRAW_OFFER, DRAW_TOO_EARLY, …), which handleMessage turns into an
-      // 'error' message for this connection only. On success the service emits a game update,
-      // which reaches every connection in the game's room.
-      default: {
-        const game = runGameAction(connection.player!.playerId, message);
-        // A connection that acted without entering the game's room still gets the result.
-        if (connection.gameId !== message.gameId) sendGameState(connection, game);
-        return;
-      }
-    }
-  }
-
-  function runGameAction(playerId: string, message: GameActionMessage): Game {
+  /**
+   * A game action on the connection's game. The service throws an AppError (GAME_NOT_FOUND,
+   * NOT_YOUR_TURN, ILLEGAL_MOVE, NO_DRAW_OFFER, DRAW_TOO_EARLY, …), which handleMessage turns
+   * into an 'error' message for this connection only. On success the service emits a game
+   * update, which reaches every connection in the game's room (this one included).
+   */
+  function runGameAction(playerId: string, gameId: string, message: ClientMessage): void {
     switch (message.type) {
       case 'move': {
-        const { gameId, from, to, promotion } = message;
-        return gamesService.makeMove(gameId, playerId, {
-          from,
-          to,
-          ...(promotion && { promotion }),
-        });
+        const { from, to, promotion } = message;
+        gamesService.makeMove(gameId, playerId, { from, to, ...(promotion && { promotion }) });
+        return;
       }
       case 'resign':
-        return gamesService.resign(message.gameId, playerId);
+        gamesService.resign(gameId, playerId);
+        return;
       case 'offer_draw':
-        return gamesService.offerDraw(message.gameId, playerId);
+        gamesService.offerDraw(gameId, playerId);
+        return;
       case 'accept_draw':
-        return gamesService.acceptDraw(message.gameId, playerId);
+        gamesService.acceptDraw(gameId, playerId);
+        return;
       case 'decline_draw':
-        return gamesService.declineDraw(message.gameId, playerId);
+        gamesService.declineDraw(gameId, playerId);
+        return;
       case 'offer_rematch':
-        return gamesService.offerRematch(message.gameId, playerId);
+        gamesService.offerRematch(gameId, playerId);
+        return;
       case 'accept_rematch':
-        return gamesService.acceptRematch(message.gameId, playerId);
+        gamesService.acceptRematch(gameId, playerId);
+        return;
       case 'decline_rematch':
-        return gamesService.declineRematch(message.gameId, playerId);
+        gamesService.declineRematch(gameId, playerId);
+        return;
     }
   }
 
@@ -414,25 +443,23 @@ export function attachWebSocketServer(
   // (disconnected). A second tab or a quick refresh in another tab changes nothing.
 
   /**
-   * Put the connection in the game's room. Returns true if the room (this connection included)
+   * Put the connection in its game's room. Returns true if the room (this connection included)
    * was already sent the new game state (because a reconnect deadline changed).
    */
-  function enterRoom(connection: Connection, gameId: string): boolean {
-    if (connection.gameId === gameId) return false; // already there (e.g. enter_game twice)
-    leaveRoom(connection);
-
+  function enterRoom(connection: Connection): boolean {
+    const { gameId } = connection;
     const playerId = connection.player!.playerId;
     const wasPresent = rooms.hasPlayer(gameId, playerId);
-    rooms.enter(connection, gameId);
+    rooms.enter(connection);
     if (!wasPresent) tellOpponent(gameId, playerId, true);
     return syncPresenceAndTell(gameId);
   }
 
   function leaveRoom(connection: Connection): void {
-    const { gameId, player } = connection;
-    rooms.leave(connection);
-    if (gameId === undefined || !player) return;
-    if (!rooms.hasPlayer(gameId, player.playerId)) tellOpponent(gameId, player.playerId, false);
+    if (!rooms.leave(connection)) return; // never entered (refused while connecting)
+    const { gameId } = connection;
+    const playerId = connection.player!.playerId;
+    if (!rooms.hasPlayer(gameId, playerId)) tellOpponent(gameId, playerId, false);
     syncPresenceAndTell(gameId);
     endRematchWindowIfPlayerLeft(gameId);
   }
@@ -468,7 +495,7 @@ export function attachWebSocketServer(
    */
   function syncPresenceAndTell(gameId: string): boolean {
     const game = gamesService.findGame(gameId);
-    // No game: it was removed (e.g. an old waiting game).
+    // No game: it was removed (e.g. the rematch window just ended).
     if (!game || !syncPresenceOf(game)) return false;
     emitGameUpdated(game);
     return true;
@@ -499,12 +526,34 @@ export function attachWebSocketServer(
     close() {
       clearInterval(heartbeat);
       stopListening();
+      stopListeningToRemovals();
       stopListeningToSessions();
       for (const connection of connections.values()) {
         connection.socket.close(CLOSE_CODES.SERVER_SHUTDOWN, 'Server shutting down');
       }
       wss.close();
     },
+  };
+}
+
+/**
+ * The game id in a connection URL "/ws/games/<gameId>" (a query string is ignored), or
+ * undefined if the URL is anything else or the id is not well-formed.
+ */
+function readGameIdFromUrl(url: string | undefined): string | undefined {
+  const prefix = `${WEBSOCKET_PATH}/`;
+  const path = url?.split('?')[0];
+  if (!path?.startsWith(prefix)) return undefined;
+  const gameId = path.slice(prefix.length);
+  return GAME_ID_PATTERN.test(gameId) ? gameId : undefined;
+}
+
+/** What every log line about a connection carries: its id, its game and, once known, its player. */
+function getConnectionLogFields(connection: Connection) {
+  return {
+    conn: connection.id,
+    gameId: connection.gameId,
+    ...(connection.player && getPlayerLogFields(connection.player)),
   };
 }
 
