@@ -8,6 +8,7 @@
  */
 import { Router } from 'express';
 import { adminRoutes } from './admin.routes.js';
+import { appRoutes } from './app.routes.js';
 import { authRoutes } from './auth.routes.js';
 import { gamesRoutes } from './games.routes.js';
 import { healthRoutes } from './health.routes.js';
@@ -17,6 +18,7 @@ import { wsTicketsRoutes } from './ws-tickets.routes.js';
 export const router: Router = Router();
 
 router.use('/health', healthRoutes);
+router.use('/app', appRoutes); // the mobile apps: which versions are served
 router.use('/auth', authRoutes);
 router.use('/games', gamesRoutes);
 router.use('/me', meRoutes);

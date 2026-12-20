@@ -7,6 +7,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | Method + URL             | Session cookie     | Success                                            |
 | ------------------------ | ------------------ | -------------------------------------------------- |
 | `GET /health`            | —                  | `200 { status: "ok", uptimeSeconds }`              |
+| `GET /app/version`       | —                  | `200 { android: { minVersion, latestUrl } }`       |
 | `POST /auth/signup`      | — (sets it)        | `201 { user }`                                     |
 | `POST /auth/login`       | — (sets it)        | `200 { user }`                                     |
 | `POST /auth/refresh`     | a user (renews it) | `204`                                              |
@@ -150,3 +151,20 @@ different site from the API, where the API's cookies are never sent. So apps log
   API **without credentials** (no cookies). A POST/DELETE with the client header and no session
   cookie skips the origin check: CSRF needs the browser's cookies, and a custom header from
   another site must pass CORS first. With a cookie, the normal check applies.
+
+## Apps: minimum version
+
+GitHub issue #100. A breaking API change must never leave installed apps silently broken, so
+the server can refuse apps older than `MIN_ANDROID_VERSION` (the native `versionName`, for
+example `1.4.0`; not set = every version is served):
+
+- **Every app request** (`X-QuickChess-Client: android/<version>`) below the minimum →
+  `426 UPGRADE_REQUIRED` with `details: { minVersion, downloadUrl }`, before anything else
+  (also on login). The app shows an "Update the app" screen with the link. Versions are compared
+  number by number: `1.10.0` is newer than `1.9.0`; a suffix like `-debug` is ignored.
+- **WebSockets:** apps add `&client=android/<version>` to the URL (a socket request can't carry
+  custom headers); below the minimum the connection closes with **`4426`**, reason = the
+  minimum. A `client` value that isn't an app and version → HTTP 400 before the upgrade.
+- **`GET /app/version`** (public, never 426): `{ android: { minVersion, latestUrl } }`
+  (`minVersion` is `null` when not set), so the app can check before logging in.
+- **Websites** (no header) are never affected. `/health` is never 426.

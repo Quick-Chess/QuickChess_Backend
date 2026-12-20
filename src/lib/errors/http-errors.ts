@@ -80,6 +80,16 @@ export class ConflictError extends AppError {
 }
 
 /** 503 — the server can't take this on right now (e.g. at its live game limit); try later. */
+/** 426 — the app is too old for this API: update it (GitHub issue #100). */
+export class UpgradeRequiredError extends AppError {
+  constructor(details: { minVersion: string; downloadUrl: string }) {
+    super('This version of the app is too old. Please update it.', 426, {
+      code: 'UPGRADE_REQUIRED',
+      details,
+    });
+  }
+}
+
 /** 429 — too many requests of one kind in a short time; try again later. */
 export class TooManyRequestsError extends AppError {
   constructor(message = 'Too many requests', options: AppErrorOptions = {}) {

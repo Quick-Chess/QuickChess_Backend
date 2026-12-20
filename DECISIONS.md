@@ -1766,3 +1766,25 @@ A second review, done one item at a time.
   connect with a ticket, single use, wrong game and made-up tickets, app origin without a
   ticket, a bad ticket beside a good cookie, websites unchanged. Unit: the ticket service
   (expiry, wrong game burns the ticket, limits), the header parsers, `APP_ORIGINS`.
+
+## Step 63 — Minimum app version: 426 UPGRADE_REQUIRED and close code 4426 (GitHub issue #100, part of #98)
+
+- **Problem:** an installed app keeps its code until the user updates it. A breaking API change
+  (like #86's WebSocket URL) would leave old apps broken with confusing errors.
+- **`MIN_ANDROID_VERSION`** (optional, `x.y.z` = the native `versionName`): an app request
+  below it (`X-QuickChess-Client`, parsed since Step 62) → `426 UPGRADE_REQUIRED` with
+  `details: { minVersion, downloadUrl }` (`ANDROID_DOWNLOAD_URL`, default the latest GitHub
+  release APK). Checked by `checkAppVersion` right after CORS and CSRF, before any route, so it
+  also covers login. Not checked: `/app/version` and `/health`. Websites are never affected.
+- **WebSocket:** the version comes in the `client` query (a socket can't carry custom
+  headers). Too old → the socket is accepted, then closed with **4426** (reason: the minimum):
+  _why not refuse before the upgrade:_ browsers hide the HTTP status of a failed upgrade, so the
+  app couldn't tell "update" from "network error". A bad `client` value → HTTP 400.
+- **`GET /app/version`** (public): `{ android: { minVersion, latestUrl } }` for a check before login.
+- **Comparison:** number by number (`1.10.0` > `1.9.0`); a build suffix (`-debug`) is ignored.
+- **Order of operations** (production checklist): release the APK, then raise the minimum, then
+  deploy the breaking change.
+- **Tests:** HTTP below/equal/above (1.8.9, 1.9.0, 1.10.0, 2.0.0), login before auth, debug
+  suffix, websites, `/app/version`, `/health`; WebSocket 4426, equal/newer connect, bad
+  `client` → 400, websites; unit: `compareVersions`, `findRequiredUpgrade`, env parsing. The
+  tests run with `MIN_ANDROID_VERSION=1.9.0` (setup-env).

@@ -94,6 +94,21 @@ const envSchema = z.object({
     )
     .pipe(z.array(origin)),
 
+  // The oldest Android app version (its versionName, e.g. 1.4.0) the API still serves (GitHub
+  // issue #100). Older apps get 426 UPGRADE_REQUIRED and are asked to update. Not set: every
+  // version is served. Raise it only AFTER the new APK is released.
+  MIN_ANDROID_VERSION: z
+    .string()
+    .trim()
+    .regex(/^\d{1,5}\.\d{1,5}\.\d{1,5}$/, 'Must be a version like 1.4.0')
+    .optional(),
+  // Where an app that is too old downloads the current APK.
+  ANDROID_DOWNLOAD_URL: z
+    .url()
+    .default(
+      'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
+    ),
+
   // The database: exactly one of these two (checked below, in withDatabase).
   // true → the shared test database; false or unset → DATABASE_URL.
   USE_TEST_DATABASE: z

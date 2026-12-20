@@ -23,6 +23,10 @@ Things to verify on a production server. (The deployment itself is handled by th
       real users' data would end up in it. The server doesn't detect production by itself.
       After every deploy, check the startup log line `database connected`: it must say
       `"database":"DATABASE_URL"` and `"logs":"console and database"`.
+- [ ] **Breaking API change? Apps first** (GitHub issue #100): installed Android apps keep the
+      old code. Release the new APK first, then raise `MIN_ANDROID_VERSION` to its version (older
+      apps get `426 UPGRADE_REQUIRED` and an update screen), then deploy the change. Raising it
+      before the APK is out locks every app user out.
 - [ ] **`JWT_SECRET`**: a new random secret, not the one from your computer.
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).

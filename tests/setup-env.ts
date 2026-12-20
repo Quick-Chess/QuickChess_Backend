@@ -16,6 +16,8 @@ Object.assign(process.env, {
   WS_STRIKES_BEFORE_CLOSE: '3',
   WS_MAX_CONNECTIONS_PER_PLAYER: '10',
   CORS_ORIGINS: TEST_ORIGIN,
+  // 1.9.0, so the tests can check that 1.10.0 counts as newer (GitHub issue #100).
+  MIN_ANDROID_VERSION: '1.9.0',
   // Tests never touch a database: this one points at a closed local port, nothing can be
   // reached there. Accounts and saved games live in memory instead (setup-repositories.ts).
   DATABASE_URL: 'postgresql://tests@127.0.0.1:1/no-database-in-tests',

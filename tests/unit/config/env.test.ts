@@ -47,6 +47,8 @@ describe('parseEnv', () => {
       WS_MAX_CONNECTIONS_PER_PLAYER: 4,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
       APP_ORIGINS: ['https://localhost'],
+      ANDROID_DOWNLOAD_URL:
+        'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
       databaseUrl: DATABASE_URL,
       databaseTarget: 'configured',
     });
@@ -58,6 +60,12 @@ describe('parseEnv', () => {
       parseEnv({ ...VALID, APP_ORIGINS: 'https://localhost, http://localhost' }).APP_ORIGINS,
     ).toEqual(['https://localhost', 'http://localhost']);
     expect(parseError({ ...VALID, APP_ORIGINS: 'https://localhost/' })).toContain('APP_ORIGINS');
+  });
+
+  it('MIN_ANDROID_VERSION: optional; must look like 1.4.0 (GitHub issue #100)', () => {
+    expect(parseEnv({ ...VALID }).MIN_ANDROID_VERSION).toBeUndefined();
+    expect(parseEnv({ ...VALID, MIN_ANDROID_VERSION: '1.4.0' }).MIN_ANDROID_VERSION).toBe('1.4.0');
+    expect(parseError({ ...VALID, MIN_ANDROID_VERSION: '1.4' })).toContain('MIN_ANDROID_VERSION');
   });
 
   it.each(Object.keys(REQUIRED))('%s missing or blank → refuses to start, naming it', (key) => {
