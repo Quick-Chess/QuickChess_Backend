@@ -1,0 +1,110 @@
+# AGENTS.md — QuickChess backend
+
+Context for anyone changing this repository: new contributors and AI coding assistants (Claude Code, Copilot, Cursor, Codex and others). Read this first; it links to the full docs instead of repeating them. The file-by-file reference is [docs/codebase-map.md](docs/codebase-map.md).
+
+**Keep it current:** if a change makes anything here wrong (commands, folders, rules, flows), update this file in the same pull request.
+
+## What this is
+
+The game server of **QuickChess**: two people play a timed chess game in the browser through a shared link. No ratings, no matchmaking (yet).
+
+- **This repo:** Express 5 HTTP API + a WebSocket server on the same port, TypeScript (strict, ESM), PostgreSQL through Drizzle.
+- **Frontend:** [Quick-Chess/QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend) (React; its `src/api/types.ts` copies this repo's types by hand, see FE #39).
+- **Production:** API at `https://chess-api.kajalcyclestores.com` (Node on AWS EC2 behind nginx, Neon Postgres); frontend at `https://chess.kajalcyclestores.com`. Deployed by the maintainers from `main`.
+- **Live games are in memory.** A restart ends every game in progress (issues #4, #53–#55). Finished games are saved to the database.
+
+## Commands
+
+| Command                                 | What it does                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `npm ci`                                | Install (Node 22+)                                                             |
+| `npm run dev`                           | Start with reload (`tsx watch src/server.ts`) on `PORT` (3000)                 |
+| `npm run check`                         | Everything CI checks except the build: typecheck, lint, format check, tests    |
+| `npm test` / `npm test -- tests/unit/x` | Jest (ESM, `--experimental-vm-modules`); a path or `-t "name"` narrows it      |
+| `npm run build` / `npm start`           | Compile to `dist/` (`tsconfig.build.json`) / run it                            |
+| `npm run lint:fix` / `npm run format`   | Fix lint / format with Prettier                                                |
+| `npm run db:generate`                   | After editing `src/db/schema/`: generate a migration in `drizzle/` (commit it) |
+| `npm run db:migrate`                    | Apply migrations (your own Postgres only; never the shared test DB)            |
+| `npm run admin:create`                  | Create an admin login for the `/admin` dashboard                               |
+| `npm run db:cleanup-test`               | The nightly test-DB cleanup (run by a workflow, not by hand)                   |
+
+**Setup:** `cp .env.example .env`, keep `USE_TEST_DATABASE=true`, set `JWT_SECRET` (32+ random characters), `npm run dev`. The frontend dev server (port 5173) proxies `/api` and `/ws` here.
+
+## Architecture in one screen
+
+```
+src/server.ts      start: DB check → log saving → createApp → HTTP server → WebSocket on /ws → listen
+                   every 4 h: remove stale waiting games; SIGINT/SIGTERM: graceful shutdown (10 s max)
+src/app.ts         middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
+                   → json (100 kb) → routes → notFound → errorHandler
+routes/ → controllers/ → services/ → repositories/ → db/
+          (HTTP only,    (rules,       (SQL behind an interface;
+           zod parse)     no req/res)   swapped for in-memory fakes in tests)
+websocket/         live games: ws-server.ts (connect, auth, rooms, messages, heartbeat), protocol.ts
+game/              pure chess domain: types, chess-rules.ts (the ONLY chess.js user), clock maths, ids
+lib/               auth (JWT, cookies, passwords, origins), errors, logger, request context
+config/env.ts      the ONLY place that reads process.env (zod-validated, fails fast at start)
+public/admin/      static admin dashboard (logs, live stats), served at /admin
+drizzle/           generated SQL migrations (never edit an applied one)
+tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, real WebSocket clients)
+```
+
+**HTTP routes:** `/health`, `/health/ready` · `/auth/signup|login|refresh|logout` · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/admin/login|logout|logs|logs/summary|live` + the static dashboard. Details: [docs/api.md](docs/api.md).
+
+## Key flows
+
+- **Session:** httpOnly cookies `qc_access` (15 min JWT, checked without the DB) and `qc_refresh` (7 days, one `refresh_tokens` row per device, rotated on every renewal). An expired access token → `401 TOKEN_EXPIRED` → the frontend calls `POST /auth/refresh` and retries. Logout deletes this device's row and closes the user's WebSockets with `4409`. Admins use a separate cookie and token (8 h) with a DB lookup.
+- **Game lifecycle** (`services/games.service.ts`, all state in module-level `Map`s): `POST /games` creates a **waiting** game (creator's color) → the opponent `POST /games/:id/join` → **active** (white must move within 60 s) → moves, draw offers, resign, clocks (10+0), disconnects (60 s to come back) → **finished**. The result is saved in the background (`game-records.service.ts`); the game stays in memory for a 60 s **rematch window**, then `closeFinishedGame` removes it. Accepting a rematch creates a new game with colors swapped (`rematch.nextGameId`).
+- **Timers:** one timer per game for its earliest deadline (first move, clock, disconnect, creator away); expired deadlines are also checked lazily on every action (`endGameIfTimeIsUp`).
+- **WebSocket** ([docs/websocket.md](docs/websocket.md)): connect to `/ws` (Origin checked) → cookie checked → `authenticated` → `enter_game {gameId}` → `game_state` (full state, per player) + `opponent_presence` → actions (`move`, `resign`, `offer_draw`/`accept_draw`/`decline_draw`, `offer_rematch`/`accept_rematch`/`decline_rematch`). Services emit `game-updated` (`services/game-events.ts`); the WebSocket layer pushes the new state to the game's room. Close codes: `1001` shutdown, `4401` auth failed, `4409` renew the session (token expired or logged out), `4429` too many messages/connections. Limits are in `.env` (`WS_*`).
+- **Planned change:** issue #85 (#86) replaces `enter_game` with `/ws/games/<id>` and closes with `4000` when the game ends. Check its status before changing the socket flow.
+
+## Rules
+
+- **Layers:** controllers handle HTTP only and validate input with zod (`src/validators/`); services hold the rules and never touch `req`/`res`; repositories hold SQL behind an interface with a `setXRepository` for tests.
+- **Errors:** throw the classes in `src/lib/errors` (`ValidationError`, `NotFoundError`, `ConflictError`…) with a stable `UPPER_SNAKE` `code`. The error handler builds `{ error: { code, message, details?, requestId } }` and never sends internal messages. A new code goes into [docs/errors-and-logs.md](docs/errors-and-logs.md) and, if users can see it, the frontend's message map.
+- **Config:** read env vars only through `src/config/env.ts` (the admin script is the one exception); every new variable goes in `.env.example` (with a comment) and the README table.
+- **chess.js** only in `src/game/chess-rules.ts`. Clock maths in `src/game/clock.ts` is pure (`now` is passed in).
+- **What browsers see:** build views explicitly (`buildGameView`, `buildPlayerView`): no user ids, emails or internal fields leak.
+- **Database:** edit `src/db/schema/`, `npm run db:generate`, commit the migration. Never edit an applied migration. Names are snake_case in SQL (Drizzle `casing`).
+- **TypeScript strict:** no `any`; avoid `as` where a real type works; ESM imports end in `.js`.
+- **Comments and docs:** plain English, explaining _why_. Reference issues as `(GitHub issue #N)`. Update `docs/`, the README and `.env.example` in the same PR; record design choices as a new step at the end of [DECISIONS.md](DECISIONS.md) (check the last step number on `main` first: two open PRs can pick the same one).
+- **Secrets:** never commit `.env`, keys or connection strings. The only committed login is the public test database's (`src/db/test_db.config.ts`), on purpose.
+
+## Tests
+
+- Jest with ts-jest (ESM). `tests/setup-env.ts` sets the env; `tests/setup-repositories.ts` installs the in-memory repositories (`tests/support/memory-repositories.ts`) before every test: **tests never use a real database or network** beyond localhost sockets.
+- HTTP: `tests/support/request.ts` (supertest with an allowed `Origin`), `tests/support/players.ts` (`createTestPlayer`). WebSocket: `tests/integration/websocket/ws.test.ts` starts a real server on a random port; helpers `connect`, `authenticatedClient`, `createGame`, `playingPair`.
+- Time: fake timers or `jest.spyOn(Date, 'now')`; never real waits.
+- Every change needs tests; a bug fix starts with a failing test. Don't remove a test without a replacement.
+
+## Gotchas
+
+- **The shared test database is public** (anyone can read it): fake data only, data older than 7 days is deleted nightly, logs are never saved there, contributors can't migrate it ([docs/test-database.md](docs/test-database.md)).
+- Database choice: exactly one of `USE_TEST_DATABASE=true` or `DATABASE_URL`; both or neither stops the server.
+- `GET /games/:id` is public (anyone with the link sees the game).
+- Waiting-game removals (cancel, creator away, the 4-hour cleanup) emit no event today (#86 adds one).
+- A finished game whose id is already saved is stored under a new id (#89).
+- Windows: `tsx watch` can outlive its terminal and keep port 3000 busy; find the PID before starting another server.
+
+## Workflow
+
+1. Work starts from an **issue** (labels: one kind — `Bug`, `Enhancement`, `FeatureRequest`, `TechDebt`, `Documentation` — plus `module: …`). Priority, size and severity are board fields ([project board](https://github.com/orgs/Quick-Chess/projects/3)), not labels.
+2. Branch `<type>/<issue>-<short-name>` from the latest `main` (`feat/`, `fix/`, `test/`, `docs/`, `ci/`, `chore/`).
+3. Open a PR whose description says `Closes #N`. Assign the issue to yourself and set its Status to **In Code Review**.
+4. Add the **`READY_FOR_REVIEW`** label: nothing runs before it. Then the 9 required checks run: Ready for review, Linked issue, Issue assigned to PR author, Issue status: In Code Review, Type check, Lint, Formatting, Unit tests, Production build. After assigning or moving the issue, **re-run** the failed check.
+5. A code reviewer approves (your own approval doesn't count; new commits dismiss approvals); the **author** squash-merges.
+
+Full process: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Where to read more
+
+| Need                                     | Read                                                         |
+| ---------------------------------------- | ------------------------------------------------------------ |
+| Every file and what it exports           | [docs/codebase-map.md](docs/codebase-map.md)                 |
+| HTTP endpoints, cookies, the game object | [docs/api.md](docs/api.md)                                   |
+| WebSocket messages, endings, close codes | [docs/websocket.md](docs/websocket.md)                       |
+| Error codes and logging                  | [docs/errors-and-logs.md](docs/errors-and-logs.md)           |
+| Folder map, database, adding an endpoint | [docs/architecture.md](docs/architecture.md)                 |
+| Production server setup                  | [docs/production-checklist.md](docs/production-checklist.md) |
+| Why something is built the way it is     | [DECISIONS.md](DECISIONS.md) (numbered steps, newest last)   |
