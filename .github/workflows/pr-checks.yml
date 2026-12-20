@@ -1,4 +1,4 @@
-# Pull request checks: ONE workflow, one run per change, nine checks. Every one of them is a
+# Pull request checks: ONE workflow, one run per change, ten checks. Every one of them is a
 # required status check on main (the ruleset lists them by name), so any failure blocks merging.
 #
 #   Ready for review           Fails at once (no checkout, no install) until the pull request has
@@ -8,10 +8,14 @@
 #   Issue status: In Code Review  That issue is "In Code Review" on the board (skipped for forks).
 #   Type check · Lint · Formatting · Unit tests · Production build
 #                              In parallel, once the label is on.
+#   End-to-end                 The Playwright suite (QuickChess_E2E, GitHub issue #112) with
+#                              this pull request's backend and the frontend's main: two players in
+#                              Chromium and Firefox, a full game, Past games. Report in the
+#                              run's artifacts.
 #
 # Why a failing gate instead of not running at all: GitHub counts a SKIPPED required check as
 # passed. If every job were skipped without the label, an unlabelled pull request could be merged
-# with nothing checked. Here the gate fails, and the other eight are skipped only because the gate
+# with nothing checked. Here the gate fails, and the other nine are skipped only because the gate
 # failed, so the pull request stays blocked until the label is added and everything passes.
 #
 # Runs again on new commits, label changes and description edits. Assigning the issue or moving
@@ -207,3 +211,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+
+  # The end-to-end suite, from its own repository (reusable workflow): this pull request's
+  # backend, the frontend and the tests on main. Needs the organization secrets
+  # E2E_WHITE_PASSWORD / E2E_BLACK_PASSWORD (QuickChess_E2E docs/test-accounts.md).
+  e2e:
+    name: End-to-end
+    needs: ready
+    uses: Quick-Chess/QuickChess_E2E/.github/workflows/e2e.yml@main
+    with:
+      backend-ref: ${{ github.event.pull_request.head.sha }}
+    secrets: inherit
