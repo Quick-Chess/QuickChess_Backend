@@ -1819,3 +1819,14 @@ A second review, done one item at a time.
   online union, totals, cache, failures, trends steps/offset/previous/heatmap/averaging,
   snapshots and pruning, client kinds) and HTTP (login, shape, no personal data, Home Screen
   counting, 429, ranges and validation). The SQL was checked read-only on the test database.
+
+## Step 65 — Dependency overrides for the Dependabot alerts (GitHub issue #108, part of #78)
+
+- **npm `overrides`** for six alerts in development tools that no upstream release has fixed
+  yet: `glob` ^14.0.6 (jest 30.5.2 wants 13), `minimatch` ^11.0.10 (eslint, jest, test-exclude
+  8 wants 10), and esbuild ^0.25.0 for `@esbuild-kit/core-utils` only (drizzle-kit 0.31.11 still
+  ships it with esbuild 0.18; the dev-server issue it fixes). Nothing here runs in production.
+- **Checked on the new majors:** lint, typecheck, all tests, coverage (test-exclude and glob),
+  the build and `drizzle-kit generate`. `npm audit`: 0 vulnerabilities.
+- **Remove each override** once jest, test-exclude and drizzle-kit require the fixed versions
+  themselves (`npm ls glob minimatch esbuild`); a stale override can hide a later conflict.
