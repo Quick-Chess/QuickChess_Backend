@@ -1726,3 +1726,43 @@ A second review, done one item at a time.
   the 4-hour cleanup (only the removed game), the rematch window, `closeFinishedGame` and a
   rematch, always after the last update, and not for games that stay in memory; `GameRooms`
   (own room per game, second tab, leaving without entering or twice reports false).
+
+## Step 62 — Token login for the mobile apps, and WebSocket tickets (GitHub issue #99, part of #98)
+
+- **Problem:** the Android app (frontend #70) bundles the web build and runs it on
+  `https://localhost`. That page is a different site from the API, so the API's cookies
+  (`SameSite=Lax`) are never sent, and a third-party cookie would be blocked anyway. The app
+  needs a login that works without cookies, for HTTP and the WebSocket.
+- **Apps say who they are:** `X-QuickChess-Client: android/<version>`. With it, signup, login
+  and refresh answer with `{ tokens: { accessToken, refreshToken, accessTokenExpiresAt } }` and
+  set no cookie; refresh and logout take `{ refreshToken }` in the body. Same JWTs, same
+  `refresh_tokens` rows and rotation as the website: one login system, two ways to carry it.
+  The version is parsed now so that #100 (minimum app version) can use it.
+- **Bearer auth in `requirePlayer`:** `Authorization: Bearer <access token>`. Without a refresh
+  cookie to tell "expired" from "fake", `checkAccessToken` asks jose why (`JWTExpired` is only
+  raised after the signature checked out): expired → `401 TOKEN_EXPIRED` (renew), anything else
+  → `401 INVALID_TOKEN`. A cookie and a bearer token together → `400 MULTIPLE_CREDENTIALS`:
+  no real client sends both, and picking one would hide a bug.
+- **CORS:** `APP_ORIGINS` (default `https://localhost`, so production needs no change) is
+  allowed **without credentials**: the app can never make the browser attach cookies. The
+  website keeps `credentials: true`. _Why a separate list:_ putting `https://localhost` in
+  `CORS_ORIGINS` would let any local web server on a player's machine use their cookie session.
+- **CSRF:** a POST/DELETE with the client header and **no** session cookie skips the origin
+  check. CSRF abuses the cookies a browser attaches on its own; without cookies there is nothing
+  to abuse, and a custom header from another site needs a CORS preflight first. With a cookie,
+  the origin check applies as before (tested: the header alone doesn't lift it).
+- **WebSocket tickets** instead of a token in the URL (a URL ends up in proxy and access logs,
+  and the access token lives 15 minutes): `POST /ws-tickets { gameId }` → a random 128-bit
+  ticket for that player and game, single-use, 30 s, in memory (a restart forgets them; the app
+  asks again). Then `/ws/games/<id>?ticket=`. A ticket replaces the cookie; a bad one → `4401`.
+  The connection keeps the access token's expiry from when the ticket was issued, so it closes
+  with `4409` at the same time a cookie connection would. Limits per player: 20 unused tickets,
+  30 requests a minute (`429 RATE_LIMITED`, new `TooManyRequestsError`). The app origin
+  without a ticket is refused before the upgrade (HTTP 403), even with a cookie.
+- **Tests:** HTTP (`tests/integration/http/app-clients.test.ts`): token signup/login/refresh/
+  logout with no cookies, rotation, bad client header, bearer valid/expired/fake/malformed,
+  both credentials, CSRF with and without cookies, CORS preflights for app/site/other origins,
+  tickets (shape, 30 s, 401/403/404/400, 429). WebSocket (`ws-tickets.test.ts`, real server):
+  connect with a ticket, single use, wrong game and made-up tickets, app origin without a
+  ticket, a bad ticket beside a good cookie, websites unchanged. Unit: the ticket service
+  (expiry, wrong game burns the ticket, limits), the header parsers, `APP_ORIGINS`.

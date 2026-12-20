@@ -55,3 +55,14 @@ export const loginSchema = z.object({
     .refine((v) => isEmail(v) || USERNAME.test(v), 'Enter a valid username or email'),
   password: password.min(1, 'Enter your password'),
 });
+
+/**
+ * The apps' refresh token, sent in the body (GitHub issue #99): they have no cookies. A JWT:
+ * three base64url parts. Its signature and expiry are checked by the service.
+ */
+export const appRefreshSchema = z.object({
+  refreshToken: z
+    .string()
+    .max(2000, 'Refresh token is too long')
+    .regex(/^[\w-]+\.[\w-]+\.[\w-]+$/, 'Must be a refresh token'),
+});

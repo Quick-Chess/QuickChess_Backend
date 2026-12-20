@@ -22,6 +22,14 @@ export function isAllowedOrigin(origin: string | undefined, host: string | undef
   return env.CORS_ORIGINS.includes(origin);
 }
 
+/**
+ * The mobile apps' pages (APP_ORIGINS, GitHub issue #99). They use tokens, never cookies: CORS
+ * lets them call the API without credentials, and the WebSocket accepts them only with a ticket.
+ */
+export function isAppOrigin(origin: string | undefined): boolean {
+  return origin !== undefined && env.APP_ORIGINS.includes(origin);
+}
+
 /** "https://chess.example.com" → "chess.example.com" (undefined if not a URL, e.g. "null"). */
 function getHostOf(origin: string): string | undefined {
   try {

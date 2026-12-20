@@ -12,6 +12,7 @@ import { authRoutes } from './auth.routes.js';
 import { gamesRoutes } from './games.routes.js';
 import { healthRoutes } from './health.routes.js';
 import { meRoutes } from './me.routes.js';
+import { wsTicketsRoutes } from './ws-tickets.routes.js';
 
 export const router: Router = Router();
 
@@ -19,4 +20,5 @@ router.use('/health', healthRoutes);
 router.use('/auth', authRoutes);
 router.use('/games', gamesRoutes);
 router.use('/me', meRoutes);
+router.use('/ws-tickets', wsTicketsRoutes); // the apps' WebSocket tickets
 router.use('/admin', adminRoutes); // the admin dashboard

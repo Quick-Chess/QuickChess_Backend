@@ -80,6 +80,13 @@ export class ConflictError extends AppError {
 }
 
 /** 503 — the server can't take this on right now (e.g. at its live game limit); try later. */
+/** 429 — too many requests of one kind in a short time; try again later. */
+export class TooManyRequestsError extends AppError {
+  constructor(message = 'Too many requests', options: AppErrorOptions = {}) {
+    super(message, 429, { code: 'RATE_LIMITED', ...options });
+  }
+}
+
 export class ServiceUnavailableError extends AppError {
   constructor(message = 'Service unavailable', options: AppErrorOptions = {}) {
     super(message, 503, { code: 'SERVICE_UNAVAILABLE', ...options });

@@ -6,7 +6,7 @@
  */
 import type { Player } from '../game/types.js';
 import type { SessionTokens } from '../lib/auth/session-cookies.js';
-import { readAccessToken } from '../lib/auth/tokens.js';
+import { checkAccessToken, readAccessToken } from '../lib/auth/tokens.js';
 import type { PlayerLogFields } from '../lib/request-context/index.js';
 
 /** Why there is no player. The values are the HTTP error codes. */
@@ -43,6 +43,23 @@ export async function authenticatePlayer(
   }
 
   return { problem: tokens.refresh ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN' };
+}
+
+/**
+ * The player an app's bearer access token belongs to (GitHub issue #99), or why there is none:
+ *   expired → TOKEN_EXPIRED: renew (POST /auth/refresh with the refresh token), then try again
+ *   fake    → INVALID_TOKEN: log in
+ */
+export async function authenticateBearer(
+  accessToken: string,
+): Promise<{ player: Player; sessionExpiresAt: number } | { problem: SessionProblem }> {
+  const result = await checkAccessToken(accessToken);
+  if (result === 'expired') return { problem: 'TOKEN_EXPIRED' };
+  if (result === 'invalid') return { problem: 'INVALID_TOKEN' };
+  return {
+    player: { playerId: result.userId, name: result.username },
+    sessionExpiresAt: result.expiresAt,
+  };
 }
 
 /** Who this player is, for log entries. */

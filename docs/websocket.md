@@ -12,6 +12,11 @@ JSON object with a `type`.
    `opponent_presence`, with no message from you. Otherwise it closes the connection: `4401` (no
    cookie, or a bad one), `4409` (access token expired: renew, then connect again), `4404` (no
    such game), `4403` (not your game). Wait for `authenticated` before sending anything.
+   **Apps** (GitHub issue #99) have no cookies: they connect to
+   `/ws/games/<gameId>?ticket=<ticket>` with a single-use ticket from `POST /ws-tickets`
+   ([api.md](api.md#apps-token-login)). A ticket replaces the cookie; an unknown, used, expired
+   or other game's ticket closes with `4401` (ask for a new one). The app's origin
+   (`https://localhost`) without a ticket is refused before the upgrade (HTTP 403).
 2. From then on the server pushes `game_state` whenever the game changes (the opponent joined, a
    move was played, a draw was offered, the game ended), and `opponent_presence` when the
    opponent connects or disconnects.

@@ -184,20 +184,21 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 - **The WebSocket limits (`WS_*`) are optional.** Unset, the defaults in the table are used; a value that is set must be valid.
 - **Never commit `.env`.** It's in `.gitignore`; `.env.example` holds placeholders only.
 
-| Variable                        | Example (local)          | Production                           | What it does                                                                                       |
-| ------------------------------- | ------------------------ | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `PORT`                          | `3000`                   | `3000`                               | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                 |
-| `MAX_LIVE_GAMES`                | `5`                      | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
-| `WS_MESSAGES_PER_SECOND`        | not set (default `10`)   | not set (default `10`)               | Optional. WebSocket messages a connection may send per second, after its burst                     |
-| `WS_MESSAGE_BURST`              | not set (default `20`)   | not set (default `20`)               | Optional. Messages a connection may send at once before the per-second rate applies                |
-| `WS_STRIKES_BEFORE_CLOSE`       | not set (default `3`)    | not set (default `3`)                | Optional. `RATE_LIMITED` warnings within a minute that close the connection (`4429`)               |
-| `WS_MAX_CONNECTIONS_PER_PLAYER` | not set (default `10`)   | not set (default `10`)               | Optional. Open WebSocket connections per player (one per game tab). One more is closed with `4429` |
-| `CORS_ORIGINS`                  | `http://localhost:5173`  | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted               |
-| `USE_TEST_DATABASE`             | `true`                   | **never set**                        | `true`: use the shared, public test database (no logs saved in it, small connection pool)          |
-| `DATABASE_URL`                  | not set (or your own DB) | Neon production                      | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`      |
-| `JWT_SECRET`                    | 64 random hex characters | a different random value             | Signs login tokens. At least 32 characters                                                         |
-| `ACCESS_TOKEN_TTL`              | `15m`                    | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                            |
-| `REFRESH_TOKEN_TTL`             | `7d`                     | `7d`                                 | How long a user can stay away before being logged out                                              |
+| Variable                        | Example (local)                       | Production                           | What it does                                                                                       |
+| ------------------------------- | ------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `PORT`                          | `3000`                                | `3000`                               | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                 |
+| `MAX_LIVE_GAMES`                | `5`                                   | sized to the server                  | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES` |
+| `WS_MESSAGES_PER_SECOND`        | not set (default `10`)                | not set (default `10`)               | Optional. WebSocket messages a connection may send per second, after its burst                     |
+| `WS_MESSAGE_BURST`              | not set (default `20`)                | not set (default `20`)               | Optional. Messages a connection may send at once before the per-second rate applies                |
+| `WS_STRIKES_BEFORE_CLOSE`       | not set (default `3`)                 | not set (default `3`)                | Optional. `RATE_LIMITED` warnings within a minute that close the connection (`4429`)               |
+| `WS_MAX_CONNECTIONS_PER_PLAYER` | not set (default `10`)                | not set (default `10`)               | Optional. Open WebSocket connections per player (one per game tab). One more is closed with `4429` |
+| `CORS_ORIGINS`                  | `http://localhost:5173`               | `https://chess.kajalcyclestores.com` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted               |
+| `APP_ORIGINS`                   | not set (default `https://localhost`) | not set                              | Optional. The mobile apps' page origins: token login and WebSocket tickets only, never cookies     |
+| `USE_TEST_DATABASE`             | `true`                                | **never set**                        | `true`: use the shared, public test database (no logs saved in it, small connection pool)          |
+| `DATABASE_URL`                  | not set (or your own DB)              | Neon production                      | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`      |
+| `JWT_SECRET`                    | 64 random hex characters              | a different random value             | Signs login tokens. At least 32 characters                                                         |
+| `ACCESS_TOKEN_TTL`              | `15m`                                 | `15m`                                | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                            |
+| `REFRESH_TOKEN_TTL`             | `7d`                                  | `7d`                                 | How long a user can stay away before being logged out                                              |
 
 **Optional:**
 
