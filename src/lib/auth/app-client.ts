@@ -38,6 +38,29 @@ export function readAppClient(value: string | string[] | undefined | null): AppC
   return { platform: match[1] as AppPlatform, version: match[2]! };
 }
 
+/**
+ * The Home Screen app (the website installed from the browser, frontend #68) says so with this
+ * header, value "home-screen"; the Insights page counts it apart from the website (#106).
+ */
+export const SURFACE_HEADER = 'x-quickchess-surface';
+
+/**
+ * Which client a request comes from, for the Insights numbers (#106). Never throws: a bad client
+ * header is refused elsewhere, here it just counts as the website.
+ */
+export function readClientKind(headers: Record<string, string | string[] | undefined>): {
+  client: 'website' | 'home-screen' | 'android';
+  androidVersion?: string;
+} {
+  try {
+    const app = readAppClient(headers[CLIENT_HEADER]);
+    if (app) return { client: 'android', androidVersion: app.version };
+  } catch {
+    // counted as the website
+  }
+  return { client: headers[SURFACE_HEADER] === 'home-screen' ? 'home-screen' : 'website' };
+}
+
 /** The token in "Authorization: Bearer <token>"; undefined without one. */
 export function readBearerToken(header: string | undefined): string | undefined {
   if (!header) return undefined;

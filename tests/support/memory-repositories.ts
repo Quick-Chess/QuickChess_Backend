@@ -17,6 +17,12 @@ import type {
 } from '../../src/db/schema/index.js';
 import type { AdminUsersRepository } from '../../src/repositories/admin-users.repository.js';
 import type { GamesRepository, ResultFilter } from '../../src/repositories/games.repository.js';
+import {
+  BUCKET_SECONDS,
+  type ActivityBucket,
+  type InsightTotals,
+  type InsightsRepository,
+} from '../../src/repositories/insights.repository.js';
 import type { RefreshTokenKey } from '../../src/lib/auth/tokens.js';
 import type { RefreshTokensRepository } from '../../src/repositories/refresh-tokens.repository.js';
 import {
@@ -179,3 +185,98 @@ export function savedGames(): readonly { game: NewGameRow; moves: NewMoveRow[] }
 export function clearSavedGames(): void {
   saved.length = 0;
 }
+
+// ── Insights (GitHub issue #106) ─────────────────────────────────────────────
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+}
+
+function seatsOf(game: GameRow): string[] {
+  return [game.whiteUserId, game.blackUserId].filter((id): id is string => id !== null);
+}
+
+/** The same numbers as the Postgres queries, over the in-memory accounts and saved games. */
+export const memoryInsightsRepository: InsightsRepository = {
+  async getTotals(now) {
+    const since = (days: number) => new Date(now.getTime() - days * DAY_MS);
+    const users = [...accounts.values()];
+    const games = saved.map(({ game }) => toRow(game));
+    const inLast = (days: number) => games.filter((g) => g.startedAt >= since(days));
+    const players = (list: GameRow[]) => new Set(list.flatMap(seatsOf));
+    const month = inLast(30);
+    const played = month.filter((g) => g.moveCount > 0);
+    const minutes = played.map((g) => (g.endedAt.getTime() - g.startedAt.getTime()) / 60_000);
+    const endReasons30d: InsightTotals['endReasons30d'] = {};
+    for (const g of month) endReasons30d[g.endReason] = (endReasons30d[g.endReason] ?? 0) + 1;
+    const before = games.filter((g) => g.startedAt < since(7));
+    const returning = [...players(inLast(7))].filter((id) =>
+      before.some((g) => seatsOf(g).includes(id)),
+    );
+    const average = (values: number[]) => values.reduce((s, v) => s + v, 0) / values.length;
+    return {
+      accounts: {
+        total: users.length,
+        new24h: users.filter((u) => u.createdAt >= since(1)).length,
+        new7d: users.filter((u) => u.createdAt >= since(7)).length,
+        new30d: users.filter((u) => u.createdAt >= since(30)).length,
+      },
+      games: { last24h: inLast(1).length, last7d: inLast(7).length, last30d: month.length },
+      activePlayers: {
+        last24h: players(inLast(1)).size,
+        last7d: players(inLast(7)).size,
+        last30d: players(month).size,
+      },
+      returningPlayers7d: returning.length,
+      results30d: {
+        white: month.filter((g) => g.winner === 'white').length,
+        black: month.filter((g) => g.winner === 'black').length,
+        draw: month.filter((g) => g.winner === null).length,
+      },
+      endReasons30d,
+      length30d:
+        played.length === 0
+          ? null
+          : {
+              averageMoves: average(played.map((g) => g.moveCount)),
+              medianMoves: median(played.map((g) => g.moveCount)),
+              averageMinutes: average(minutes),
+              medianMinutes: median(minutes),
+            },
+      rematches30d: month.filter((g) => g.rematchOf !== null).length,
+    };
+  },
+
+  async getActivity(from, bucket, utcOffsetMinutes) {
+    const step = BUCKET_SECONDS[bucket];
+    const offset = utcOffsetMinutes * 60;
+    const startOf = (date: Date) =>
+      Math.floor((date.getTime() / 1000 + offset) / step) * step - offset;
+    const byStart = new Map<number, ActivityBucket & { players: Set<string> }>();
+    const at = (start: number) => {
+      let entry = byStart.get(start);
+      if (!entry) {
+        entry = { start, games: 0, signups: 0, activePlayers: 0, players: new Set() };
+        byStart.set(start, entry);
+      }
+      return entry;
+    };
+    for (const { game } of saved) {
+      const row = toRow(game);
+      if (row.startedAt < from) continue;
+      const entry = at(startOf(row.startedAt));
+      entry.games++;
+      for (const id of seatsOf(row)) entry.players.add(id);
+    }
+    for (const user of accounts.values()) {
+      if (user.createdAt >= from) at(startOf(user.createdAt)).signups++;
+    }
+    return [...byStart.values()]
+      .map(({ players, ...entry }) => ({ ...entry, activePlayers: players.size }))
+      .sort((a, b) => a.start - b.start);
+  },
+};

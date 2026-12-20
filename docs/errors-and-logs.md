@@ -40,32 +40,32 @@ real message is **never** sent to the client; it is logged with its stack trace.
 
 ## Codes used so far
 
-| Status | Code                   | When                                                                         |
-| ------ | ---------------------- | ---------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                    |
-| 400    | `INVALID_JSON`         | Body is not valid JSON                                                       |
-| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                         |
-| 400    | `BAD_CLIENT`           | App header `X-QuickChess-Client` isn't a known app and version               |
-| 400    | `BAD_AUTHORIZATION`    | `Authorization` header isn't `Bearer <token>`                                |
-| 400    | `MULTIPLE_CREDENTIALS` | Both a session cookie and a bearer token                                     |
-| 401    | `MISSING_TOKEN`        | No session cookie (not logged in)                                            |
-| 401    | `INVALID_TOKEN`        | Token unknown, expired or fake                                               |
-| 401    | `TOKEN_EXPIRED`        | Access token expired: `POST /auth/refresh`, then try again                   |
-| 401    | `INVALID_CREDENTIALS`  | Login: wrong username/email or password                                      |
-| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                             |
-| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)              |
-| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                               |
-| 404    | `GAME_NOT_FOUND`       | No game with this id (or it was removed)                                     |
-| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                               |
-| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                                            |
-| 409    | `GAME_FULL`            | Joining a game that already has two players                                  |
-| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                 |
-| 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }` |
-| 429    | `RATE_LIMITED`         | Too many WebSocket tickets (`POST /ws-tickets`)                              |
-| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                             |
-| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                            |
-| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                               |
-| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                |
+| Status | Code                   | When                                                                          |
+| ------ | ---------------------- | ----------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                     |
+| 400    | `INVALID_JSON`         | Body is not valid JSON                                                        |
+| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                          |
+| 400    | `BAD_CLIENT`           | App header `X-QuickChess-Client` isn't a known app and version                |
+| 400    | `BAD_AUTHORIZATION`    | `Authorization` header isn't `Bearer <token>`                                 |
+| 400    | `MULTIPLE_CREDENTIALS` | Both a session cookie and a bearer token                                      |
+| 401    | `MISSING_TOKEN`        | No session cookie (not logged in)                                             |
+| 401    | `INVALID_TOKEN`        | Token unknown, expired or fake                                                |
+| 401    | `TOKEN_EXPIRED`        | Access token expired: `POST /auth/refresh`, then try again                    |
+| 401    | `INVALID_CREDENTIALS`  | Login: wrong username/email or password                                       |
+| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                              |
+| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)               |
+| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                                |
+| 404    | `GAME_NOT_FOUND`       | No game with this id (or it was removed)                                      |
+| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                                |
+| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                                             |
+| 409    | `GAME_FULL`            | Joining a game that already has two players                                   |
+| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                  |
+| 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`  |
+| 429    | `RATE_LIMITED`         | Too many WebSocket tickets (`POST /ws-tickets`) or Insights requests (30/min) |
+| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                              |
+| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                             |
+| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                |
+| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                 |
 
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
 `INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`, `NOT_A_PLAYER`,

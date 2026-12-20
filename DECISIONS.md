@@ -1788,3 +1788,34 @@ A second review, done one item at a time.
   suffix, websites, `/app/version`, `/health`; WebSocket 4426, equal/newer connect, bad
   `client` → 400, websites; unit: `compareVersions`, `findRequiredUpgrade`, env parsing. The
   tests run with `MIN_ANDROID_VERSION=1.9.0` (setup-env).
+
+## Step 64 — Insights: how QuickChess is doing, for every logged-in player (GitHub issue #106)
+
+- **Who sees it:** every logged-in player, all of it, including server details (the user's
+  choice: "for now everyone can see all details; I will add admin accounts later"). Version,
+  commit, Node and memory help someone probing the server a little, so moving `server` behind an
+  admin login later is a small change in the controller. Nothing personal is ever sent: counts,
+  shares and timings only, and a test checks that names and ids don't appear.
+- **Live numbers in memory, history in a table:** per-request work is a few counter updates
+  (`live-metrics.ts`), never a query. A 5-minute snapshot table (`insight_snapshots`, 30 days,
+  pruned by the server itself) keeps the history of the numbers that only exist in memory. On the
+  shared test database the snapshots stay in memory: it is public and shared by every
+  contributor's server. _Alternative:_ reading `logs` for response times (not saved on the test
+  database, heavier queries, and logs are kept for other reasons).
+- **Totals from the existing tables,** with two new indexes (`users.created_at`,
+  `games.started_at`): every query except the account total is bounded to the last 30 days (or
+  the range asked for). _Alternative:_ counters kept up to date on every sign-up and game (more
+  code in hot paths, and they drift).
+- **"Online now"** = a game open (WebSocket) or any API call in the last 5 minutes. Clients:
+  `X-QuickChess-Client` (Android app), a new `X-QuickChess-Surface: home-screen` header for the
+  Home Screen app, otherwise the website. Android versions are counted per player seen in 7
+  days, in memory, never stored.
+- **Cached and limited:** the summary is computed at most every 10 s and the trends every 60 s
+  per range, shared by concurrent callers (a failed computation isn't kept). 30 requests a
+  minute per player (`limitPerPlayer`); the API-wide limits stay issue #5.
+- **Viewer's clock:** `utcOffset` makes hours and days start on the viewer's clock (like the
+  admin logs), so the 30-day chart and the busiest-hours heatmap are right in India.
+- **Tests:** unit (metrics windows and percentiles, the service with in-memory repositories:
+  online union, totals, cache, failures, trends steps/offset/previous/heatmap/averaging,
+  snapshots and pruning, client kinds) and HTTP (login, shape, no personal data, Home Screen
+  counting, 429, ranges and validation). The SQL was checked read-only on the test database.

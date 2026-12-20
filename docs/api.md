@@ -168,3 +168,46 @@ example `1.4.0`; not set = every version is served):
 - **`GET /app/version`** (public, never 426): `{ android: { minVersion, latestUrl } }`
   (`minVersion` is `null` when not set), so the app can check before logging in.
 - **Websites** (no header) are never affected. `/health` is never 426.
+
+## Insights
+
+GitHub issue #106. How QuickChess is doing, for the frontend's Insights page. **Logged-in players
+only** (`requirePlayer`), **30 requests a minute per player** (then `429 RATE_LIMITED` with
+`Retry-After`). Answers hold counts, shares and timings only: never a player's id, name or email.
+Live numbers come from this server's memory (lost on a restart); totals come from the database.
+
+- **`GET /insights/summary`** → 200, computed at most every 10 s (`Cache-Control: private,
+max-age=10`):
+  - `players`: `online` (a game open, or an API call in the last 5 minutes), `onlineByClient`
+    (`website` / `home-screen` / `android`), `inGames`, `accounts` (`total`, `new24h`,
+    `new7d`, `new30d`), `active` (played a saved game: `last24h`, `last7d`, `last30d`),
+    `returning7d` (active in the last 7 days and played before);
+  - `games`: `live`, `waiting`, `inRematchWindow`, `maxLiveGames`,
+    `startedSinceServerStart`, `finishedSinceServerStart`, `started` (24 h / 7 d / 30 d),
+    `results30d` (`white` / `black` / `draw`), `endReasons30d` (by `GameEndReason`),
+    `length30d` (`averageMoves`, `medianMoves` in half-moves, `averageMinutes`,
+    `medianMinutes`, over games with a move; `null` without), `rematchRate30d` (0–1 or `null`);
+  - `server`: `version`, `commit` (`GIT_COMMIT`, or `null`), `nodeVersion`, `startedAt`,
+    `uptimeSeconds`, `memory` (`rssMb`, `heapUsedMb`, `heapTotalMb`), `eventLoopDelayMs`
+    (`p50`, `p99`, `max`, last minute), `database` (`status` `up`/`down`, `queryMs`),
+    `connections` (open WebSockets), `traffic` (last 5 minutes: `requestsPerMinute`,
+    `responseMs` `p50`/`p95`/`p99`, `clientErrorRate`, `serverErrorRate`; last hour:
+    `rateLimitedLastHour`, `requestsLastHourByClient`, `perMinute` [`at`, `requests`,
+    `serverErrors`, `p95`]). `/health`, `/admin` and `/insights` are not counted.
+  - `apps`: `requestsLastHourByClient`, `androidVersions` (`[{ version, players }]`, players
+    seen with the app in the last 7 days, newest version first), `minAndroidVersion`.
+- **`GET /insights/trends?range=24h|7d|30d&utcOffset=<minutes>`** → 200, computed at most every
+  60 s per range and offset. `utcOffset`: how far the viewer's clock is ahead of UTC (India:
+  `330`; whole quarters of an hour, −720 to 840; default 0), so hours and days start on the
+  viewer's clock. Bad values → `400 VALIDATION_ERROR`.
+  - `activity`: every step (hours for 24 h and 7 d, days for 30 d; `bucketSeconds`) with
+    `start` (Unix seconds), `games`, `signups`, `activePlayers`; empty steps are 0.
+  - `previous`: `games` and `signups` over the period before (for "change against the
+    previous period").
+  - `live`: the 5-minute snapshots averaged per `liveStepSeconds` (5 min / 30 min / 2 h):
+    `onlinePlayers`, `liveGames`, `waitingGames`, `connections`, `requestsPerMinute`,
+    `p95Ms`, `serverErrorRate`. Steps without a snapshot are left out.
+  - `gamesByHour`: `{ from, counts }`, games started per hour over the last 28 days, for the
+    busiest-hours heatmap.
+- **Clients:** the Android app is known by `X-QuickChess-Client`; the Home Screen app sends
+  `X-QuickChess-Surface: home-screen` on every request; anything else counts as the website.

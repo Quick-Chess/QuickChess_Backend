@@ -18,7 +18,9 @@ Things to verify on a production server. (The deployment itself is handled by th
 - [ ] **Restarts end live games**: games in progress are in memory, so every deploy or crash
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that
-      brings new migrations). Readiness (`/health/ready`) answers 503 while it is unreachable.
+      brings new migrations; 0007 adds `insight_snapshots` and two indexes for Insights, #106).
+- [ ] **Insights** (#106): optionally set `GIT_COMMIT=$(git rev-parse --short HEAD)` on each
+      deploy, so the Insights page shows which commit runs. Readiness (`/health/ready`) answers 503 while it is unreachable.
 - [ ] **Never `USE_TEST_DATABASE`** in the production `.env`: that database is public, and
       real users' data would end up in it. The server doesn't detect production by itself.
       After every deploy, check the startup log line `database connected`: it must say

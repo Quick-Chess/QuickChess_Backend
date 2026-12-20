@@ -7,9 +7,14 @@
  * If the client disconnects before we respond, it's logged as "request aborted".
  * Successful /health checks are not logged: they can be called every few seconds and would
  * bury the real traffic. Same for the admin dashboard: looking at the logs would add to them.
+ *
+ * Every other finished request also goes into the Insights numbers (GitHub issue #106): status,
+ * time and client, in memory. /health, /admin and /insights itself are left out of those.
  */
 import type { RequestHandler } from 'express';
+import { readClientKind } from '../lib/auth/app-client.js';
 import { logger as rootLogger, type LogContext } from '../lib/logger/index.js';
+import { recordRequest } from '../services/insights/live-metrics.js';
 
 const logger = rootLogger.child({ service: 'http' });
 
@@ -18,6 +23,13 @@ export const requestLogger: RequestHandler = (req, res, next) => {
 
   // 'close' fires both on normal completion and on client disconnect.
   res.once('close', () => {
+    if (res.writableFinished && !isUncountedPath(req.originalUrl)) {
+      recordRequest({
+        status: res.statusCode,
+        durationMs: Date.now() - start,
+        client: readClientKind(req.headers).client,
+      });
+    }
     const succeeded = res.writableFinished && res.statusCode < 400;
     if (succeeded && isUnloggedPath(req.originalUrl)) return;
 
@@ -50,4 +62,9 @@ export const requestLogger: RequestHandler = (req, res, next) => {
 /** Successful requests to these paths are not logged (see the top of this file). */
 function isUnloggedPath(url: string): boolean {
   return url.startsWith('/health') || url.startsWith('/admin');
+}
+
+/** Requests left out of the Insights numbers: checks, the dashboard, and looking at Insights. */
+function isUncountedPath(url: string): boolean {
+  return isUnloggedPath(url) || url.startsWith('/insights');
 }

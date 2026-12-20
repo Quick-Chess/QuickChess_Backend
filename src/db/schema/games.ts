@@ -50,6 +50,8 @@ export const games = pgTable(
     // "This account's games / stats" looks up by either column.
     index('games_white_user_id_idx').on(table.whiteUserId),
     index('games_black_user_id_idx').on(table.blackUserId),
+    // Insights (#106): games per hour/day and the totals over the last 30 days.
+    index('games_started_at_idx').on(table.startedAt),
   ],
 );
 
