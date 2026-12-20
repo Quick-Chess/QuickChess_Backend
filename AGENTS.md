@@ -10,7 +10,7 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 
 - **This repo:** Express 5 HTTP API + a WebSocket server on the same port, TypeScript (strict, ESM), PostgreSQL through Drizzle.
 - **Frontend:** [Quick-Chess/QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend) (React; its `src/api/types.ts` copies this repo's types by hand, see FE #39).
-- **Production:** API at `https://chess-api.kajalcyclestores.com` (Node on AWS EC2 behind nginx, Neon Postgres); frontend at `https://chess.kajalcyclestores.com`. Deployed by the maintainers from `main`.
+- **Production:** API at `https://chess-api.quadtekk.in` (Node on AWS EC2 behind nginx, Neon Postgres); frontend at `https://chess.quadtekk.in` (AWS Amplify). Deployed by the maintainers from `main`.
 - **Live games are in memory.** A restart ends every game in progress (issues #4, #53–#55). Finished games are saved to the database.
 
 ## Commands

@@ -1,7 +1,7 @@
 blank_issues_enabled: true
 contact_links:
   - name: Play QuickChess
-    url: https://chess.kajalcyclestores.com
+    url: https://chess.quadtekk.in
     about: The live app.
   - name: Report a security vulnerability
     url: https://github.com/Quick-Chess/QuickChess_Backend/security/advisories/new
