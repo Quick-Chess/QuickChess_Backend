@@ -16,7 +16,7 @@ jest.setTimeout(20_000);
 
 const app = createApp();
 const APP_ORIGIN = 'https://localhost';
-const CLIENT = 'android/1.2.3';
+const CLIENT = 'android/2.0.0';
 
 beforeEach(() => {
   clearUsers();

@@ -16,7 +16,9 @@ JSON object with a `type`.
    `/ws/games/<gameId>?ticket=<ticket>` with a single-use ticket from `POST /ws-tickets`
    ([api.md](api.md#apps-token-login)). A ticket replaces the cookie; an unknown, used, expired
    or other game's ticket closes with `4401` (ask for a new one). The app's origin
-   (`https://localhost`) without a ticket is refused before the upgrade (HTTP 403).
+   (`https://localhost`) without a ticket is refused before the upgrade (HTTP 403). Apps also add
+   `&client=android/<version>`: an app older than `MIN_ANDROID_VERSION` is closed with **`4426`**
+   (reason: the minimum version; update the app, don't reconnect; GitHub issue #100).
 2. From then on the server pushes `game_state` whenever the game changes (the opponent joined, a
    move was played, a draw was offered, the game ended), and `opponent_presence` when the
    opponent connects or disconnects.

@@ -52,7 +52,7 @@ function fromApp(url: string, auth: string) {
   return supertest(server)
     .post(url)
     .set('Origin', APP_ORIGIN)
-    .set('X-QuickChess-Client', 'android/1.0.0')
+    .set('X-QuickChess-Client', 'android/2.0.0')
     .set('Authorization', auth);
 }
 
@@ -125,6 +125,38 @@ describe('WebSocket with a ticket', () => {
   });
 
   it('websites still connect with the session cookie', async () => {
+    const { player, gameId } = await playerWithTicket();
+    const client = await open(`/ws/games/${gameId}`, TEST_ORIGIN, player.cookie);
+    expect((await firstMessage(client)).type).toBe('authenticated');
+  });
+});
+
+describe('minimum app version on the WebSocket (GitHub issue #100)', () => {
+  it('an app below the minimum is closed with 4426, the reason being the minimum', async () => {
+    const { gameId, ticket } = await playerWithTicket();
+    const client = await open(`/ws/games/${gameId}?ticket=${ticket}&client=android/1.8.9`);
+    const code = await client.closed;
+    expect(code).toBe(CLOSE_CODES.UPGRADE_REQUIRED);
+  });
+
+  it('equal or newer (1.10.0 > 1.9.0) connects', async () => {
+    for (const version of ['1.9.0', '1.10.0']) {
+      const { player, gameId, ticket } = await playerWithTicket();
+      const client = await open(`/ws/games/${gameId}?ticket=${ticket}&client=android/${version}`);
+      expect(await firstMessage(client)).toEqual({
+        type: 'authenticated',
+        player: { name: player.name },
+      });
+    }
+  });
+
+  it('a client value that is not an app and version → refused before the upgrade (400)', async () => {
+    const { gameId, ticket } = await playerWithTicket();
+    const client = await open(`/ws/games/${gameId}?ticket=${ticket}&client=nokia/1`);
+    expect(await client.refused).toMatch(/400/);
+  });
+
+  it('websites (no client query) are unaffected', async () => {
     const { player, gameId } = await playerWithTicket();
     const client = await open(`/ws/games/${gameId}`, TEST_ORIGIN, player.cookie);
     expect((await firstMessage(client)).type).toBe('authenticated');

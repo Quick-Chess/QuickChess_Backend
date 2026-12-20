@@ -104,6 +104,11 @@ export const CLOSE_CODES = {
    */
   TOKEN_EXPIRED: 4409,
   /**
+   * The app is older than the minimum version (GitHub issue #100): update it. Don't reconnect.
+   * The reason is the minimum version, e.g. "1.4.0".
+   */
+  UPGRADE_REQUIRED: 4426,
+  /**
    * Too many messages (RATE_LIMITED warnings ignored), or this player already has
    * WS_MAX_CONNECTIONS_PER_PLAYER connections open. Don't reconnect automatically.
    */

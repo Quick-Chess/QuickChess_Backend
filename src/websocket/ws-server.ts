@@ -36,6 +36,8 @@ import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { env } from '../config/env.js';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
+import { readAppClient, type AppClient } from '../lib/auth/app-client.js';
+import { findRequiredUpgrade } from '../lib/auth/app-version.js';
 import { isAllowedOrigin, isAppOrigin } from '../lib/auth/allowed-origins.js';
 import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
@@ -108,6 +110,8 @@ export function attachWebSocketServer(
   // The game id read from the URL in verifyClient, handed to the 'connection' handler (`ws`
   // passes the same request object to both). Weak, so a request that never connects is dropped.
   const gameIdsOfAcceptedRequests = new WeakMap<IncomingMessage, string>();
+  /** The app (and version) a request said it is, for the minimum version check. */
+  const appClientsOfAcceptedRequests = new WeakMap<IncomingMessage, AppClient>();
 
   /** The player one connection request authenticates as (see Credentials). */
   type Credentials = { ticket: string } | { cookies: SessionTokens };
@@ -136,6 +140,16 @@ export function attachWebSocketServer(
         done(false, 404, 'Not found');
         return;
       }
+      // Apps say which version they are in the `client` query (GitHub issue #100): a socket
+      // request can't carry custom headers. Not an app and version → 400.
+      let client: AppClient | undefined;
+      try {
+        client = readAppClient(readQueryParam(req.url, 'client'));
+      } catch {
+        done(false, 400, 'Unknown app or version');
+        return;
+      }
+      if (client) appClientsOfAcceptedRequests.set(req, client);
       gameIdsOfAcceptedRequests.set(req, gameId);
       done(true);
     },
@@ -181,6 +195,14 @@ export function attachWebSocketServer(
       // e.g. a message over MAX_MESSAGE_BYTES. `ws` closes the connection itself.
       logger.warn('websocket error', { ...getConnectionLogFields(connection), err: error });
     });
+
+    // An app older than MIN_ANDROID_VERSION: closed with 4426 (reason: the minimum), first.
+    // Closed after the upgrade, not refused before it: a browser hides why an upgrade failed.
+    const upgrade = findRequiredUpgrade(appClientsOfAcceptedRequests.get(req));
+    if (upgrade) {
+      socket.close(CLOSE_CODES.UPGRADE_REQUIRED, upgrade.minVersion);
+      return;
+    }
 
     // A ticket, if the URL has one, replaces the cookies: it says exactly who and which game.
     const ticket = readTicketFromUrl(req.url);
@@ -562,9 +584,15 @@ export function attachWebSocketServer(
  * The game id in a connection URL "/ws/games/<gameId>" (a query string is ignored), or
  * undefined if the URL is anything else or the id is not well-formed.
  */
-function readTicketFromUrl(url: string | undefined): string | undefined {
+/** One value of the URL's query string ("?ticket=…&client=…"), or undefined. */
+function readQueryParam(url: string | undefined, name: string): string | undefined {
   const query = url?.split('?')[1];
-  return new URLSearchParams(query ?? '').get('ticket') ?? undefined;
+  return new URLSearchParams(query ?? '').get(name) ?? undefined;
+}
+
+/** The app's single-use ticket in the URL (GitHub issue #99), or undefined. */
+function readTicketFromUrl(url: string | undefined): string | undefined {
+  return readQueryParam(url, 'ticket');
 }
 
 function readGameIdFromUrl(url: string | undefined): string | undefined {

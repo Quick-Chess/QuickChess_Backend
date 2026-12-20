@@ -8,6 +8,7 @@ import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { isAllowedOrigin, isAppOrigin } from './lib/auth/allowed-origins.js';
+import { checkAppVersion } from './middlewares/check-app-version.js';
 import { checkOrigin } from './middlewares/check-origin.js';
 import { errorHandler } from './middlewares/error-handler.js';
 import { notFound } from './middlewares/not-found.js';
@@ -51,6 +52,9 @@ export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Ex
 
   // 5. CSRF — requests that change something must come from an allowed page.
   app.use(checkOrigin);
+
+  // 5b. Apps older than MIN_ANDROID_VERSION → 426 UPGRADE_REQUIRED (GitHub issue #100).
+  app.use(checkAppVersion);
 
   // 6. JSON bodies only, at most 100 kB.
   app.use(express.json({ limit: '100kb' }));
