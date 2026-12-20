@@ -6,3 +6,4 @@ export * from './moves.js';
 export * from './refresh-tokens.js';
 export * from './logs.js';
 export * from './admin-users.js';
+export * from './insight-snapshots.js';

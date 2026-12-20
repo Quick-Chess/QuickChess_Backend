@@ -109,6 +109,14 @@ const envSchema = z.object({
       'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
     ),
 
+  // The deployed commit, shown on the Insights page (GitHub issue #106), e.g. set by the deploy
+  // script: GIT_COMMIT=$(git rev-parse --short HEAD). Not set: "unknown".
+  GIT_COMMIT: z
+    .string()
+    .trim()
+    .regex(/^[0-9a-f]{7,40}$/i, 'Must be a git commit hash')
+    .optional(),
+
   // The database: exactly one of these two (checked below, in withDatabase).
   // true → the shared test database; false or unset → DATABASE_URL.
   USE_TEST_DATABASE: z

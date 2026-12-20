@@ -49,7 +49,7 @@ drizzle/           generated SQL migrations (never edit an applied one)
 tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, real WebSocket clients)
 ```
 
-**HTTP routes:** `/health`, `/health/ready` · `/auth/signup|login|refresh|logout` · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/ws-tickets` (apps) · `/app/version` · `/admin/login|logout|logs|logs/summary|live` + the static dashboard. Details: [docs/api.md](docs/api.md).
+**HTTP routes:** `/health`, `/health/ready` · `/auth/signup|login|refresh|logout` · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/ws-tickets` (apps) · `/app/version` · `/insights/summary|trends` (logged-in players, #106) · `/admin/login|logout|logs|logs/summary|live` + the static dashboard. Details: [docs/api.md](docs/api.md).
 
 ## Key flows
 

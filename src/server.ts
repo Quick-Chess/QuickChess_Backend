@@ -16,6 +16,11 @@ import { checkDatabaseConnection, closeDatabase } from './db/client.js';
 import { waitForGameSaves } from './services/game-records.service.js';
 import { removeStaleWaitingGames } from './services/games.service.js';
 import { startSavingLogs, stopSavingLogs } from './services/logs.service.js';
+import {
+  startInsightSnapshots,
+  stopInsightSnapshots,
+} from './services/insights/insight-snapshots.js';
+import { startEventLoopMonitor } from './services/insights/server-health.js';
 
 const logger = rootLogger.child({ service: 'server' });
 
@@ -53,6 +58,9 @@ async function start(): Promise<void> {
         : 'DATABASE_URL',
     logs: savingLogs ? 'console and database' : 'console only',
   });
+
+  startEventLoopMonitor(); // Insights: how busy the server is (#106)
+  startInsightSnapshots(); // Insights: the live numbers every 5 minutes
 
   const app = createApp();
   const server = createServer(app);
@@ -109,6 +117,7 @@ function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: strin
   forceExit.unref(); // this timer alone must not keep the process alive
 
   wsServer.close();
+  stopInsightSnapshots();
 
   // server.close() calls its callback once the last running request has finished.
   server.close(() => {

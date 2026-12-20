@@ -18,7 +18,7 @@
  */
 import type { RequestHandler, Response } from 'express';
 import type { Player } from '../game/types.js';
-import { readBearerToken } from '../lib/auth/app-client.js';
+import { readBearerToken, readClientKind } from '../lib/auth/app-client.js';
 import { readSessionTokens } from '../lib/auth/session-cookies.js';
 import { BadRequestError, InternalError, UnauthorizedError } from '../lib/errors/index.js';
 import { setRequestPlayer } from '../lib/request-context/index.js';
@@ -28,6 +28,7 @@ import {
   authenticatePlayer,
   getPlayerLogFields,
 } from '../services/players.service.js';
+import { recordPlayerSeen } from '../services/insights/live-metrics.js';
 
 export const requirePlayer: RequestHandler = async (req, res, next) => {
   const bearer = readBearerToken(req.headers.authorization);
@@ -49,6 +50,7 @@ export const requirePlayer: RequestHandler = async (req, res, next) => {
   res.locals.player = player;
   res.locals.sessionExpiresAt = session.sessionExpiresAt;
   setRequestPlayer(getPlayerLogFields(player)); // the logs of this request now say who it was
+  recordPlayerSeen(player.playerId, readClientKind(req.headers)); // "online now" (#106)
   next();
 };
 

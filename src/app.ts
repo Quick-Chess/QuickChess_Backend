@@ -37,7 +37,9 @@ export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Ex
   //    The website (CORS_ORIGINS): with credentials, so it may send the session cookie (fetch
   //    with credentials:'include'). The apps (APP_ORIGINS, GitHub issue #99): without, they use
   //    bearer tokens. exposedHeaders: browsers hide most response headers from web-page
-  //    JavaScript unless listed here.
+  //    JavaScript unless listed here. maxAge: browsers may reuse a preflight answer for 10
+  //    minutes; the apps' custom headers (X-QuickChess-Client, X-QuickChess-Surface) would
+  //    otherwise cost an extra OPTIONS request before nearly every call (#106).
   app.use(
     cors((req, done) => {
       const origin = req.headers.origin;
@@ -46,6 +48,7 @@ export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Ex
         origin: website || isAppOrigin(origin),
         credentials: website,
         exposedHeaders: ['X-Request-Id'],
+        maxAge: 600,
       });
     }),
   );

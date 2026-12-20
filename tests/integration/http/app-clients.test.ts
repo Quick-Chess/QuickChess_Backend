@@ -206,6 +206,16 @@ describe('CSRF and CORS for the app origin', () => {
       .set('Access-Control-Request-Method', 'POST');
     expect(sitePreflight.headers['access-control-allow-origin']).toBe(TEST_ORIGIN);
     expect(sitePreflight.headers['access-control-allow-credentials']).toBe('true');
+    // Browsers may reuse the answer for 10 minutes (custom headers need a preflight, #106).
+    expect(appPreflight.headers['access-control-max-age']).toBe('600');
+    expect(sitePreflight.headers['access-control-max-age']).toBe('600');
+
+    const homeScreen = await supertest(app)
+      .options('/me')
+      .set('Origin', TEST_ORIGIN)
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'x-quickchess-surface');
+    expect(homeScreen.headers['access-control-allow-headers']).toBe('x-quickchess-surface');
 
     const other = await supertest(app)
       .options('/games')

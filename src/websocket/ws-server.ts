@@ -53,6 +53,7 @@ import { onSessionEnded } from '../services/session-events.js';
 import { consumeTicket } from '../services/ws-tickets.service.js';
 import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
+import { recordRateLimited } from '../services/insights/live-metrics.js';
 import { GameRooms, type Connection } from './game-rooms.js';
 import { MessageRateLimiter, type MessageLimits } from './message-rate-limiter.js';
 import { CLOSE_CODES, clientMessage, type ClientMessage, type ServerMessage } from './protocol.js';
@@ -92,11 +93,17 @@ const openConnections = new Set<Connection>();
  * Players with at least one open connection, and the connections. The browser connects only on
  * the game page, so this counts players who have a game open (a player with 2 tabs counts once).
  */
-export function countPlayersInGames(): { players: number; connections: number } {
+/** Ids of the players with a game open, for "online now" (#106); they never leave the server. */
+export function playerIdsInGames(): Set<string> {
   const players = new Set<string>();
   for (const { player } of openConnections) {
     if (player) players.add(player.playerId);
   }
+  return players;
+}
+
+export function countPlayersInGames(): { players: number; connections: number } {
+  const players = playerIdsInGames();
   return { players: players.size, connections: openConnections.size };
 }
 
@@ -355,6 +362,7 @@ export function attachWebSocketServer(
       });
     } else if (decision === 'close') {
       logger.warn('websocket closed: too many messages', getConnectionLogFields(connection));
+      recordRateLimited();
       connection.socket.close(CLOSE_CODES.TOO_MANY_REQUESTS, 'Too many messages');
     }
     return false;
@@ -391,6 +399,7 @@ export function attachWebSocketServer(
         limit: env.WS_MAX_CONNECTIONS_PER_PLAYER,
         ...getPlayerLogFields(session.player),
       });
+      recordRateLimited();
       connection.socket.close(CLOSE_CODES.TOO_MANY_REQUESTS, 'Too many connections');
       return;
     }
