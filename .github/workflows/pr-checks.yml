@@ -196,7 +196,20 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
+      # All tests with coverage and an HTML test report (#121). No percentage gate: only a
+      # failing test fails this check.
+      - name: Unit tests with coverage
+        run: npm run test:coverage
+      - name: Summary
+        if: ${{ !cancelled() }}
+        run: cat reports/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload the test and coverage reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: reports
+          retention-days: 14
 
   build:
     name: Production build

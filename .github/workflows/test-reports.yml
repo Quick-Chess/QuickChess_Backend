@@ -1,0 +1,67 @@
+# Publishes the unit-test and coverage reports of main to GitHub Pages (#121), so the latest
+# numbers are one link away: https://quick-chess.github.io/QuickChess_Backend/
+#
+#   index.html           totals, failed tests, least-covered files (scripts/test-reports.mjs)
+#   tests/index.html     every test (jest-html-reporters)
+#   coverage/index.html  every file and line (istanbul)
+#
+# Runs on every push to main and by hand. Published even when a test fails, so the report shows
+# what failed; the run is then marked failed too.
+
+name: Test reports
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-reports
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: Unit tests and coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tests: ${{ steps.tests.outcome }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Unit tests with coverage
+        id: tests
+        continue-on-error: true
+        run: npm run test:coverage
+      - name: Summary
+        run: cat reports/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: reports
+
+  publish:
+    name: Publish to GitHub Pages
+    needs: report
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Fail if a test failed
+        if: ${{ needs.report.outputs.tests == 'failure' }}
+        run: |
+          echo "::error title=Unit tests failed::The report is published; see its Failed list."
+          exit 1

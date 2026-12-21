@@ -42,5 +42,24 @@ export default {
   // file, so files no test touches show up as 0% instead of being left out.
   collectCoverageFrom: ['src/**/*.ts', '!src/server.ts'],
   // html: the browsable report (coverage/index.html). text-summary: the totals in the terminal.
-  coverageReporters: ['html', 'text-summary'],
+  // json-summary: the totals for scripts/test-reports.mjs.
+  coverageReporters: ['html', 'text-summary', 'json-summary'],
+
+  // npm run test:coverage (TEST_REPORTS=1, #121): coverage in reports/coverage and an HTML report
+  // of every test in reports/tests, next to the summary page (scripts/test-reports.mjs).
+  ...(process.env.TEST_REPORTS && {
+    coverageDirectory: 'reports/coverage',
+    reporters: [
+      'default',
+      [
+        'jest-html-reporters',
+        {
+          publicPath: 'reports/tests',
+          filename: 'index.html',
+          pageTitle: 'QuickChess Backend: unit tests',
+          expand: false,
+        },
+      ],
+    ],
+  }),
 };
