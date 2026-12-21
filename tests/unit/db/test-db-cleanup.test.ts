@@ -119,6 +119,17 @@ describe('cleanTestDatabase', () => {
     expect(statements.at(-1)).toBe('rollback');
     expect(statements).not.toContain('commit');
   });
+
+  it('a rollback that fails too → still reports the FIRST error (the one that matters)', async () => {
+    const { client } = fakeClient({ failOn: 'delete from games' });
+    const query = client.query.bind(client);
+    client.query = (sql) =>
+      sql === 'rollback' ? Promise.reject(new Error('connection lost')) : query(sql);
+
+    await expect(cleanTestDatabase(client, { dryRun: false })).rejects.toThrow(
+      'failed: delete from games',
+    );
+  });
 });
 
 describe('the cleanup can only reach the test database', () => {
