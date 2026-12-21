@@ -72,7 +72,7 @@ git fetch --prune origin && git checkout -q --detach origin/main && bash scripts
 git checkout -q --detach <older commit> && bash scripts/deploy.sh                             # roll back
 ```
 
-| Error in the Deploy log                    | Fix                                                                                   |
+| Error in the deploy log                    | Fix                                                                                   |
 | ------------------------------------------ | ------------------------------------------------------------------------------------- |
 | `Set the EC2_SSH_KEY and EC2_KNOWN_HOSTS…` | Add the secrets to the environment named exactly `production`                         |
 | `Set the APP_DIR variable…`                | Add the `APP_DIR` variable to `production`                                            |
