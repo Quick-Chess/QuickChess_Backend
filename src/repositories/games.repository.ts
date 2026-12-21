@@ -85,7 +85,8 @@ function buildResultCondition(userId: string, result: ResultFilter): SQL | undef
   }
 }
 
-const postgresGamesRepository: GamesRepository = {
+/** The real implementation (exported for its own tests, tests/db/). */
+export const postgresGamesRepository: GamesRepository = {
   async insertFinishedGame(game, gameMoves) {
     try {
       await insertGame(game, gameMoves);

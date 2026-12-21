@@ -16,7 +16,8 @@ export interface AdminUsersRepository {
   createAdmin(admin: NewAdminUserRow): Promise<void>;
 }
 
-const postgresAdminUsersRepository: AdminUsersRepository = {
+/** The real implementation (exported for its own tests, tests/db/). */
+export const postgresAdminUsersRepository: AdminUsersRepository = {
   async findAdminById(id) {
     const [admin] = await getDb().select().from(adminUsers).where(eq(adminUsers.id, id));
     return admin;

@@ -90,7 +90,8 @@ const seatsSince = (from: Date) => sql`
   select black_user_id as player, started_at from games
     where started_at >= ${from} and black_user_id is not null`;
 
-const postgresInsightsRepository: InsightsRepository = {
+/** The real implementation (exported for its own tests, tests/db/). */
+export const postgresInsightsRepository: InsightsRepository = {
   async getTotals(now) {
     const day = new Date(now.getTime() - DAY_MS);
     const week = new Date(now.getTime() - 7 * DAY_MS);
@@ -203,7 +204,8 @@ const postgresInsightsRepository: InsightsRepository = {
   },
 };
 
-const postgresSnapshotsRepository: InsightSnapshotsRepository = {
+/** The real implementation (exported for its own tests, tests/db/). */
+export const postgresSnapshotsRepository: InsightSnapshotsRepository = {
   async insertSnapshot(snapshot) {
     await getDb().insert(insightSnapshots).values(snapshot).onConflictDoNothing();
   },

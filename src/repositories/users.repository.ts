@@ -49,7 +49,8 @@ async function findUser(condition: SQL | undefined): Promise<UserRow | undefined
   return user;
 }
 
-const postgresUsersRepository: UsersRepository = {
+/** The real implementation (exported for its own tests, tests/db/). */
+export const postgresUsersRepository: UsersRepository = {
   findUserById: (id) => findUser(eq(users.id, id)),
   findUserByUsername: (username) => findUser(eq(users.username, username)),
   findUserByEmail: (email) => findUser(eq(users.email, email)),
