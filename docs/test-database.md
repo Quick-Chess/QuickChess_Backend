@@ -48,13 +48,13 @@ The project and the role are set up once by a maintainer: issue
 **What it deletes**, in one transaction (all or nothing), with the cutoff taken from the
 database's clock:
 
-| Table            | Deleted when                 | Notes                                                                             |
-| ---------------- | ---------------------------- | --------------------------------------------------------------------------------- |
-| `games`          | ended more than 7 days ago   | Their `moves` go with them                                                        |
-| `users`          | created more than 7 days ago | Their logins go with them. Their newer games stay, with that player set to `null` |
-| `refresh_tokens` | already expired              |                                                                                   |
-| `logs`           | older than 7 days            | Normally none: logs aren't saved in the test database                             |
-| `admin_users`    | **never**                    | Admin accounts are kept                                                           |
+| Table            | Deleted when                                                                                                                   | Notes                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| `games`          | ended more than 7 days ago                                                                                                     | Their `moves` go with them                                                        |
+| `users`          | created more than 7 days ago, **except usernames starting with `e2e_`** (the end-to-end suite's permanent test accounts, #110) | Their logins go with them. Their newer games stay, with that player set to `null` |
+| `refresh_tokens` | already expired                                                                                                                |                                                                                   |
+| `logs`           | older than 7 days                                                                                                              | Normally none: logs aren't saved in the test database                             |
+| `admin_users`    | **never**                                                                                                                      | Admin accounts are kept                                                           |
 
 **Why it can't touch production:** the script ([`src/scripts/db-cleanup-test.ts`](../src/scripts/db-cleanup-test.ts),
 logic in [`src/db/test-db-cleanup.ts`](../src/db/test-db-cleanup.ts)) needs no `.env`. It
