@@ -52,8 +52,9 @@ with the previous version (add columns and tables first, remove them in a later 
 
 **One-time setup** (the full steps with every command are in GitHub issue #116):
 
-- [ ] Server: the backend folder is a git clone of this repo with no local edits, reading it with a
-      read-only **deploy key**; `.env` in it; pm2 process `chess-api` started there, saved with
+- [ ] Server: the backend folder is a git clone of this repo with no local edits, `origin` =
+      `https://github.com/Quick-Chess/QuickChess_Backend.git` (public, so no key: the organization
+      blocks deploy keys); `.env` in it; pm2 process `chess-api` started there, saved with
       `pm2 save` + `pm2 startup`.
 - [ ] A separate **Actions key** in the server's `~/.ssh/authorized_keys`; port 22 open to
       `0.0.0.0/0` with key-only login (`sudo sshd -T | grep -i passwordauthentication` → `no`).

@@ -1895,5 +1895,7 @@ A second review, done one item at a time.
 - **Build on the server with `npm ci`**: it installs TypeScript and drizzle-kit, so
   `npm run db:migrate` works as it does by hand.
 - **SSH port 22 open to the internet, key login only**: GitHub's runners have changing IPs; the
-  Actions key is separate from the maintainers' keys and from the server's read-only deploy key,
-  so each can be revoked alone.
+  Actions key is separate from the maintainers' keys, so it can be revoked alone.
+- **The server pulls over HTTPS with no key**: the repository is public, and the organization
+  blocks deploy keys. If it ever goes private, the server needs read access again (deploy keys
+  enabled by an owner, or the workflow sending the code itself).
