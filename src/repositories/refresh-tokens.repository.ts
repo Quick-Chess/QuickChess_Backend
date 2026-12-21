@@ -25,7 +25,8 @@ export interface RefreshTokensRepository {
   removeExpiredTokens(userId: string, now: Date): Promise<void>;
 }
 
-const postgresRefreshTokensRepository: RefreshTokensRepository = {
+/** The real implementation (exported for its own tests, tests/db/). */
+export const postgresRefreshTokensRepository: RefreshTokensRepository = {
   async insert(key, expiresAt) {
     await getDb()
       .insert(refreshTokens)

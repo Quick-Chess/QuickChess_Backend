@@ -1860,3 +1860,17 @@ A second review, done one item at a time.
 - **Visible everywhere, gated nowhere** (the user's choice): the Unit tests check shows the totals
   and least-covered files in its job summary and attaches the reports; `main` publishes them to
   GitHub Pages. A pull request fails only when a test fails.
+
+## Step 69 — The repositories are tested on a real Postgres in the test process (GitHub issue #119)
+
+- **PGlite** (Postgres compiled to WebAssembly, Apache-2.0) runs inside Jest: every migration in
+  `drizzle/` is applied (about 1.5 s per test file), and each repository's real SQL runs against
+  it, with no network, no shared database and nothing to install. _Alternatives:_ the shared test
+  database (network, shared state, parallel PRs collide), Docker Postgres in CI (not on every
+  contributor's machine), mocking Drizzle (tests the mock, not the SQL).
+- **`useDatabaseForTests`** in `db/client.ts` points `getDb()` at it, and each repository's
+  Postgres implementation is exported for its own tests (`tests/db/`). All other tests keep the
+  in-memory repositories.
+- Covered: unique constraints → 409 codes, concurrent sign-ups and token renewals, the
+  all-or-nothing game save and the dropped rematch link, filters and paging, stats, the Insights
+  totals and time-zone buckets (India, New York), snapshots, and the logs dashboard queries.

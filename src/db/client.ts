@@ -8,8 +8,9 @@
  *
  * Only the repositories use getDb(). This is the only file that knows the driver is `pg`.
  *
- * Creating the pool doesn't connect: the first query does. (Tests never query: they use
- * in-memory repositories, see tests/setup-repositories.ts.)
+ * Creating the pool doesn't connect: the first query does. (Tests never use the pool: most use
+ * in-memory repositories, see tests/setup-repositories.ts; the repositories' own tests use an
+ * in-process Postgres, tests/support/test-database.ts.)
  */
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
@@ -57,9 +58,19 @@ const db = drizzle({ client: pool, schema, casing: 'snake_case' });
 
 export type Database = NodePgDatabase<typeof schema>;
 
+let current: Database = db;
+
 /** Drizzle, for repositories. */
 export function getDb(): Database {
-  return db;
+  return current;
+}
+
+/**
+ * Tests only: run the repositories against another database, an in-process Postgres (PGlite,
+ * tests/support/test-database.ts, #119). `undefined` goes back to the real one.
+ */
+export function useDatabaseForTests(replacement: Database | undefined): void {
+  current = replacement ?? db;
 }
 
 /**
