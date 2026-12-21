@@ -1851,3 +1851,12 @@ A second review, done one item at a time.
   login fails, with the same secret passwords (QuickChess_E2E, its global setup). Concurrent runs
   that both recreate an account retry the login instead of failing.
 - **Gain:** one rule for all test data, and nothing on the public test database lives forever.
+
+## Step 68 — Test and coverage reports on every PR and on GitHub Pages (GitHub issue #121)
+
+- **`npm run test:coverage`** writes `reports/`: coverage (html + json-summary), an HTML report of
+  every test (jest-html-reporters), and `scripts/test-reports.mjs`'s summary and landing page
+  (the same script as the frontend's). Generated even when tests fail.
+- **Visible everywhere, gated nowhere** (the user's choice): the Unit tests check shows the totals
+  and least-covered files in its job summary and attaches the reports; `main` publishes them to
+  GitHub Pages. A pull request fails only when a test fails.

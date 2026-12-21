@@ -1,6 +1,8 @@
 node_modules/
 dist/
 coverage/
+# Test and coverage reports (npm run test:coverage)
+reports/
 *.log
 *.tsbuildinfo
 

@@ -243,7 +243,7 @@ Open http://localhost:5173. The frontend's dev server forwards `/api` and `/ws` 
 ```bash
 npm test                      # all tests (unit + integration), no database needed
 npm run test:watch            # re-run on file changes
-npm run test:coverage         # HTML report in coverage/all/index.html
+npm run test:coverage         # coverage + HTML reports: open reports/index.html
 npm run check                 # typecheck + lint + format check + tests — run before every push
 ```
 
@@ -266,22 +266,22 @@ npm run check                 # typecheck + lint + format check + tests — run 
 
 ## npm scripts
 
-| Command                                        | What it does                                                            |
-| ---------------------------------------------- | ----------------------------------------------------------------------- |
-| `npm run dev`                                  | Run from source with auto-restart (tsx)                                 |
-| `npm run build`                                | Compile TypeScript into `dist/`                                         |
-| `npm start`                                    | Run the compiled server (`dist/server.js`); run `build` first           |
-| `npm test` / `test:watch`                      | Run the tests / re-run on changes                                       |
-| `npm run test:coverage` / `test:coverage:unit` | Tests with an HTML coverage report                                      |
-| `npm run typecheck`                            | Type-check without building                                             |
-| `npm run lint` / `lint:fix`                    | ESLint / fix what it can                                                |
-| `npm run format` / `format:check`              | Prettier: write / check only                                            |
-| `npm run check`                                | All of the above checks in one command                                  |
-| `npm run db:generate`                          | After changing `src/db/schema/`: generate a new migration in `drizzle/` |
-| `npm run db:migrate`                           | Apply pending migrations (needs the owner; not on the shared test DB)   |
-| `npm run db:studio`                            | Browse the tables in a local web UI                                     |
-| `npm run admin:create`                         | Create an admin account for `/admin`                                    |
-| `npm run db:cleanup-test`                      | Delete test-database data older than 7 days (`-- --dry-run` to count)   |
+| Command                                        | What it does                                                                                          |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `npm run dev`                                  | Run from source with auto-restart (tsx)                                                               |
+| `npm run build`                                | Compile TypeScript into `dist/`                                                                       |
+| `npm start`                                    | Run the compiled server (`dist/server.js`); run `build` first                                         |
+| `npm test` / `test:watch`                      | Run the tests / re-run on changes                                                                     |
+| `npm run test:coverage` / `test:coverage:unit` | Tests with coverage and HTML test/coverage reports (`reports/index.html`; unit only: `coverage/unit`) |
+| `npm run typecheck`                            | Type-check without building                                                                           |
+| `npm run lint` / `lint:fix`                    | ESLint / fix what it can                                                                              |
+| `npm run format` / `format:check`              | Prettier: write / check only                                                                          |
+| `npm run check`                                | All of the above checks in one command                                                                |
+| `npm run db:generate`                          | After changing `src/db/schema/`: generate a new migration in `drizzle/`                               |
+| `npm run db:migrate`                           | Apply pending migrations (needs the owner; not on the shared test DB)                                 |
+| `npm run db:studio`                            | Browse the tables in a local web UI                                                                   |
+| `npm run admin:create`                         | Create an admin account for `/admin`                                                                  |
+| `npm run db:cleanup-test`                      | Delete test-database data older than 7 days (`-- --dry-run` to count)                                 |
 
 ## Project structure
 
@@ -345,18 +345,18 @@ QuickChess runs in production at:
 
 Every pull request runs **one workflow, PR checks**. **Nothing runs until the pull request has the `READY_FOR_REVIEW` label**; then all ten checks run, and **all must pass** to merge into `main` (End-to-end once it has proven stable):
 
-| Check                        | What it verifies                                                                                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Ready for review             | The pull request has the `READY_FOR_REVIEW` label. Without it, this fails within seconds and nothing else runs              |
-| Linked issue                 | The description closes an issue, for example `Closes #12`                                                                   |
-| Issue assigned to PR author  | That issue is assigned to the pull request's author                                                                         |
-| Issue status: In Code Review | That issue's Status is **In Code Review** on the [project board](https://github.com/orgs/Quick-Chess/projects/3)            |
-| Type check (TypeScript)      | `npm run typecheck`                                                                                                         |
-| Lint (ESLint)                | `npm run lint`                                                                                                              |
-| Formatting (Prettier)        | `npm run format:check`                                                                                                      |
-| Unit tests (Jest)            | `npm test`                                                                                                                  |
-| Production build             | `npm run build`                                                                                                             |
-| End-to-end                   | The [Playwright suite](https://github.com/Quick-Chess/QuickChess_E2E): two players in two browsers, a full game, Past games |
+| Check                        | What it verifies                                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ready for review             | The pull request has the `READY_FOR_REVIEW` label. Without it, this fails within seconds and nothing else runs                                |
+| Linked issue                 | The description closes an issue, for example `Closes #12`                                                                                     |
+| Issue assigned to PR author  | That issue is assigned to the pull request's author                                                                                           |
+| Issue status: In Code Review | That issue's Status is **In Code Review** on the [project board](https://github.com/orgs/Quick-Chess/projects/3)                              |
+| Type check (TypeScript)      | `npm run typecheck`                                                                                                                           |
+| Lint (ESLint)                | `npm run lint`                                                                                                                                |
+| Formatting (Prettier)        | `npm run format:check`                                                                                                                        |
+| Unit tests (Jest)            | `npm run test:coverage` (summary on the check, reports as an artifact; [latest on `main`](https://quick-chess.github.io/QuickChess_Backend/)) |
+| Production build             | `npm run build`                                                                                                                               |
+| End-to-end                   | The [Playwright suite](https://github.com/Quick-Chess/QuickChess_E2E): two players in two browsers, a full game, Past games                   |
 
 **Merging** needs an approval from a member of the **code_reviewers** team, every check passing and every review conversation resolved. The author then merges with **Squash and merge**. Details, including the teams and roles, are in [CONTRIBUTING.md](CONTRIBUTING.md#roles-and-access).
 

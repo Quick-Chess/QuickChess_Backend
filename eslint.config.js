@@ -5,7 +5,7 @@ import prettier from 'eslint-config-prettier';
 import globals from 'globals';
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'coverage/', '_shelved/'] },
+  { ignores: ['dist/', 'node_modules/', 'coverage/', 'reports/', '_shelved/'] },
 
   js.configs.recommended,
   ...tseslint.configs.recommended,

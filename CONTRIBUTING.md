@@ -232,7 +232,12 @@ After each merge, **Main build** checks that `main` still builds.
   - Unit tests: `tests/unit/`, mirroring `src/`.
   - HTTP and WebSocket tests: `tests/integration/`.
 - **No real services:** tests use in-memory repositories and fake timers, so they never need a database, network or real waiting.
-- **Coverage:** `npm run test:coverage` shows what your change covers.
+- **Coverage:** `npm run test:coverage` shows what your change covers: `reports/index.html` has
+  the totals, failed tests and least-covered files, linking the full test report and coverage
+  report. Every pull request shows the same summary on its **Unit tests** check and attaches the
+  reports (artifact `test-reports`); the latest for `main` is at
+  https://quick-chess.github.io/QuickChess_Backend/. No percentage gate: a pull request fails only
+  when a test fails.
 
 ## Documentation
 
