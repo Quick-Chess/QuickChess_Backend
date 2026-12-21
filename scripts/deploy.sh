@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Deploys the commit checked out in this folder to the pm2 process on this server (GitHub issue #116).
 # Run on the EC2 server from the backend folder; GitHub Actions (.github/workflows/deploy.yml) does
-# this automatically after "Main build" passes on main:
+# this automatically on every push to main, once its Build job passes:
 #   bash scripts/deploy.sh
 # Steps: build → migrate → pm2 reload → wait for /health/ready → roll back on failure.
 # Rollback = check out the previous live commit, rebuild and reload (the database stays migrated,
