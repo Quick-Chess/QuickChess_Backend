@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Things to verify on a production server. Deploys are automatic after approval: see [Automatic deploys](#automatic-deploys).
+Things to verify on a production server. Deploys are automatic on every merge to `main`: see [Automatic deploys](#automatic-deploys).
 
 - [ ] **`.env` on the server**: every variable from [.env.example](../.env.example), with production
       values (see [Environment variables](../README.md#environment-variables)). The server reads `.env`
@@ -36,8 +36,8 @@ Things to verify on a production server. Deploys are automatic after approval: s
 ## Automatic deploys
 
 GitHub issue #116, the same approach as AthletiQ_Backend. A push to `main` runs **Main build**;
-when it passes, [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) waits for a
-maintainer's approval, SSHes into the server, checks out that exact commit in the backend folder
+when it passes, [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) deploys at once
+(no approval step: the pull request's review is the approval), SSHes into the server, checks out that exact commit in the backend folder
 and runs [scripts/deploy.sh](../scripts/deploy.sh):
 
 1. `npm ci` + `npm run build` (the running version keeps serving);
@@ -57,8 +57,8 @@ with the previous version (add columns and tables first, remove them in a later 
       `pm2 save` + `pm2 startup`.
 - [ ] A separate **Actions key** in the server's `~/.ssh/authorized_keys`; port 22 open to
       `0.0.0.0/0` with key-only login (`sudo sshd -T | grep -i passwordauthentication` → `no`).
-- [ ] GitHub → Settings → Environments → **`production`**: required reviewers `maintainers`,
-      deployment branch `main`.
+- [ ] GitHub → Settings → Environments → **`production`**: **no** required reviewers (deploys
+      must not wait), deployment branch `main`.
   - Secrets: `EC2_SSH_KEY` (the Actions private key), `EC2_KNOWN_HOSTS` (the server's host key line).
   - Variables: `APP_DIR` (required: the backend folder's full path); `EC2_HOST`
     (default `chess-api.quadtekk.in`), `EC2_USER` (default `ec2-user`), `PM2_APP` (default

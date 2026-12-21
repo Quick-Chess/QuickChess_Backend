@@ -1875,15 +1875,18 @@ A second review, done one item at a time.
   all-or-nothing game save and the dropped rematch link, filters and paging, stats, the Insights
   totals and time-zone buckets (India, New York), snapshots, and the logs dashboard queries.
 
-## Step 70 — Automatic deploys to EC2 with pm2, after approval (GitHub issue #116)
+## Step 70 — Automatic deploys to EC2 with pm2 on every merge to main (GitHub issue #116)
 
 - **The same shape as AthletiQ_Backend's deploy**, which already works: after **Main build**
   passes, a workflow SSHes into the server, checks out the commit and runs `scripts/deploy.sh`
   there. _Alternatives:_ uploading a build artifact into release folders (more moving parts on
   the server), Docker (QuickChess already runs under pm2), AWS CodeDeploy (an agent and IAM setup
   for one server).
-- **Approval before every deploy**: the `production` environment requires a maintainer, so a
-  merge doesn't reach players until someone chooses the moment (a deploy ends live games).
+- **No approval step before a deploy**: merging to `main` already needs a code reviewer's
+  approval and every check passing, so a merge deploys at once. The `production` environment only
+  holds the secrets and limits deploys to `main`. _Alternative:_ required reviewers on the
+  environment (a second click per merge, and merged code could sit undeployed). Cost: a deploy
+  ends live games whenever a merge lands.
 - **The existing pm2 process `chess-api` is kept**: deploys only `pm2 reload` it with
   `--update-env` (to pass `GIT_COMMIT`). Nothing on the server is recreated.
 - **Rollback by rebuild in the same folder**: the last healthy commit is in `.deployed-commit`;
