@@ -36,11 +36,12 @@ const tick = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 describe('database check', () => {
   it('up: how long the query took, rounded to 0.1 ms', async () => {
     setDatabasePing(async () => {
-      await tick(5);
+      await tick(30);
     });
     const health = await checkDatabase();
     expect(health.status).toBe('up');
-    expect(health.queryMs).toBeGreaterThanOrEqual(4);
+    expect(health.queryMs).toBeGreaterThanOrEqual(20);
+    // (Wide margins: timers fire late, sometimes a little early, on a busy machine.)
     expect(Number.isInteger(health.queryMs! * 10)).toBe(true);
   });
 
@@ -76,11 +77,11 @@ describe('event-loop delay', () => {
     startEventLoopMonitor();
     startEventLoopMonitor();
     for (let i = 0; i < 5; i++) {
-      busy(30);
+      busy(60);
       await tick(25);
     }
     const delay = readEventLoopDelay();
-    expect(delay.maxMs).toBeGreaterThan(10);
+    expect(delay.maxMs).toBeGreaterThan(20);
     expect(delay.p99Ms).toBeGreaterThanOrEqual(delay.p50Ms);
   });
 
@@ -90,12 +91,12 @@ describe('event-loop delay', () => {
     });
     startEventLoopMonitor();
     for (let i = 0; i < 5; i++) {
-      busy(30);
+      busy(60);
       await tick(25);
     }
     jest.advanceTimersByTime(60_000); // the minute closes
     const minute = readEventLoopDelay();
-    expect(minute.maxMs).toBeGreaterThan(10);
+    expect(minute.maxMs).toBeGreaterThan(20);
     await tick(30); // a quiet moment in the new minute doesn't hide the last one
     expect(readEventLoopDelay()).toEqual(minute);
   });

@@ -149,7 +149,7 @@ describe('makeMove', () => {
     expect(getGame(second.gameId).moves.map((m) => m.san)).toEqual(['e4']);
   });
 
-  it('checking a move does not grow with game length: an illegal move after 300 plies takes under 2 ms', () => {
+  it('checking a move does not grow with game length: an illegal move after 300 plies takes under 10 ms', () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, buildLongGame(300));
     const mover = getGame(gameId).turn === 'white' ? alice : bob;
@@ -165,7 +165,9 @@ describe('makeMove', () => {
     const msPerMove = (performance.now() - start) / runs;
 
     // Replaying the game for every move (before GitHub issue #3) took about 30 ms here.
-    expect(msPerMove).toBeLessThan(2);
+    // 10 ms: far below the old 30 ms, with room for a busy machine (the suite runs in parallel,
+    // and the database tests run Postgres inside the test processes).
+    expect(msPerMove).toBeLessThan(10);
     expect(getGame(gameId)).toMatchObject({ status: 'active', moves: { length: 300 } });
   });
 });
