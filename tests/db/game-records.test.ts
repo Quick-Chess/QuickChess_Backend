@@ -1,0 +1,113 @@
+/**
+ * Saving finished games and reading them back (#120), on a real Postgres (PGlite): an id that is
+ * already saved gets a fresh one, unfinished games are not saved, and promotions come back in
+ * the replay.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import {
+  getGamesRepository,
+  postgresGamesRepository,
+  setGamesRepository,
+} from '../../src/repositories/games.repository.js';
+import {
+  getPastGame,
+  listPastGames,
+  saveFinishedGame,
+  waitForGameSaves,
+} from '../../src/services/game-records.service.js';
+import { clearGames, createGame, joinGame, resign } from '../../src/services/games.service.js';
+import { createAccount, finishedGame, moveRows } from '../support/db-rows.js';
+import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
+
+let database: TestDatabase;
+let memoryRepository: ReturnType<typeof getGamesRepository>;
+let alice: { playerId: string; name: string };
+let bob: { playerId: string; name: string };
+
+beforeAll(async () => {
+  database = await useTestDatabase();
+  memoryRepository = getGamesRepository();
+  setGamesRepository(postgresGamesRepository);
+}, 60_000);
+beforeEach(async () => {
+  await database.empty();
+  clearGames();
+  alice = { playerId: (await createAccount('alice')).id, name: 'alice' };
+  bob = { playerId: (await createAccount('bob')).id, name: 'bob' };
+});
+afterEach(() => clearGames());
+afterAll(async () => {
+  setGamesRepository(memoryRepository);
+  await database.close();
+});
+
+describe('saving finished games', () => {
+  it('a game whose id is already saved is saved under a fresh id', async () => {
+    const game = createGame(alice, 'white');
+    joinGame(game.gameId, bob);
+    // An older game with the same id is already in the database.
+    await postgresGamesRepository.insertFinishedGame(
+      finishedGame(
+        { id: alice.playerId, name: 'alice' },
+        { id: bob.playerId, name: 'bob' },
+        { id: game.gameId },
+      ),
+      [],
+    );
+
+    resign(game.gameId, bob.playerId); // finishing saves it
+    await waitForGameSaves();
+
+    const saved = await database.query<{ id: string }>('select id from games order by id');
+    expect(saved).toHaveLength(2);
+    expect(saved.map((r) => r.id)).toContain(game.gameId);
+  });
+
+  it('an unfinished game is not saved', async () => {
+    const game = createGame(alice, 'white');
+    saveFinishedGame(game);
+    await waitForGameSaves();
+    expect(await database.query('select id from games')).toEqual([]);
+  });
+
+  it('a failed save is logged, not thrown (the game itself is unaffected)', async () => {
+    const game = createGame(
+      { playerId: '00000000-0000-0000-0000-000000000000', name: 'ghost' },
+      'white',
+    );
+    joinGame(game.gameId, bob);
+    expect(() => resign(game.gameId, bob.playerId)).not.toThrow();
+    await waitForGameSaves();
+    expect(await database.query('select id from games')).toEqual([]);
+  });
+});
+
+describe('reading them back', () => {
+  it('a promotion is part of the replay; the list shows the outcome from each side', async () => {
+    const row = finishedGame(
+      { id: alice.playerId, name: 'alice' },
+      { id: bob.playerId, name: 'bob' },
+    );
+    const moves = moveRows(row.id, 2).map((m, i) =>
+      i === 1 ? { ...m, fromSquare: 'a2', toSquare: 'a1', promotion: 'q', san: 'a1=Q' } : m,
+    );
+    await postgresGamesRepository.insertFinishedGame(row, moves);
+
+    const past = await getPastGame(alice, row.id);
+    expect(past.moves[0]).not.toHaveProperty('promotion');
+    expect(past.moves[1]).toMatchObject({ from: 'a2', to: 'a1', promotion: 'q', san: 'a1=Q' });
+
+    const aliceList = await listPastGames(alice, { page: 1, result: 'all' });
+    const bobList = await listPastGames(bob, { page: 1, result: 'all' });
+    expect(aliceList.games[0]).toMatchObject({
+      yourColor: 'white',
+      outcome: 'win',
+      opponent: { name: 'bob' },
+    });
+    expect(bobList.games[0]).toMatchObject({
+      yourColor: 'black',
+      outcome: 'loss',
+      opponent: { name: 'alice' },
+    });
+  });
+});

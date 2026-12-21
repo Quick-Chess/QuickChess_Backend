@@ -1,0 +1,267 @@
+/**
+ * The WebSocket server's edge cases (#120), next to the main flows in ws.test.ts: the heartbeat,
+ * messages that arrive too early or as binary, players in games for Insights, every game action,
+ * and unexpected server errors.
+ */
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { WebSocket } from 'ws';
+import type { WebSocketServerHandle } from '../../../src/websocket/ws-server.js';
+import { clearUsers } from '../../support/memory-repositories.js';
+import { createTestPlayer, type TestPlayer } from '../../support/players.js';
+import { request, TEST_ORIGIN } from '../../support/request.js';
+
+type Message = Record<string, unknown> & { type: string };
+
+// The games service, passed through unchanged unless a test replaces one action (ES modules
+// can't be spied on in place, so the server is loaded with this wrapper instead).
+const ACTIONS = [
+  'makeMove',
+  'resign',
+  'offerDraw',
+  'acceptDraw',
+  'declineDraw',
+  'offerRematch',
+  'acceptRematch',
+  'declineRematch',
+] as const;
+type Action = (typeof ACTIONS)[number];
+const real = await import('../../../src/services/games.service.js');
+const replaced: Partial<Record<Action, (...args: unknown[]) => unknown>> = {};
+const service = { ...real } as Record<string, unknown>;
+for (const name of ACTIONS) {
+  service[name] = jest.fn((...args: unknown[]) =>
+    (replaced[name] ?? (real[name] as (...a: unknown[]) => unknown))(...args),
+  );
+}
+jest.unstable_mockModule('../../../src/services/games.service.js', () => service);
+
+// The session check, which a test can hold open (`authGate`) to act while it is still running.
+const players = await import('../../../src/services/players.service.js');
+let authGate: Promise<void> | undefined;
+jest.unstable_mockModule('../../../src/services/players.service.js', () => ({
+  ...players,
+  authenticatePlayer: async (...args: Parameters<typeof players.authenticatePlayer>) => {
+    if (authGate) await authGate;
+    return players.authenticatePlayer(...args);
+  },
+}));
+/** Holds every session check until the returned function is called. */
+function holdSessionChecks(): () => void {
+  let release!: () => void;
+  authGate = new Promise((resolve) => (release = resolve));
+  return () => {
+    authGate = undefined;
+    release();
+  };
+}
+const { createApp } = await import('../../../src/app.js');
+const { attachWebSocketServer, countPlayersInGames, playerIdsInGames } =
+  await import('../../../src/websocket/ws-server.js');
+const { clearGames } = real;
+const gamesService = service as Record<Action, jest.Mock>;
+
+let server: Server;
+let wsServer: WebSocketServerHandle;
+let baseUrl: string;
+const clients: WebSocket[] = [];
+
+/** A server with its own heartbeat interval (short, so the heartbeat can be tested). */
+async function start(heartbeatIntervalMs?: number) {
+  server = createServer(createApp());
+  wsServer = attachWebSocketServer(server, heartbeatIntervalMs ? { heartbeatIntervalMs } : {});
+  server.listen(0);
+  await once(server, 'listening');
+  baseUrl = `ws://localhost:${(server.address() as AddressInfo).port}`;
+}
+
+beforeEach(() => {
+  clearGames();
+  clearUsers();
+});
+
+afterEach(async () => {
+  for (const ws of clients.splice(0)) ws.terminate();
+  wsServer.close();
+  server.close();
+  await once(server, 'close');
+  for (const name of ACTIONS) delete replaced[name];
+  authGate = undefined;
+});
+
+/** Connects; `messages` collects everything the server sends. */
+async function connect(gameId: string, player?: TestPlayer, options: { autoPong?: boolean } = {}) {
+  const ws = new WebSocket(`${baseUrl}/ws/games/${gameId}`, {
+    origin: TEST_ORIGIN,
+    headers: player ? { Cookie: player.cookie } : {},
+    ...options,
+  });
+  clients.push(ws);
+  const messages: Message[] = [];
+  ws.on('message', (data) => messages.push(JSON.parse(data.toString()) as Message));
+  const closed = new Promise<{ code: number }>((resolve) =>
+    ws.on('close', (code) => resolve({ code })),
+  );
+  await once(ws, 'open');
+  const waitFor = async (type: string) => {
+    for (let i = 0; i < 200; i++) {
+      const found = messages.find((m) => m.type === type);
+      if (found) return found;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`no ${type} message; got ${messages.map((m) => m.type).join(', ')}`);
+  };
+  return { ws, messages, closed, waitFor };
+}
+
+async function createGame(player: TestPlayer) {
+  const res = await request(server)
+    .post('/games')
+    .set('Cookie', player.cookie)
+    .send({ color: 'white' });
+  return res.body.gameId as string;
+}
+
+/** Alice (white) and Bob (black) connected to a game that has started. */
+async function playing() {
+  const alice = await createTestPlayer();
+  const bob = await createTestPlayer();
+  const gameId = await createGame(alice);
+  await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+  const white = await connect(gameId, alice);
+  const black = await connect(gameId, bob);
+  await white.waitFor('game_state');
+  await black.waitFor('game_state');
+  return { gameId, white, black, alice, bob };
+}
+
+describe('heartbeat', () => {
+  it('a connection that answers pings stays open', async () => {
+    await start(40);
+    const { white } = await playing();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(white.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('a connection that stops answering is ended', async () => {
+    await start(40);
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice);
+    const silent = await connect(gameId, alice, { autoPong: false });
+    await silent.waitFor('authenticated');
+    expect((await silent.closed).code).toBe(1006); // terminated, no close frame
+  });
+});
+
+describe('messages', () => {
+  beforeEach(async () => {
+    await start();
+  });
+
+  it('before "authenticated": NOT_AUTHENTICATED', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice);
+    const release = holdSessionChecks();
+    const client = await connect(gameId, alice);
+    client.ws.send(JSON.stringify({ type: 'resign' }));
+    const error = await client.waitFor('error');
+    expect(error).toMatchObject({
+      code: 'NOT_AUTHENTICATED',
+      message: "Wait for 'authenticated' before sending messages",
+    });
+    release();
+    await client.waitFor('authenticated'); // the check then finishes normally
+  });
+
+  it('a player who leaves while the session is being checked: nothing more happens', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice);
+    const release = holdSessionChecks();
+    const client = await connect(gameId, alice);
+    client.ws.close();
+    await client.closed;
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(client.messages).toEqual([]);
+    expect(playerIdsInGames().size).toBe(0);
+  });
+
+  it('a binary message is refused as invalid', async () => {
+    const { white } = await playing();
+    white.ws.send(Buffer.from([1, 2, 3]), { binary: true });
+    const error = await white.waitFor('error');
+    expect(error).toMatchObject({ code: 'INVALID_MESSAGE', message: 'Messages must be JSON text' });
+  });
+
+  it('every game action reaches the game: move with promotion, draws, rematches', async () => {
+    const { white, black } = await playing();
+    const calls: string[] = [];
+    for (const name of ACTIONS) replaced[name] = () => void calls.push(name);
+    for (const type of [
+      'resign',
+      'offer_draw',
+      'accept_draw',
+      'decline_draw',
+      'offer_rematch',
+      'accept_rematch',
+      'decline_rematch',
+    ]) {
+      black.ws.send(JSON.stringify({ type }));
+    }
+    white.ws.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+    white.ws.send(JSON.stringify({ type: 'move', from: 'a7', to: 'a8', promotion: 'q' }));
+    for (let i = 0; i < 100 && calls.length < 9; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(calls.sort()).toEqual(
+      [
+        'acceptDraw',
+        'acceptRematch',
+        'declineDraw',
+        'declineRematch',
+        'makeMove',
+        'makeMove',
+        'offerDraw',
+        'offerRematch',
+        'resign',
+      ].sort(),
+    );
+    expect(gamesService.makeMove).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
+      from: 'a7',
+      to: 'a8',
+      promotion: 'q',
+    });
+  });
+
+  it('an unexpected server error answers INTERNAL_ERROR without details', async () => {
+    const { black } = await playing();
+    replaced.resign = () => {
+      throw new TypeError('secret internals');
+    };
+    black.ws.send(JSON.stringify({ type: 'resign' }));
+    const error = await black.waitFor('error');
+    expect(error.code).toBe('INTERNAL_ERROR');
+    expect(JSON.stringify(error)).not.toContain('secret internals');
+  });
+});
+
+describe('players in games (Insights)', () => {
+  beforeEach(async () => {
+    await start();
+  });
+
+  it('counts each player once, however many connections', async () => {
+    const { alice, bob, gameId } = await playing();
+    const extra = await connect(gameId, alice);
+    await extra.waitFor('game_state');
+    expect(playerIdsInGames()).toEqual(new Set([alice.playerId, bob.playerId]));
+    expect(countPlayersInGames()).toEqual({ players: 2, connections: 3 });
+  });
+
+  it('a connection still being checked is not a player yet', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice);
+    await connect(gameId); // no cookie: never authenticated
+    expect(playerIdsInGames().size).toBe(0);
+  });
+});
