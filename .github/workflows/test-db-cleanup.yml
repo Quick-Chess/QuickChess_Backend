@@ -15,7 +15,10 @@ name: Test database cleanup
 
 on:
   schedule:
-    - cron: '30 18 * * *' # 18:30 UTC = 00:00 IST (GitHub's cron is always UTC)
+    # Every day (0-6 = Sunday to Saturday). GitHub runs a scheduled workflow as the last person
+    # who changed this cron line; if their account can't run it, every night ends in
+    # startup_failure (#114). Fix: rewrite the line (same schedule) so it moves to whoever merges.
+    - cron: '30 18 * * 0-6' # 18:30 UTC = 00:00 IST (GitHub's cron is always UTC)
   workflow_dispatch:
     inputs:
       dry_run:
