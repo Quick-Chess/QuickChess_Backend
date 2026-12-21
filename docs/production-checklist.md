@@ -2,13 +2,13 @@
 
 [← Back to the README](../README.md)
 
-Things to verify on a production server. (The deployment itself is handled by the maintainers.)
+Things to verify on a production server. Deploys are automatic after approval: see [Automatic deploys](#automatic-deploys).
 
 - [ ] **`.env` on the server**: every variable from [.env.example](../.env.example), with production
       values (see [Environment variables](../README.md#environment-variables)). The server reads `.env`
-      from the folder it is started in, so the systemd service needs
-      `WorkingDirectory=<the backend folder>` (without it, systemd starts in `/` and the server
-      stops at startup with "missing settings").
+      from the folder it is started in, so the process manager must start it there
+      (pm2's `exec cwd`, or systemd's `WorkingDirectory=<the backend folder>`; started elsewhere, the
+      server stops at startup with "missing settings").
 - [ ] **Health checks**: point your platform's liveness check at `GET /health` and readiness
       check at `GET /health/ready`. Readiness waits at most 2.5 s for the database, so give the
       check a timeout of 3 s or more.
@@ -32,3 +32,53 @@ Things to verify on a production server. (The deployment itself is handled by th
 - [ ] **`JWT_SECRET`**: a new random secret, not the one from your computer.
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).
+
+## Automatic deploys
+
+GitHub issue #116, the same approach as AthletiQ_Backend. A push to `main` runs **Main build**;
+when it passes, [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) waits for a
+maintainer's approval, SSHes into the server, checks out that exact commit in the backend folder
+and runs [scripts/deploy.sh](../scripts/deploy.sh):
+
+1. `npm ci` + `npm run build` (the running version keeps serving);
+2. `npm run db:migrate`;
+3. `pm2 reload chess-api` with `GIT_COMMIT` set (the existing process is kept, never replaced);
+4. waits up to 60 s for `/health/ready`;
+5. not ready → checks out the previous live commit (`.deployed-commit`), rebuilds and reloads it.
+   A failed build or migration never touches the running process.
+
+**Migrations only move forward**: a rollback doesn't undo them, so every migration must also work
+with the previous version (add columns and tables first, remove them in a later release).
+
+**One-time setup** (the full steps with every command are in GitHub issue #116):
+
+- [ ] Server: the backend folder is a git clone of this repo with no local edits, reading it with a
+      read-only **deploy key**; `.env` in it; pm2 process `chess-api` started there, saved with
+      `pm2 save` + `pm2 startup`.
+- [ ] A separate **Actions key** in the server's `~/.ssh/authorized_keys`; port 22 open to
+      `0.0.0.0/0` with key-only login (`sudo sshd -T | grep -i passwordauthentication` → `no`).
+- [ ] GitHub → Settings → Environments → **`production`**: required reviewers `maintainers`,
+      deployment branch `main`.
+  - Secrets: `EC2_SSH_KEY` (the Actions private key), `EC2_KNOWN_HOSTS` (the server's host key line).
+  - Variables: `APP_DIR` (required: the backend folder's full path); `EC2_HOST`
+    (default `chess-api.quadtekk.in`), `EC2_USER` (default `ec2-user`), `PM2_APP` (default
+    `chess-api`) only if they differ.
+
+**By hand on the server** (e.g. GitHub Actions is down), in the backend folder:
+
+```bash
+git fetch --prune origin && git checkout -q --detach origin/main && bash scripts/deploy.sh   # deploy main
+git checkout -q --detach <older commit> && bash scripts/deploy.sh                             # roll back
+```
+
+| Error in the Deploy log                    | Fix                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------- |
+| `Set the EC2_SSH_KEY and EC2_KNOWN_HOSTS…` | Add the secrets to the environment named exactly `production`                         |
+| `Set the APP_DIR variable…`                | Add the `APP_DIR` variable to `production`                                            |
+| `Permission denied (publickey)`            | The Actions key isn't in `authorized_keys`, or was pasted without its BEGIN/END lines |
+| `Host key verification failed`             | `EC2_KNOWN_HOSTS` is wrong, or the server was replaced                                |
+| `Connection timed out`                     | Port 22 isn't open to `0.0.0.0/0`                                                     |
+| `commit is not on main`                    | The manual run was started from another branch                                        |
+| `another deploy is running`                | A manual deploy is running on the server; re-run when it finishes                     |
+| `pm2 process 'chess-api' not found`        | Set `PM2_APP` to the name in `pm2 ls`                                                 |
+| `new version did not become ready`         | Already rolled back (the site stays up); the log above shows why                      |

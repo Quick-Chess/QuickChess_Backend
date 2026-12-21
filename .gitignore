@@ -23,3 +23,6 @@ Thumbs.db
 
 # Shelved modules (kept locally until rebuilt; never committed).
 _shelved/
+
+# Written on the server by scripts/deploy.sh: the commit that is live (GitHub issue #116).
+.deployed-commit
