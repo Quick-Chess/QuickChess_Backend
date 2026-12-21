@@ -1842,3 +1842,12 @@ A second review, done one item at a time.
   suite was asked to use).
 - **Risk:** the test database is public, so anyone could sign up an `e2e_…` account there and
   keep it. It is fake data only, by the database's own rules; a username like that is harmless.
+
+## Step 67 — The cleanup deletes the end-to-end test accounts again (GitHub issue #117)
+
+- **Replaces step 66.** The `e2e_` exemption is gone: every account older than 7 days is deleted,
+  the end-to-end suite's included, as before (the user's choice).
+- **Why it is safe:** the suite logs in before every run and signs the account up again when the
+  login fails, with the same secret passwords (QuickChess_E2E, its global setup). Concurrent runs
+  that both recreate an account retry the login instead of failing.
+- **Gain:** one rule for all test data, and nothing on the public test database lives forever.
