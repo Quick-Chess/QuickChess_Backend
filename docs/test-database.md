@@ -71,6 +71,10 @@ npm run db:cleanup-test                # deletes
 ```
 
 Or on GitHub: **Actions → Test database cleanup → Run workflow** (tick _dry run_ to only count).
+
+**If the nightly run shows `startup_failure`:** GitHub runs the schedule as the last person who
+changed its `cron` line, and fails to start it when that account can't run it. Rewrite the line
+with the same schedule in a pull request; the schedule then runs as whoever merges it (#114).
 Each run logs one line with the cutoff and the rows deleted per table.
 
 **Good to know:**
