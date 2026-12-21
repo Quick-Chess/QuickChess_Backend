@@ -1899,3 +1899,9 @@ A second review, done one item at a time.
 - **The server pulls over HTTPS with no key**: the repository is public, and the organization
   blocks deploy keys. If it ever goes private, the server needs read access again (deploy keys
   enabled by an owner, or the workflow sending the code itself).
+- **Started on `push`, with its own Build job** (GitHub issue #128): the first version started
+  after **Main build** (`workflow_run`), but the Quick-Chess organization doesn't allow that event
+  to start workflows (`startup_failure`, no jobs). The deploy workflow now type-checks and builds
+  the commit itself and deploys only if that passes. Main build still runs too (about a minute of
+  duplicate CI). _Alternative:_ a deploy job inside Main build (no duplicate build, but deploys
+  wouldn't show as their own workflow).

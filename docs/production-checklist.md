@@ -35,9 +35,9 @@ Things to verify on a production server. Deploys are automatic on every merge to
 
 ## Automatic deploys
 
-GitHub issue #116, the same approach as AthletiQ_Backend. A push to `main` runs **Main build**;
-when it passes, [.github/workflows/deploy.yml](../.github/workflows/deploy.yml) deploys at once
-(no approval step: the pull request's review is the approval), SSHes into the server, checks out that exact commit in the backend folder
+GitHub issue #116, the same approach as AthletiQ_Backend. On every push to `main`,
+[.github/workflows/deploy.yml](../.github/workflows/deploy.yml) type-checks and builds the commit;
+if that passes it deploys at once (no approval step: the pull request's review is the approval), SSHes into the server, checks out that exact commit in the backend folder
 and runs [scripts/deploy.sh](../scripts/deploy.sh):
 
 1. `npm ci` + `npm run build` (the running version keeps serving);
@@ -72,14 +72,15 @@ git fetch --prune origin && git checkout -q --detach origin/main && bash scripts
 git checkout -q --detach <older commit> && bash scripts/deploy.sh                             # roll back
 ```
 
-| Error in the deploy log                    | Fix                                                                                   |
-| ------------------------------------------ | ------------------------------------------------------------------------------------- |
-| `Set the EC2_SSH_KEY and EC2_KNOWN_HOSTS…` | Add the secrets to the environment named exactly `production`                         |
-| `Set the APP_DIR variable…`                | Add the `APP_DIR` variable to `production`                                            |
-| `Permission denied (publickey)`            | The Actions key isn't in `authorized_keys`, or was pasted without its BEGIN/END lines |
-| `Host key verification failed`             | `EC2_KNOWN_HOSTS` is wrong, or the server was replaced                                |
-| `Connection timed out`                     | Port 22 isn't open to `0.0.0.0/0`                                                     |
-| `commit is not on main`                    | The manual run was started from another branch                                        |
-| `another deploy is running`                | A manual deploy is running on the server; re-run when it finishes                     |
-| `pm2 process 'chess-api' not found`        | Set `PM2_APP` to the name in `pm2 ls`                                                 |
-| `new version did not become ready`         | Already rolled back (the site stays up); the log above shows why                      |
+| Error in the deploy log                    | Fix                                                                                           |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `Set the EC2_SSH_KEY and EC2_KNOWN_HOSTS…` | Add the secrets to the environment named exactly `production`                                 |
+| `Set the APP_DIR variable…`                | Add the `APP_DIR` variable to `production`                                                    |
+| `Permission denied (publickey)`            | The Actions key isn't in `authorized_keys`, or was pasted without its BEGIN/END lines         |
+| `Host key verification failed`             | `EC2_KNOWN_HOSTS` is wrong, or the server was replaced                                        |
+| `Connection timed out`                     | Port 22 isn't open to `0.0.0.0/0`                                                             |
+| `commit is not on main`                    | The manual run was started from another branch                                                |
+| `another deploy is running`                | A manual deploy is running on the server; re-run when it finishes                             |
+| `pm2 process 'chess-api' not found`        | Set `PM2_APP` to the name in `pm2 ls`                                                         |
+| `new version did not become ready`         | Already rolled back (the site stays up); the log above shows why                              |
+| Deploy never starts (`startup_failure`)    | The workflow must start on `push`: the organization blocks `workflow_run` (GitHub issue #128) |

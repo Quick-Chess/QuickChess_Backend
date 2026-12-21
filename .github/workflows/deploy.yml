@@ -1,6 +1,6 @@
-# Deploys main to the EC2 server (GitHub issue #116), the same way as AthletiQ_Backend: when
-# "Main build" passes on a push to main (a merged pull request, which already needed a code
-# reviewer's approval), it deploys at once with no further approval: SSHes into the server,
+# Deploys main to the EC2 server (GitHub issue #116), the same way as AthletiQ_Backend: on every
+# push to main (a merged pull request, which already needed a code reviewer's approval), the Build
+# job type-checks and builds; if it passes, the Deploy job runs at once with no further approval: SSHes into the server,
 # checks out that exact commit in the backend folder and runs scripts/deploy.sh (build → migrate → pm2 reload → health check →
 # rollback on failure). Also runnable by hand: Actions → Deploy to EC2 (PROD) → Run workflow (branch main).
 #
@@ -10,10 +10,10 @@
 #   variables APP_DIR (required: the backend folder on the server), EC2_HOST, EC2_USER, PM2_APP (optional)
 name: Deploy to EC2 (PROD)
 
+# Starts on push, not after "Main build" (workflow_run): the Quick-Chess organization doesn't allow
+# workflow_run to start workflows (GitHub issue #128), so this workflow builds the commit itself.
 on:
-  workflow_run:
-    workflows: [Main build]
-    types: [completed]
+  push:
     branches: [main]
   workflow_dispatch:
 
@@ -26,18 +26,38 @@ permissions:
   contents: read
 
 jobs:
+  build:
+    name: Build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
   deploy:
     name: Deploy to EC2
-    if: >-
-      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
       name: production
       url: https://chess-api.quadtekk.in/health/ready
     env:
-      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      SHA: ${{ github.sha }}
     steps:
       - name: Configure SSH
         env:
