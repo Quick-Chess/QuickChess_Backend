@@ -1874,3 +1874,28 @@ A second review, done one item at a time.
 - Covered: unique constraints → 409 codes, concurrent sign-ups and token renewals, the
   all-or-nothing game save and the dropped rematch link, filters and paging, stats, the Insights
   totals and time-zone buckets (India, New York), snapshots, and the logs dashboard queries.
+
+## Step 70 — Automatic deploys to EC2 with pm2 on every merge to main (GitHub issue #116)
+
+- **The same shape as AthletiQ_Backend's deploy**, which already works: after **Main build**
+  passes, a workflow SSHes into the server, checks out the commit and runs `scripts/deploy.sh`
+  there. _Alternatives:_ uploading a build artifact into release folders (more moving parts on
+  the server), Docker (QuickChess already runs under pm2), AWS CodeDeploy (an agent and IAM setup
+  for one server).
+- **No approval step before a deploy**: merging to `main` already needs a code reviewer's
+  approval and every check passing, so a merge deploys at once. The `production` environment only
+  holds the secrets and limits deploys to `main`. _Alternative:_ required reviewers on the
+  environment (a second click per merge, and merged code could sit undeployed). Cost: a deploy
+  ends live games whenever a merge lands.
+- **The existing pm2 process `chess-api` is kept**: deploys only `pm2 reload` it with
+  `--update-env` (to pass `GIT_COMMIT`). Nothing on the server is recreated.
+- **Rollback by rebuild in the same folder**: the last healthy commit is in `.deployed-commit`;
+  if `/health/ready` fails, the script checks it out, rebuilds and reloads (1–3 minutes). A failed
+  build or migration never reloads. Migrations aren't undone, so they must stay backward compatible.
+- **Build on the server with `npm ci`**: it installs TypeScript and drizzle-kit, so
+  `npm run db:migrate` works as it does by hand.
+- **SSH port 22 open to the internet, key login only**: GitHub's runners have changing IPs; the
+  Actions key is separate from the maintainers' keys, so it can be revoked alone.
+- **The server pulls over HTTPS with no key**: the repository is public, and the organization
+  blocks deploy keys. If it ever goes private, the server needs read access again (deploy keys
+  enabled by an owner, or the workflow sending the code itself).

@@ -337,7 +337,7 @@ QuickChess runs in production at:
 | Database            | Neon (managed PostgreSQL)                | —                                   |
 | Test database       | Separate Neon project, shared and public | used by contributors' local servers |
 
-- **Deployments are done by the maintainers** from `main`. Contributors don't need server access: once your pull request is merged, it goes out with the next deployment.
+- **Deploys are automatic** (GitHub issue #116): when **Main build** passes on `main`, the **Deploy** workflow builds, migrates and reloads the server at once, and rolls back by itself if the new version isn't healthy. The only approval is the pull request's code review: once your pull request is merged, it is live a few minutes later. Contributors don't need server access. Setup: [docs/production-checklist.md](docs/production-checklist.md#automatic-deploys).
 - **Restarts end games in progress.** Live games are kept in memory, so a deploy ends them; finished games are safe in the database.
 - **For anyone running their own instance:** [docs/production-checklist.md](docs/production-checklist.md) lists what the server needs (HTTPS, environment, health checks, migrations).
 

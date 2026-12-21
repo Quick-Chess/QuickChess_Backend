@@ -1,0 +1,73 @@
+# Deploys main to the EC2 server (GitHub issue #116), the same way as AthletiQ_Backend: when
+# "Main build" passes on a push to main (a merged pull request, which already needed a code
+# reviewer's approval), it deploys at once with no further approval: SSHes into the server,
+# checks out that exact commit in the backend folder and runs scripts/deploy.sh (build → migrate → pm2 reload → health check →
+# rollback on failure). Also runnable by hand: Actions → Deploy → Run workflow (branch main).
+#
+# Setup (docs/production-checklist.md → Automatic deploys), all in the "production" environment:
+# (The environment holds the secrets only: give it no required reviewers, so deploys don't wait.)
+#   secrets   EC2_SSH_KEY (private key GitHub logs in with), EC2_KNOWN_HOSTS (the server's host key line)
+#   variables APP_DIR (required: the backend folder on the server), EC2_HOST, EC2_USER, PM2_APP (optional)
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [Main build]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a running deploy is never cancelled.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy to EC2
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://chess-api.quadtekk.in/health/ready
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Configure SSH
+        env:
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          EC2_KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$EC2_SSH_KEY" ] || [ -z "$EC2_KNOWN_HOSTS" ]; then
+            echo "::error::Set the EC2_SSH_KEY and EC2_KNOWN_HOSTS secrets in the production environment (docs/production-checklist.md)."
+            exit 1
+          fi
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy ${{ env.SHA }} on the server
+        env:
+          EC2_HOST: ${{ vars.EC2_HOST || 'chess-api.quadtekk.in' }}
+          EC2_USER: ${{ vars.EC2_USER || 'ec2-user' }}
+          APP_DIR: ${{ vars.APP_DIR }}
+          PM2_APP: ${{ vars.PM2_APP || 'chess-api' }}
+        run: |
+          if [ -z "$APP_DIR" ]; then
+            echo "::error::Set the APP_DIR variable (the backend folder on the server) in the production environment."
+            exit 1
+          fi
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 \
+            "$EC2_USER@$EC2_HOST" \
+            "set -e; cd '$APP_DIR'; git fetch --prune -q origin;
+             git merge-base --is-ancestor $SHA origin/main || { echo 'commit is not on main'; exit 1; };
+             git checkout -q --detach $SHA; PM2_APP='$PM2_APP' bash scripts/deploy.sh"
+
+      - name: Public health check
+        run: curl -fsS --retry 6 --retry-delay 5 --retry-all-errors https://chess-api.quadtekk.in/health/ready
