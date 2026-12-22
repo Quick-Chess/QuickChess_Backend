@@ -63,10 +63,17 @@ export interface UciEngineOptions {
   onDead?: (reason: string) => void;
 }
 
-/** Starts a real Stockfish binary: no shell, stderr ignored, no window on Windows. */
-export function spawnStockfish(path: string): SpawnEngine {
+/**
+ * Starts a real Stockfish binary: no shell, stderr ignored, no window on Windows. `args` are
+ * fixed by the caller, never user input (the integration tests run a stand-in engine script).
+ */
+export function spawnStockfish(path: string, args: readonly string[] = []): SpawnEngine {
   return () =>
-    spawn(path, [], { shell: false, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+    spawn(path, [...args], {
+      shell: false,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
 }
 
 interface RunningSearch {
