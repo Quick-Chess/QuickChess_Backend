@@ -133,6 +133,13 @@ const envSchema = z.object({
   // every renewal, so this is how long a user can stay away without being logged out.
   ACCESS_TOKEN_TTL: ttl,
   REFRESH_TOKEN_TTL: ttl,
+
+  // better-auth (GitHub issue #130, src/auth/auth.ts). Its secret signs its cookies and tokens:
+  // random, at least 32 characters, different from JWT_SECRET.
+  BETTER_AUTH_SECRET: z.string().min(32, 'Must be at least 32 characters'),
+  // This backend's public address, which better-auth builds its own links with, e.g.
+  // https://chess-api.example.com (production) or http://localhost:3000 (your machine).
+  BETTER_AUTH_URL: origin,
 });
 
 /**

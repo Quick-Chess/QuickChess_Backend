@@ -107,7 +107,7 @@ npm ci
 cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Open `.env` and set `JWT_SECRET` (see [Environment variables](#environment-variables)). The database is already chosen: `USE_TEST_DATABASE=true`. Generate a secret with:
+Open `.env` and set `JWT_SECRET` and `BETTER_AUTH_SECRET`, two different secrets (see [Environment variables](#environment-variables)). The database is already chosen: `USE_TEST_DATABASE=true`. Generate each secret with:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -184,24 +184,26 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 - **The WebSocket limits (`WS_*`) are optional.** Unset, the defaults in the table are used; a value that is set must be valid.
 - **Never commit `.env`.** It's in `.gitignore`; `.env.example` holds placeholders only.
 
-| Variable                        | Example (local)                              | Production                  | What it does                                                                                                                    |
-| ------------------------------- | -------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `PORT`                          | `3000`                                       | `3000`                      | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                                              |
-| `MAX_LIVE_GAMES`                | `5`                                          | sized to the server         | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES`                              |
-| `WS_MESSAGES_PER_SECOND`        | not set (default `10`)                       | not set (default `10`)      | Optional. WebSocket messages a connection may send per second, after its burst                                                  |
-| `WS_MESSAGE_BURST`              | not set (default `20`)                       | not set (default `20`)      | Optional. Messages a connection may send at once before the per-second rate applies                                             |
-| `WS_STRIKES_BEFORE_CLOSE`       | not set (default `3`)                        | not set (default `3`)       | Optional. `RATE_LIMITED` warnings within a minute that close the connection (`4429`)                                            |
-| `WS_MAX_CONNECTIONS_PER_PLAYER` | not set (default `10`)                       | not set (default `10`)      | Optional. Open WebSocket connections per player (one per game tab). One more is closed with `4429`                              |
-| `CORS_ORIGINS`                  | `http://localhost:5173`                      | `https://chess.quadtekk.in` | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted                                            |
-| `APP_ORIGINS`                   | not set (default `https://localhost`)        | not set                     | Optional. The mobile apps' page origins: token login and WebSocket tickets only, never cookies                                  |
-| `MIN_ANDROID_VERSION`           | not set                                      | not set until needed        | Optional. Oldest Android app version served; older apps get `426 UPGRADE_REQUIRED`. Raise it only after the new APK is released |
-| `ANDROID_DOWNLOAD_URL`          | not set (default: latest GitHub release APK) | not set                     | Optional. Where a too-old app downloads the current APK                                                                         |
-| `GIT_COMMIT`                    | not set                                      | the deployed commit         | Optional. Shown on the Insights page: `GIT_COMMIT=$(git rev-parse --short HEAD)`                                                |
-| `USE_TEST_DATABASE`             | `true`                                       | **never set**               | `true`: use the shared, public test database (no logs saved in it, small connection pool)                                       |
-| `DATABASE_URL`                  | not set (or your own DB)                     | Neon production             | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`                                   |
-| `JWT_SECRET`                    | 64 random hex characters                     | a different random value    | Signs login tokens. At least 32 characters                                                                                      |
-| `ACCESS_TOKEN_TTL`              | `15m`                                        | `15m`                       | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                                                         |
-| `REFRESH_TOKEN_TTL`             | `7d`                                         | `7d`                        | How long a user can stay away before being logged out                                                                           |
+| Variable                        | Example (local)                              | Production                      | What it does                                                                                                                    |
+| ------------------------------- | -------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `PORT`                          | `3000`                                       | `3000`                          | Port for HTTP and the WebSocket (`/ws/games/<id>`)                                                                              |
+| `MAX_LIVE_GAMES`                | `5`                                          | sized to the server             | Most games held in memory at once. At the limit, creating a game returns `503 TOO_MANY_LIVE_GAMES`                              |
+| `WS_MESSAGES_PER_SECOND`        | not set (default `10`)                       | not set (default `10`)          | Optional. WebSocket messages a connection may send per second, after its burst                                                  |
+| `WS_MESSAGE_BURST`              | not set (default `20`)                       | not set (default `20`)          | Optional. Messages a connection may send at once before the per-second rate applies                                             |
+| `WS_STRIKES_BEFORE_CLOSE`       | not set (default `3`)                        | not set (default `3`)           | Optional. `RATE_LIMITED` warnings within a minute that close the connection (`4429`)                                            |
+| `WS_MAX_CONNECTIONS_PER_PLAYER` | not set (default `10`)                       | not set (default `10`)          | Optional. Open WebSocket connections per player (one per game tab). One more is closed with `4429`                              |
+| `CORS_ORIGINS`                  | `http://localhost:5173`                      | `https://chess.quadtekk.in`     | Comma-separated web origins allowed to call the API with cookies. `*` isn't accepted                                            |
+| `APP_ORIGINS`                   | not set (default `https://localhost`)        | not set                         | Optional. The mobile apps' page origins: token login and WebSocket tickets only, never cookies                                  |
+| `MIN_ANDROID_VERSION`           | not set                                      | not set until needed            | Optional. Oldest Android app version served; older apps get `426 UPGRADE_REQUIRED`. Raise it only after the new APK is released |
+| `ANDROID_DOWNLOAD_URL`          | not set (default: latest GitHub release APK) | not set                         | Optional. Where a too-old app downloads the current APK                                                                         |
+| `GIT_COMMIT`                    | not set                                      | the deployed commit             | Optional. Shown on the Insights page: `GIT_COMMIT=$(git rev-parse --short HEAD)`                                                |
+| `USE_TEST_DATABASE`             | `true`                                       | **never set**                   | `true`: use the shared, public test database (no logs saved in it, small connection pool)                                       |
+| `DATABASE_URL`                  | not set (or your own DB)                     | Neon production                 | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`                                   |
+| `JWT_SECRET`                    | 64 random hex characters                     | a different random value        | Signs login tokens. At least 32 characters                                                                                      |
+| `ACCESS_TOKEN_TTL`              | `15m`                                        | `15m`                           | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                                                         |
+| `REFRESH_TOKEN_TTL`             | `7d`                                         | `7d`                            | How long a user can stay away before being logged out                                                                           |
+| `BETTER_AUTH_SECRET`            | 64 random hex characters                     | a different random value        | Signs better-auth's cookies and tokens (`/api/auth`, #130). At least 32 characters, not the same as `JWT_SECRET`                |
+| `BETTER_AUTH_URL`               | `http://localhost:3000`                      | `https://chess-api.quadtekk.in` | This backend's public address (an origin: no path, no trailing slash); better-auth builds its links with it                     |
 
 **Optional:**
 

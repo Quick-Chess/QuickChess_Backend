@@ -21,6 +21,8 @@ const REQUIRED = {
   JWT_SECRET: 'a-secret-of-at-least-thirty-two-characters',
   ACCESS_TOKEN_TTL: '15m',
   REFRESH_TOKEN_TTL: '7d',
+  BETTER_AUTH_SECRET: 'another-secret-of-at-least-32-characters',
+  BETTER_AUTH_URL: 'http://localhost:3000',
 };
 
 /** The WebSocket limits (optional), set to values other than their defaults. */
@@ -103,6 +105,14 @@ describe('parseEnv', () => {
 
   it('refuses a JWT_SECRET shorter than 32 characters', () => {
     expect(parseError({ ...VALID, JWT_SECRET: 'short' })).toContain('JWT_SECRET');
+  });
+
+  it('better-auth: a secret of 32+ characters and the backend address as an origin (GitHub issue #130)', () => {
+    expect(parseError({ ...VALID, BETTER_AUTH_SECRET: 'short' })).toContain('BETTER_AUTH_SECRET');
+    expect(parseError({ ...VALID, BETTER_AUTH_URL: 'http://localhost:3000/' })).toContain(
+      'BETTER_AUTH_URL',
+    );
+    expect(parseError({ ...VALID, BETTER_AUTH_URL: 'not a url' })).toContain('BETTER_AUTH_URL');
   });
 
   it('returns a frozen object', () => {

@@ -28,7 +28,7 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 | `npm run admin:create`                  | Create an admin login for the `/admin` dashboard                               |
 | `npm run db:cleanup-test`               | The nightly test-DB cleanup (run by a workflow, not by hand)                   |
 
-**Setup:** `cp .env.example .env`, keep `USE_TEST_DATABASE=true`, set `JWT_SECRET` (32+ random characters), `npm run dev`. The frontend dev server (port 5173) proxies `/api` and `/ws` here.
+**Setup:** `cp .env.example .env`, keep `USE_TEST_DATABASE=true`, set `JWT_SECRET` and `BETTER_AUTH_SECRET` (two different values, 32+ random characters), `npm run dev`. The frontend dev server (port 5173) proxies `/api` and `/ws` here.
 
 ## Architecture in one screen
 
@@ -36,7 +36,10 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 src/server.ts      start: DB check → log saving → createApp → HTTP server → WebSocket on /ws/games/<id> → listen
                    every 4 h: remove stale waiting games; SIGINT/SIGTERM: graceful shutdown (10 s max)
 src/app.ts         middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
-                   → json (100 kb) → routes → notFound → errorHandler
+                   → checkAppVersion → /api/auth/* (better-auth, reads its own body) → json (100 kb)
+                   → routes → notFound → errorHandler
+auth/auth.ts       better-auth (epic #138): the one instance, /api/auth; foundation only (#130), the
+                   app still signs in through /auth until the switch-over (#131); sign-up off until then
 routes/ → controllers/ → services/ → repositories/ → db/
           (HTTP only,    (rules,       (SQL behind an interface;
            zod parse)     no req/res)   swapped for in-memory fakes in tests)
@@ -49,7 +52,7 @@ drizzle/           generated SQL migrations (never edit an applied one)
 tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, real WebSocket clients)
 ```
 
-**HTTP routes:** `/health`, `/health/ready` · `/auth/signup|login|refresh|logout` · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/ws-tickets` (apps) · `/app/version` · `/insights/summary|trends` (logged-in players, #106) · `/admin/login|logout|logs|logs/summary|live` + the static dashboard. Details: [docs/api.md](docs/api.md).
+**HTTP routes:** `/health`, `/health/ready` · `/auth/signup|login|refresh|logout` · `/api/auth/*` (better-auth: `sign-in/username`, `sign-in/email`, `sign-up/email` (off until #131), `get-session`, `sign-out`) · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/ws-tickets` (apps) · `/app/version` · `/insights/summary|trends` (logged-in players, #106) · `/admin/login|logout|logs|logs/summary|live` + the static dashboard. Details: [docs/api.md](docs/api.md).
 
 ## Key flows
 
@@ -73,7 +76,7 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 
 ## Tests
 
-- Jest with ts-jest (ESM). `tests/setup-env.ts` sets the env; `tests/setup-repositories.ts` installs the in-memory repositories (`tests/support/memory-repositories.ts`) before every test: **tests never use a real database or network** beyond localhost sockets.
+- Jest with ts-jest (ESM). `tests/setup-env.ts` sets the env; `tests/setup-repositories.ts` installs the in-memory repositories (`tests/support/memory-repositories.ts`) before every test: **tests never use a real database or network** beyond localhost sockets. The exception is `tests/db/`: the repositories and better-auth (`createAuth(database.db, …)` passed to `createApp({ auth })`) against PGlite, a Postgres inside the test process with every migration applied (`tests/support/test-database.ts`, #119).
 - HTTP: `tests/support/request.ts` (supertest with an allowed `Origin`), `tests/support/players.ts` (`createTestPlayer`). WebSocket: `tests/integration/websocket/ws.test.ts` starts a real server on a random port; helpers `connect(gameId, cookie)`, `authenticatedClient`, `enterGame`, `connectToOwnGame`, `createGame`, `playingPair`.
 - Time: fake timers or `jest.spyOn(Date, 'now')`; never real waits.
 - Every change needs tests; a bug fix starts with a failing test. Don't remove a test without a replacement.

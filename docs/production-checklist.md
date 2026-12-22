@@ -18,7 +18,9 @@ Things to verify on a production server. Deploys are automatic on every merge to
 - [ ] **Restarts end live games**: games in progress are in memory, so every deploy or crash
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that
-      brings new migrations; 0007 adds `insight_snapshots` and two indexes for Insights, #106).
+      brings new migrations; 0007 adds `insight_snapshots` and two indexes for Insights, #106;
+      0008 adds better-auth's tables and `users` columns, and lets `users.password_hash` be empty,
+      #130).
 - [ ] **Insights** (#106): optionally set `GIT_COMMIT=$(git rev-parse --short HEAD)` on each
       deploy, so the Insights page shows which commit runs. Readiness (`/health/ready`) answers 503 while it is unreachable.
 - [ ] **Never `USE_TEST_DATABASE`** in the production `.env`: that database is public, and
@@ -30,6 +32,10 @@ Things to verify on a production server. Deploys are automatic on every merge to
       apps get `426 UPGRADE_REQUIRED` and an update screen), then deploy the change. Raising it
       before the APK is out locks every app user out.
 - [ ] **`JWT_SECRET`**: a new random secret, not the one from your computer.
+- [ ] **`BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`** (GitHub issue #130): another new random
+      secret (not `JWT_SECRET`), and the API's public address, `https://chess-api.quadtekk.in`.
+      Add both to the server's `.env` **before** merging #130: the new version refuses to start
+      without them (the deploy then rolls back to the previous commit).
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).
 

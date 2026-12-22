@@ -5,8 +5,14 @@
  * "prakash" are the same account. The unique constraints make the database refuse duplicates
  * even if two sign-ups with the same name arrive at the same moment. Their names are exported
  * so the code can tell which one a duplicate hit.
+ *
+ * It is also better-auth's `user` model (GitHub issue #130, src/auth/auth.ts): name,
+ * emailVerified, image (better-auth's own fields) and displayUsername (its username plugin).
+ * better-auth keeps the password in `accounts`, not here. Until the switch-over (#131) the old
+ * login still uses passwordHash, so it stays, but may be empty: accounts created through
+ * better-auth have none. It is removed after the switch-over (#137).
  */
-import { index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { boolean, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 export const USERS_USERNAME_UNIQUE = 'users_username_unique';
 export const USERS_EMAIL_UNIQUE = 'users_email_unique';
@@ -17,7 +23,16 @@ export const users = pgTable(
     id: uuid().primaryKey().defaultRandom(),
     username: text().notNull().unique(USERS_USERNAME_UNIQUE),
     email: text().notNull().unique(USERS_EMAIL_UNIQUE),
-    passwordHash: text().notNull(), // bcrypt hash, never the password itself
+    passwordHash: text(), // bcrypt hash, never the password itself; the old login only
+    // better-auth requires a name; QuickChess shows usernames, so sign-up sets it to the username.
+    // The default is only for rows created by the old sign-up (and existing rows when the column
+    // is added).
+    name: text().notNull().default(''),
+    emailVerified: boolean().notNull().default(false),
+    image: text(),
+    // better-auth's username plugin field for a display form; sign-up sets it to the username.
+    // QuickChess shows `username`.
+    displayUsername: text(),
     // timestamptz: an exact moment, independent of the server's time zone.
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true })

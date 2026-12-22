@@ -67,6 +67,18 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                |
 | 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                 |
 
+**better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
+`{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`). Unused by the app until the
+switch-over (#131), which decides how the frontend reads them. Its own codes include
+`INVALID_USERNAME_OR_PASSWORD` / `INVALID_EMAIL_OR_PASSWORD` (401),
+`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422), `USERNAME_IS_ALREADY_TAKEN`, `PASSWORD_TOO_SHORT` and
+`EMAIL_PASSWORD_SIGN_UP_DISABLED` (400). Ours, from the hook in `src/auth/auth.ts`:
+
+| Status | Code                | When                                                                                   |
+| ------ | ------------------- | -------------------------------------------------------------------------------------- |
+| 400    | `PASSWORD_TOO_LONG` | Sign-up or sign-in with a password over 72 bytes (bcrypt would ignore the rest)        |
+| 400    | `VALIDATION_ERROR`  | Sign-up breaks a `/auth/signup` rule or uses a reserved username; `message` says which |
+
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
 `INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`, `NOT_A_PLAYER`,
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,

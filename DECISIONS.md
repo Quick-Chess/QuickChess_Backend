@@ -1905,3 +1905,81 @@ A second review, done one item at a time.
   the commit itself and deploys only if that passes. Main build still runs too (about a minute of
   duplicate CI). _Alternative:_ a deploy job inside Main build (no duplicate build, but deploys
   wouldn't show as their own workflow).
+
+## Step 71 — better-auth foundation: its tables, bcrypt kept, served at `/api/auth` (GitHub issue #130, epic #138)
+
+The first step of moving all sign-in to better-auth. It runs **next to** the old `/auth`; nothing
+in the app switches over until #131.
+
+- **One instance in `src/auth/auth.ts`, served at `/api/auth/*`** (`toNodeHandler`, Express 5's
+  `/api/auth/*splat`). It sits after CORS, the CSRF check and the app version check like every
+  route, but **before `express.json`**: better-auth reads the request body itself.
+  `createAuth(db, settings)` builds it; the app's instance is `auth`, and tests pass their own to
+  `createApp`.
+- **Agreed in the epic's handover, unchanged:** bcrypt (12 rounds, through `lib/auth/password.ts`,
+  still the only file that knows bcrypt), UUID ids (`generateId: 'uuid'`; `games` refers to them),
+  the admin plugin later (#133), Resend (#134), the bearer plugin for the app (#132). Even with the
+  old data going (below), bcrypt stays: the native package hashes off the main thread, and
+  better-auth's default (scrypt, pure JavaScript) would stall live games the way `bcryptjs` did
+  (Step 41).
+- **Schema** (shaped from better-auth's own Drizzle generator, run on the installed package, then
+  adjusted to this project's conventions: `timestamptz`, snake_case index names, no Drizzle v1
+  relations):
+  - `users` is its `user` model: `name`, `email_verified`, `image`, `display_username` added.
+    `name` has a default `''` because the column is added to tables that already have rows (the
+    shared test database, a contributor's own); a `NOT NULL` column without one would fail there.
+    Sign-up sets it to the username.
+  - `users.password_hash` becomes **nullable**: better-auth keeps the password in `accounts` and
+    leaves it empty, and the old login still needs the column until #131. The old login treats an
+    empty one as a wrong password (checked against the dummy hash). Dropped in #137.
+  - New: `accounts` (one `credential` row per password user, with the bcrypt hash), `sessions`,
+    `verifications`. Table names stay plural (`usePlural`). Sign-ups run in a transaction.
+  - The migration only adds, so the version before it keeps working after it (deploys migrate
+    before reloading, and a rollback doesn't undo a migration: Step 70).
+- **Existing users are not moved; the data is deleted at the switch-over (#131).** The issue planned
+  a migration copying each bcrypt hash into `accounts`. Production has two accounts that can sign up
+  again, and keeping old data would complicate the following tasks. Deleting at #130 would not be
+  enough: until #131 the old `/auth/signup` still creates users without a `credential` row.
+  _Alternatives:_ a hand-written SQL migration (against the rule that `drizzle/` is only generated),
+  or a re-runnable copy script run at both deploys.
+- **Sign-up is off until #131** (`disableSignUp`): otherwise anyone could create accounts the
+  current app can't log into. Signing in works, for the accounts that have a `credential` row.
+- **Usernames keep today's rules** through the username plugin's options: 3–30 visible ASCII
+  characters, not an email, compared trimmed and lowercase. Its default (`a-z 0-9 _ .`) would
+  refuse names such as `dan-1`, also at sign-in.
+- **Reserved usernames** at sign-up (`RESERVED_USERNAMES`, a list of regexes): names starting
+  with `guest`, `admin`, `root`…; `anon`/`anonymous`; `system`, `support`, `staff`…; anything with
+  `quickchess`; `null`, `me`…; app paths (`api`, `lobby`, `settings`…). So nobody can pass as staff
+  or the system, and names stay free for guest play. **Players only:** the check is in
+  `playerSignupSchema`, used by a before-hook on `/sign-up/email`, not in the plugin's validator
+  (which also runs when an admin creates a user) nor in `signupSchema` (which the admin script
+  uses). The old `/auth/signup` is unchanged.
+- **72 bytes, not 72 characters:** bcrypt ignores everything after 72 bytes, and better-auth's
+  `maxPasswordLength` counts characters, so a 40-character Hindi password (120 bytes) would be cut
+  to 24 characters without anyone knowing. The same before-hook refuses it on sign-up and sign-in
+  (`400 PASSWORD_TOO_LONG`), as `/auth` does. In the hook, not in `hash()`: an error there would
+  reach the user as a 500.
+- **Everything passed in explicitly**, nothing from defaults that depend on the environment:
+  secret and URL from `config/env.ts` (`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, both required),
+  trusted origins = `CORS_ORIGINS` + `APP_ORIGINS`, its rate limit **off** until #5 (its default
+  turns on with `NODE_ENV`, and it needs the real client IP behind nginx), telemetry off, and its
+  log messages go through `logger` (service `auth`).
+- **Not done here:** the switch-over (#131: sessions for HTTP and WebSocket, turning sign-up on,
+  deleting the data), the app's bearer tokens (#132), admins (#133). Two things for later: the
+  frontend's dev proxy strips `/api`, so locally `/api/auth` reaches the backend as `/auth` (the
+  web client, FE #123, must handle it); and the nightly test-database cleanup doesn't touch
+  `sessions` or `verifications` yet (nothing writes them before #131).
+- **Before merging:** add `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` to the server's `.env` (the
+  new version doesn't start without them).
+- **Checked live:** the app on PGlite over HTTP (both sign-ins, sign-up on and off, every rule
+  above), then on the shared test database after migrating it: the old sign-up and login work,
+  `/api/auth` reads `accounts`, sign-up is refused.
+- **Tests:** `tests/db/better-auth.test.ts` (PGlite, through `createApp`): sign-up writes the user
+  (trimmed, lowercase, name = username, no `password_hash`), a bcrypt `credential` account and a
+  session; sign-up off; reserved names, the `/auth/signup` rules and taken names refused with
+  nothing written; sign-in by username (any case, with symbols) and email; wrong and unknown give
+  the same 401; an old-style user can't sign in here; get-session and sign-out; 72 bytes on
+  sign-up and sign-in; the CSRF check; JSON routes after the mount. Unit tests: every reserved
+  pattern and near-misses (`anonymousfan`, `teammate`, `chessadmin`), the admin script's rules
+  still accept them, the username format, bytes vs characters, `verifyPassword`, the old login
+  without a hash, and the two settings.

@@ -53,7 +53,17 @@ export const memoryUsersRepository: UsersRepository = {
     if (all.some((u) => u.username === input.username)) throw createUsernameTakenError();
     if (all.some((u) => u.email === input.email)) throw createEmailTakenError();
     const now = new Date();
-    const user: UserRow = { id: randomUUID(), ...input, createdAt: now, updatedAt: now };
+    // The better-auth columns (#130) get the database's defaults, as the old sign-up leaves them.
+    const user: UserRow = {
+      id: randomUUID(),
+      ...input,
+      name: '',
+      emailVerified: false,
+      image: null,
+      displayUsername: null,
+      createdAt: now,
+      updatedAt: now,
+    };
     accounts.set(user.id, user);
     return user;
   },

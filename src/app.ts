@@ -4,9 +4,11 @@
  *
  * The middleware order matters: each request goes through them top to bottom.
  */
+import { toNodeHandler } from 'better-auth/node';
 import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
+import { auth as defaultAuth, type Auth } from './auth/auth.js';
 import { isAllowedOrigin, isAppOrigin } from './lib/auth/allowed-origins.js';
 import { checkAppVersion } from './middlewares/check-app-version.js';
 import { checkOrigin } from './middlewares/check-origin.js';
@@ -19,9 +21,14 @@ import { router as defaultRouter } from './routes/index.js';
 export interface CreateAppOptions {
   /** Tests pass their own routes. */
   router?: Router;
+  /** Tests pass a better-auth instance on their own database (tests/db/). */
+  auth?: Auth;
 }
 
-export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Express {
+export function createApp({
+  router = defaultRouter,
+  auth = defaultAuth,
+}: CreateAppOptions = {}): Express {
   const app = express();
 
   // 1. Request ID + async context — first, so everything below can log with reqId.
@@ -58,6 +65,11 @@ export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Ex
 
   // 5b. Apps older than MIN_ANDROID_VERSION → 426 UPGRADE_REQUIRED (GitHub issue #100).
   app.use(checkAppVersion);
+
+  // 5c. better-auth under /api/auth (src/auth/auth.ts, GitHub issue #130): after CORS and the
+  //     CSRF check like every route, but BEFORE express.json: it reads the request body itself.
+  //     It answers everything under /api/auth, its own errors included.
+  app.all('/api/auth/*splat', toNodeHandler(auth));
 
   // 6. JSON bodies only, at most 100 kB.
   app.use(express.json({ limit: '100kb' }));

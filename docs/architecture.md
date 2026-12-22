@@ -69,6 +69,10 @@ src/
     not-found.ts       Unknown route → 404
     error-handler.ts   Turns every error into the standard JSON error response
 
+  auth/
+    auth.ts            better-auth (GitHub epic #138), served at /api/auth: its single instance and
+                       settings. Foundation only (#130): the app still signs in through /auth
+
   lib/                 Building blocks with no knowledge of HTTP routes
     auth/              Password hashing (bcrypt), access/refresh tokens (JWT), session cookies,
                        which origins may use them (CORS, CSRF and WebSocket checks)
@@ -118,6 +122,9 @@ than 7 days is deleted every night, and new migrations are applied to it after a
 | `refresh_tokens` | login on one device  | at login; renewed while in use; deleted at logout                            |
 | `logs`           | log entry            | every 2 seconds (time in `logged_at`, rest JSON); never on the test database |
 | `admin_users`    | admin account        | with `npm run admin:create`                                                  |
+| `accounts`       | way to sign in       | better-auth (#130): a `credential` row (bcrypt hash) per password user       |
+| `sessions`       | better-auth session  | at sign-in through `/api/auth`; deleted at sign-out (used from #131)         |
+| `verifications`  | one-time code/link   | better-auth: email verification, password reset (from #18, #20)              |
 
 Games in progress live in memory only.
 
