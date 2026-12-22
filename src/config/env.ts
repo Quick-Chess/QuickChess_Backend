@@ -89,6 +89,25 @@ const envSchema = z.object({
   BOT_QUEUE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(3000),
   // The longest any search may think; longer requests are capped.
   BOT_MAX_MOVETIME_MS: z.coerce.number().int().min(50).max(10_000).default(1500),
+  // Fake engine only (end-to-end tests, #60): the bot's moves in order, as long as they are
+  // legal, then the first legal move. "e7e5,d8h4" mates a player who opens f3, g4 (Fool's mate).
+  BOT_FAKE_LINE: z
+    .string()
+    .trim()
+    .default('')
+    .transform((value) =>
+      value
+        .split(',')
+        .map((move) => move.trim())
+        .filter(Boolean),
+    )
+    .pipe(
+      z.array(
+        z.string().regex(/^[a-h][1-8][a-h][1-8][qrbn]?$/, {
+          error: 'Must be UCI moves separated by commas, e.g. e7e5,d8h4',
+        }),
+      ),
+    ),
 
   // The web pages (origins) allowed to use the API with the player's cookies. Comma-separated.
   CORS_ORIGINS: z
@@ -229,6 +248,11 @@ export function parseEnv(source: NodeJS.ProcessEnv): Readonly<Env> {
     throw new Error(
       'Invalid environment configuration:\n✖ BOT_ENGINE=fake is allowed only with ' +
         'USE_TEST_DATABASE=true (development and the end-to-end tests).',
+    );
+  }
+  if (resolved.BOT_FAKE_LINE.length > 0 && resolved.BOT_ENGINE !== 'fake') {
+    throw new Error(
+      'Invalid environment configuration:\n✖ BOT_FAKE_LINE needs BOT_ENGINE=fake (end-to-end tests only).',
     );
   }
   return Object.freeze(resolved);

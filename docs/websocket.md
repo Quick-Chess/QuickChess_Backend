@@ -64,6 +64,18 @@ new `game_state` to **both** players; the browser does not update its board unti
 - `clock`, `firstMoveMsLeft`, `disconnectMsLeft`, `drawOffer`, `rematch` and `result`: see
   below.
 
+## Bot games
+
+GitHub issue #60. In a game against the computer (`game.bot` is set, see [api.md](api.md)):
+
+- The bot's moves arrive as ordinary `game_state` messages, at the earliest 400 ms after your
+  move (its thinking time counts on its clock). If the bot plays White, it makes the first move.
+- `opponent_presence` always says `connected: true`, and the bot never gets a reconnect
+  countdown.
+- When the game ends, the last `game_state` is followed straight away by the close with `4000`:
+  there is no rematch with the bot.
+- More bot-game rules (the away limit, draw offers, aborted games) come with #61.
+
 ## Game endings
 
 When a game ends, both players receive a `game_state` with `status: "finished"` and

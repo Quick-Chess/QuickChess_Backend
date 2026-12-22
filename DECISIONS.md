@@ -2110,3 +2110,15 @@ version for the minimum app version (426 / 4426, #100) and Insights.
 - **Safe to ship alone:** nullable or defaulted columns, two check constraints that existing rows satisfy (`bot_color` null), and the enum value `aborted`, which nothing produces until #61. Production deploys migrate before reloading the server.
 - **All of the bot epic's columns at once:** #60's, plus #141's `bot_character_id` and #142's `hints_used`, `hint_plies` and `assisted`, as the epic decided. Later bot issues then need no migration.
 - **The lasting fix is QuickChess_E2E#15:** End-to-end on a fresh Postgres with the PR's own migrations.
+
+## Step 77 — The bot as a player: its seat, the saved columns and the move loop (GitHub issue #60, epic #16)
+
+- **The bot is a seat, not a special case.** `BOT_PLAYER_ID` (`bot:stockfish`) sits in `white` or `black` like a player. Account ids are UUIDs and a browser's id comes from its session, so no browser can act as the bot. Its moves go through the same `makeMove` as everyone's: legality, turn, clocks and endings are checked once, in one place.
+- **The loop listens to `game-updated`** (`services/bot-player.service.ts`), so the games service doesn't know the engine exists. On the bot's turn it searches from the start position with every move (the engine then sees repetitions), within the clock budget of #93/#61, waits for the 400 ms human pace, then plays. An answer is applied only if the game is still the same object, active, bot to move, with the same **move token** (moves played + takebacks). The token is computed from the game, not stored: nothing can forget to update it.
+- **One search per game.** It is aborted when the game ends, leaves memory, the token changes, or the server shuts down. A late answer is dropped with an info log (the logger has no debug level).
+- **Engine failures are reported, not handled yet.** `onBotEngineFailure` is the hook #61 uses to retry once, then abort the game. An illegal engine move is one of these failures (`ILLEGAL_MOVE`), never applied.
+- **The bot's display name is its player name** ("Stockfish · Level 5", or "Stockfish · 1800" for a custom Elo). The lobby, the game page and past games then show it without special cases, and it is what's saved on the bot's side.
+- **Presence:** the bot is always present for the reconnect rule (`syncPresence`), and `opponent_presence` says connected. But the WebSocket layer counts it as gone from the room, so a finished bot game closes right after its final state: no rematch with the bot. #61 adds the explicit `409` for rematch actions.
+- **The columns came first, in #153** (Step 76): this step only reads and writes them. `saveFinishedGame` stores the bot's side as a null user id; past games and the replay return `bot` and `takebacks`.
+- **`BOT_FAKE_LINE`** (fake engine only, which already needs the test database) gives the end-to-end suite a deterministic loss (Fool's mate, QuickChess_E2E#14).
+- **Not in this step:** creating bot games over HTTP (#62), the bot-game rules (#61), takebacks (#94), hints (#142). `createBotGame` exists for them and for the tests; nothing in production calls it yet.

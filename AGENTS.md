@@ -47,7 +47,8 @@ routes/ → controllers/ → services/ → repositories/ → db/
 websocket/         live games: ws-server.ts (connect, auth, rooms, messages, heartbeat), protocol.ts
 game/              pure chess domain: types, chess-rules.ts (the ONLY chess.js user), clock maths, ids
 engine/            the bot's Stockfish (#59): child processes over UCI behind the Engine interface;
-                   lazy pool, move-before-hint queue, deadlines, crash-loop guard; BOT_ENGINE=fake in tests
+                   lazy pool, move-before-hint queue, deadlines, crash-loop guard; BOT_ENGINE=fake in tests.
+                   The bot's moves: services/bot-player.service.ts (#60), always through makeMove
 lib/               auth (JWT, cookies, passwords, origins), errors, logger, request context
 config/env.ts      the ONLY place that reads process.env (zod-validated, fails fast at start)
 public/admin/      static admin dashboard (logs, live stats), served at /admin

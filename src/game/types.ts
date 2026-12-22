@@ -3,6 +3,7 @@
  * board, ChessPosition).
  */
 import type { ChessPosition } from './chess-rules.js';
+import type { BotStrength } from '../engine/strength.js';
 
 export type Color = 'white' | 'black';
 
@@ -95,6 +96,28 @@ export interface Player {
   playerId: string;
   /** The user's username. */
   name: string;
+}
+
+/**
+ * A game against the computer (GitHub issue #60): which side the bot plays and how strongly.
+ * Kept on the server; browsers get BotView.
+ */
+export interface BotSettings {
+  color: Color;
+  strength: BotStrength;
+  /** The engine's name and version (e.g. "Stockfish 17"), once known; saved with the game. */
+  engine: string | null;
+}
+
+/** The bot as browsers see it: its side, display name and strength. Never engine output. */
+export interface BotView {
+  color: Color;
+  /** A display label, e.g. "Stockfish · Level 5" (also the bot side's player name). */
+  name: string;
+  /** 1–8, or null for a custom Elo. */
+  level: number | null;
+  /** The approximate Elo; null for full strength. */
+  elo: number | null;
 }
 
 /** A player as browsers see them: no id. */
@@ -204,6 +227,10 @@ export interface Game {
   rematch: RematchState;
   /** The game this one is a rematch of; null if it isn't one. */
   rematchOf: string | null;
+  /** A game against the computer; null for a game between two people. */
+  bot: BotSettings | null;
+  /** Moves taken back so far (bot games, #94); part of the bot's move token. */
+  takebacks: number;
   createdAt: Date;
   /** When the second player joined; null while waiting. */
   startedAt: Date | null;
@@ -233,6 +260,8 @@ export interface GameView {
   result: GameResult | null;
   rematch: RematchState;
   rematchOf: string | null;
+  bot: BotView | null;
+  takebacks: number;
   createdAt: Date;
   startedAt: Date | null;
   endedAt: Date | null;
@@ -249,6 +278,8 @@ export interface GameSummary {
   /** null while nobody has joined. */
   opponent: PlayerView | null;
   movesPlayed: number;
+  bot: BotView | null;
+  takebacks: number;
   createdAt: Date;
 }
 
@@ -263,6 +294,8 @@ export interface PastGameSummary {
   result: GameResult;
   outcome: Outcome;
   movesPlayed: number;
+  bot: BotView | null;
+  takebacks: number;
   endedAt: Date;
 }
 
@@ -293,6 +326,8 @@ export interface PastGame {
   /** Every move, in order. */
   moves: PlayedMove[];
   rematchOf: string | null;
+  bot: BotView | null;
+  takebacks: number;
   createdAt: Date;
   startedAt: Date;
   endedAt: Date;

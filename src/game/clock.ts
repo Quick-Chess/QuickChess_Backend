@@ -17,6 +17,7 @@ import type {
   PlayerView,
   TimeControl,
 } from './types.js';
+import { buildBotView } from './bot.js';
 
 export function getOppositeColor(color: Color): Color {
   return color === 'white' ? 'black' : 'white';
@@ -103,6 +104,8 @@ export function buildGameView(game: Game, now: number): GameView {
     result: game.result,
     rematch: game.rematch,
     rematchOf: game.rematchOf,
+    bot: buildBotView(game.bot),
+    takebacks: game.takebacks,
     createdAt: game.createdAt,
     startedAt: game.startedAt,
     endedAt: game.endedAt,

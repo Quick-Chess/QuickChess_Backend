@@ -102,6 +102,10 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
   reads them), **except on the shared test database** (`USE_TEST_DATABASE=true`): there they are
   only in the console, because that database is public and saving would keep it awake.
 - Bugs (500s) also get a separate `unhandled error` line with the stack trace.
+- Bot games (#60, service `bot-player`): `bot engine failure` (`error`, with `gameId`, `code`
+  and `message`: the engine crashed, overran, was busy or unavailable, or answered an illegal
+  move), `bot move dropped: the game moved on` (`info`: a late answer, never applied), and
+  `bot game created` (service `games`).
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
 - Secrets are hidden automatically: fields named `password`, `passwordHash`, `accessToken`,

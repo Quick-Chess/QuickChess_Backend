@@ -536,7 +536,11 @@ export function attachWebSocketServer(
     if (!present.white || !present.black) gamesService.closeFinishedGame(gameId);
   }
 
-  /** Which players of this game have at least one connection in its room. */
+  /**
+   * Which players of this game have at least one connection in its room. The bot never has one:
+   * syncPresence counts it as present for the reconnect rule, while a finished bot game closes
+   * right after its final state (no rematch with the bot; #61 makes that explicit).
+   */
   function getPresentPlayers(game: Game): Record<'white' | 'black', boolean> {
     return {
       white: game.white !== null && rooms.hasPlayer(game.gameId, game.white.playerId),
@@ -570,6 +574,8 @@ export function attachWebSocketServer(
 
   /** Only the two players can enter a room, so anyone else in it is the opponent. */
   function isOpponentPresent(gameId: string, playerId: string): boolean {
+    // The bot never connects, and is always there (#60).
+    if (gamesService.findGame(gameId)?.bot) return true;
     return rooms.connectionsIn(gameId).some((c) => c.player?.playerId !== playerId);
   }
 

@@ -10,7 +10,7 @@
 import { env } from '../config/env.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { EnginePool } from './engine-pool.js';
-import { FakeEngine } from './fake-engine.js';
+import { FakeEngine, fakeLineScript } from './fake-engine.js';
 import { spawnStockfish } from './uci-engine.js';
 import type { Engine, EngineStatus } from './types.js';
 
@@ -20,7 +20,7 @@ let engine: Engine | undefined;
 
 /** The engine the settings ask for (not started: processes start on the first request). */
 export function createEngineFromEnv(): Engine {
-  if (env.BOT_ENGINE === 'fake') return new FakeEngine();
+  if (env.BOT_ENGINE === 'fake') return new FakeEngine(fakeLineScript(env.BOT_FAKE_LINE));
   return new EnginePool({
     size: env.BOT_ENGINE_POOL_SIZE,
     queueTimeoutMs: env.BOT_QUEUE_TIMEOUT_MS,
@@ -62,4 +62,4 @@ export function setEngine(replacement: Engine | undefined): void {
 
 export * from './types.js';
 export * from './strength.js';
-export { FakeEngine, type FakeEngineScript } from './fake-engine.js';
+export { FakeEngine, fakeLineScript, type FakeEngineScript } from './fake-engine.js';
