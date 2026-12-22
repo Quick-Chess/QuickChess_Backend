@@ -2093,3 +2093,12 @@ version for the minimum app version (426 / 4426, #100) and Insights.
   `…EnginePool` names: callers get "the engine", whichever implementation it is.
 - **Not here:** installing Stockfish on EC2 and its credit (#62), the bot game itself (#60), the
   load test that sets `BOT_ENGINE_POOL_SIZE` (#63).
+
+## Step 75 — Bot strength: 8 levels and a custom Elo, calibrated separately (GitHub issues #93, #148)
+
+- **`src/engine/strength.ts`** holds the 8 levels, the custom strength and the per-move limits as pure functions. The bot loop (#60) and the API (#62) use them; nothing inside reads the engine or the clock.
+- **Levels 1–3 use `Skill Level` plus a depth limit**, because Stockfish's `UCI_Elo` starts at 1320. Levels 4–7 use `UCI_LimitStrength` + `UCI_Elo`. Level 8 sends no strength option (full strength) and thinks for `BOT_MAX_MOVETIME_MS`.
+- **Starting values only.** The issue's offline calibration (200+ games per level with fastchess) needs Stockfish and real CPU time, so it moved to #148 and the code could ship to unblock #60. `docs/bot-strength.md` says the ≈Elo values are estimates until then.
+- **The clock budget of #61 lives here too** (`thinkBudgetMs`): `min(think time, time left / 30 + 0.8 × increment)`, from 50 ms to `BOT_MAX_MOVETIME_MS`. Every level uses this one formula. A test plays 150 full-budget moves in 10+0 without running out of time.
+- **Human pace:** a reply never shows sooner than 400 ms after the player's move (`humanPaceDelayMs`). The wait counts on the bot's clock.
+- **Validation** throws `EngineRequestError`, naming the field and its range.

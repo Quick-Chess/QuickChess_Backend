@@ -61,4 +61,5 @@ export function setEngine(replacement: Engine | undefined): void {
 }
 
 export * from './types.js';
+export * from './strength.js';
 export { FakeEngine, type FakeEngineScript } from './fake-engine.js';

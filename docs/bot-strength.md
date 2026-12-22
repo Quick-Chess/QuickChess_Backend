@@ -1,0 +1,38 @@
+# Bot strength
+
+How strong each bot level plays (GitHub issue #93). The table lives in `src/engine/strength.ts` (`BOT_LEVELS`); this page explains it.
+
+## The levels
+
+**Starting values, not yet measured.** The calibration (#148) measures each level with fastchess and adjusts the table. Until then, the ≈Elo values are estimates.
+
+| Level | Name         | ≈Elo | Engine setting                       | Think time            |
+| ----: | ------------ | ---: | ------------------------------------ | --------------------- |
+|     1 | Beginner     |  400 | `Skill Level` 0, depth 1             | 50 ms                 |
+|     2 | Novice       |  700 | `Skill Level` 2, depth 2             | 100 ms                |
+|     3 | Casual       | 1000 | `Skill Level` 5, depth 4             | 150 ms                |
+|     4 | Intermediate | 1350 | `UCI_LimitStrength` + `UCI_Elo` 1350 | 300 ms                |
+|     5 | Club         | 1650 | `UCI_Elo` 1650                       | 400 ms                |
+|     6 | Advanced     | 2000 | `UCI_Elo` 2000                       | 600 ms                |
+|     7 | Expert       | 2400 | `UCI_Elo` 2400                       | 800 ms                |
+|     8 | Maximum      |    — | full strength                        | `BOT_MAX_MOVETIME_MS` |
+
+Stockfish's `UCI_Elo` starts at 1320, so levels 1–3 use `Skill Level` plus a depth limit instead. A level's think time never exceeds `BOT_MAX_MOVETIME_MS`. The Elo shown to players is always labelled approximate (≈).
+
+**Custom strength:** any whole `elo` within the range the engine reports in its handshake (Stockfish 17: 1320–3190), with a think time (`thinkMs`) from 200 ms to `BOT_MAX_MOVETIME_MS` (default 1000 ms, or the maximum if lower). Values outside these ranges are refused with `EngineRequestError`, naming the field and its range. The API (#62) turns that into a 400, and `GET /bots` gives the frontend the ranges.
+
+## Per move
+
+- **Clock budget** (#61): the think time is `min(level or custom think time, time left / 30 + 0.8 × increment)`, never below 50 ms and never above `BOT_MAX_MOVETIME_MS`. A bot short on time plays faster rather than losing on time.
+- **Human pace:** the bot's move is shown no sooner than 400 ms after the player's move. Fast searches wait the difference, counted on the bot's clock, because instant replies feel broken.
+
+## Calibration
+
+Not done yet: see #148. When it is, this page records, for each level:
+
+- the measured Elo, with error bars;
+- the fastchess commands;
+- the opening book;
+- the Stockfish version.
+
+**Re-run the calibration whenever the pinned Stockfish version changes (#63).** Each saved game records its engine version (#60), so strength changes can be traced.
