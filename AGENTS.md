@@ -110,6 +110,7 @@ Full process: [CONTRIBUTING.md](CONTRIBUTING.md).
 | HTTP endpoints, cookies, the game object | [docs/api.md](docs/api.md)                                   |
 | WebSocket messages, endings, close codes | [docs/websocket.md](docs/websocket.md)                       |
 | Error codes and logging                  | [docs/errors-and-logs.md](docs/errors-and-logs.md)           |
+| Bot levels and strength                  | [docs/bot-strength.md](docs/bot-strength.md)                 |
 | Folder map, database, adding an endpoint | [docs/architecture.md](docs/architecture.md)                 |
 | Production server setup                  | [docs/production-checklist.md](docs/production-checklist.md) |
 | Why something is built the way it is     | [DECISIONS.md](DECISIONS.md) (numbered steps, newest last)   |
