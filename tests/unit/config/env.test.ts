@@ -51,6 +51,11 @@ describe('parseEnv', () => {
       APP_ORIGINS: ['https://localhost'],
       ANDROID_DOWNLOAD_URL:
         'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
+      BOT_ENGINE: 'stockfish',
+      BOT_ENGINE_POOL_SIZE: 1,
+      BOT_ENGINE_HASH_MB: 16,
+      BOT_QUEUE_TIMEOUT_MS: 3000,
+      BOT_MAX_MOVETIME_MS: 1500,
       databaseUrl: DATABASE_URL,
       databaseTarget: 'configured',
     });
@@ -117,6 +122,62 @@ describe('parseEnv', () => {
 
   it('returns a frozen object', () => {
     expect(Object.isFrozen(parseEnv({ ...VALID }))).toBe(true);
+  });
+
+  describe('the bot engine (GitHub issue #59)', () => {
+    it('defaults: stockfish, no path, 1 process, 16 MB hash, 3 s queue, 1.5 s think time', () => {
+      const env = parseEnv(VALID);
+      expect(env).toMatchObject({
+        BOT_ENGINE: 'stockfish',
+        BOT_ENGINE_POOL_SIZE: 1,
+        BOT_ENGINE_HASH_MB: 16,
+        BOT_QUEUE_TIMEOUT_MS: 3000,
+        BOT_MAX_MOVETIME_MS: 1500,
+      });
+      expect(env.STOCKFISH_PATH).toBeUndefined();
+    });
+
+    it('reads every setting', () => {
+      const env = parseEnv({
+        ...VALID,
+        STOCKFISH_PATH: '/usr/local/bin/stockfish',
+        BOT_ENGINE_POOL_SIZE: '2',
+        BOT_ENGINE_HASH_MB: '64',
+        BOT_QUEUE_TIMEOUT_MS: '5000',
+        BOT_MAX_MOVETIME_MS: '2000',
+      });
+      expect(env).toMatchObject({
+        STOCKFISH_PATH: '/usr/local/bin/stockfish',
+        BOT_ENGINE_POOL_SIZE: 2,
+        BOT_ENGINE_HASH_MB: 64,
+        BOT_QUEUE_TIMEOUT_MS: 5000,
+        BOT_MAX_MOVETIME_MS: 2000,
+      });
+    });
+
+    it.each([
+      ['BOT_ENGINE', 'leela'],
+      ['BOT_ENGINE_POOL_SIZE', '0'],
+      ['BOT_ENGINE_POOL_SIZE', '17'],
+      ['BOT_ENGINE_HASH_MB', '0'],
+      ['BOT_ENGINE_HASH_MB', '2048'],
+      ['BOT_QUEUE_TIMEOUT_MS', '99'],
+      ['BOT_MAX_MOVETIME_MS', '20000'],
+      ['BOT_MAX_MOVETIME_MS', 'fast'],
+    ])('%s=%s → refuses to start, naming it', (name, value) => {
+      expect(parseError({ ...VALID, [name]: value })).toContain(name);
+    });
+
+    it('BOT_ENGINE=fake only with the test database: never on a server with real players', () => {
+      const { DATABASE_URL, ...withoutDatabase } = VALID;
+      void DATABASE_URL;
+      expect(
+        parseEnv({ ...withoutDatabase, USE_TEST_DATABASE: 'true', BOT_ENGINE: 'fake' }).BOT_ENGINE,
+      ).toBe('fake');
+      expect(parseError({ ...VALID, BOT_ENGINE: 'fake' })).toContain(
+        'BOT_ENGINE=fake is allowed only with USE_TEST_DATABASE=true',
+      );
+    });
   });
 
   describe('CORS_ORIGINS', () => {

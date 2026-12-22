@@ -21,6 +21,7 @@ import {
   stopInsightSnapshots,
 } from './services/insights/insight-snapshots.js';
 import { startEventLoopMonitor } from './services/insights/server-health.js';
+import { startEngine, stopEngine } from './engine/index.js';
 
 const logger = rootLogger.child({ service: 'server' });
 
@@ -61,6 +62,7 @@ async function start(): Promise<void> {
 
   startEventLoopMonitor(); // Insights: how busy the server is (#106)
   startInsightSnapshots(); // Insights: the live numbers every 5 minutes
+  startEngine(); // bot games' chess engine (#59): processes start on the first request
 
   const app = createApp();
   const server = createServer(app);
@@ -100,7 +102,8 @@ async function start(): Promise<void> {
  * Graceful shutdown:
  *   1. close every WebSocket connection (browsers see close code 1001 and can reconnect),
  *   2. stop accepting new HTTP connections and let running requests finish,
- *   3. wait for finished games still being saved, and save the waiting log entries,
+ *   3. stop the chess engine's processes (no orphans), wait for finished games still being
+ *      saved, and save the waiting log entries,
  *   4. close the database connections,
  *   5. exit.
  * If requests are still running after SHUTDOWN_TIMEOUT_MS, exit anyway.
@@ -121,7 +124,7 @@ function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: strin
 
   // server.close() calls its callback once the last running request has finished.
   server.close(() => {
-    waitForGameSaves()
+    Promise.allSettled([stopEngine(), waitForGameSaves()])
       .then(stopSavingLogs)
       .then(closeDatabase)
       .catch((error: unknown) => logger.error('closing the database failed', { err: error }))
