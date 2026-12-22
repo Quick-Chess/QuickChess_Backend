@@ -340,12 +340,12 @@ QuickChess runs in production at:
 | Test database       | Separate Neon project, shared and public | used by contributors' local servers |
 
 - **Deploys are automatic** (GitHub issue #116): on every push to `main`, the **Deploy to EC2 (PROD)** workflow type-checks and builds the commit, then migrates and reloads the server at once, and rolls back by itself if the new version isn't healthy. The only approval is the pull request's code review: once your pull request is merged, it is live a few minutes later. Contributors don't need server access. Setup: [docs/production-checklist.md](docs/production-checklist.md#automatic-deploys).
-- **Restarts end games in progress.** Live games are kept in memory, so a deploy ends them; finished games are safe in the database.
+- **Restarts end games in progress.** Live games are kept in memory, so a deploy ends them; finished games are safe in the database. This is accepted until live games survive restarts (#4): deploys don't wait for games to finish (DECISIONS.md Step 72).
 - **For anyone running their own instance:** [docs/production-checklist.md](docs/production-checklist.md) lists what the server needs (HTTPS, environment, health checks, migrations).
 
 ## Continuous integration
 
-Every pull request runs **one workflow, PR checks**. **Nothing runs until the pull request has the `READY_FOR_REVIEW` label**; then all ten checks run, and **all must pass** to merge into `main` (End-to-end once it has proven stable):
+Every pull request runs **one workflow, PR checks**. **Nothing runs until the pull request has the `READY_FOR_REVIEW` label**; then all ten checks run, and **all must pass** to merge into `main`:
 
 | Check                        | What it verifies                                                                                                                              |
 | ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |

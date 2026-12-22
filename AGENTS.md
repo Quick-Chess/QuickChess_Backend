@@ -9,9 +9,10 @@ Context for anyone changing this repository: new contributors and AI coding assi
 The game server of **QuickChess**: two people play a timed chess game in the browser through a shared link. No ratings, no matchmaking (yet).
 
 - **This repo:** Express 5 HTTP API + a WebSocket server on the same port, TypeScript (strict, ESM), PostgreSQL through Drizzle.
-- **Frontend:** [Quick-Chess/QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend) (React; its `src/api/types.ts` copies this repo's types by hand, see FE #39).
-- **Production:** API at `https://chess-api.quadtekk.in` (Node on AWS EC2 behind nginx, Neon Postgres); frontend at `https://chess.quadtekk.in` (AWS Amplify). Deployed by the maintainers from `main`.
-- **Live games are in memory.** A restart ends every game in progress (issues #4, #53–#55). Finished games are saved to the database.
+- **Frontend:** [Quick-Chess/QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend) (Next.js static export + React; its zod schemas in `src/entities/*/model` mirror this repo's types by hand, see FE #39). End-to-end tests: [Quick-Chess/QuickChess_E2E](https://github.com/Quick-Chess/QuickChess_E2E).
+- **Production:** API at `https://chess-api.quadtekk.in` (Node on AWS EC2 behind nginx, Neon Postgres); frontend at `https://chess.quadtekk.in` (AWS Amplify). **Every merge to `main` deploys automatically** (`.github/workflows/deploy.yml` → `scripts/deploy.sh`: build, migrate, `pm2 reload chess-api`, health check, rollback; GitHub issue #116, [docs/production-checklist.md](docs/production-checklist.md#automatic-deploys)).
+- **Live games are in memory.** A restart, so **every deploy**, ends every game in progress (issues #4, #53–#55). This is accepted until #4 is done: deploys don't wait for games (DECISIONS.md Step 72). Finished games are saved to the database.
+- **In progress:** better-auth for every login and session (epic #138; foundation #130 is merged, the switch-over is #131) and Play vs computer (epic #16). Check their issues before changing auth or the game flow.
 
 ## Commands
 
@@ -94,7 +95,7 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 1. Work starts from an **issue** (labels: one kind — `Bug`, `Enhancement`, `FeatureRequest`, `TechDebt`, `Documentation` — plus `module: …`). Priority, size and severity are board fields ([project board](https://github.com/orgs/Quick-Chess/projects/3)), not labels.
 2. Branch `<type>/<issue>-<short-name>` from the latest `main` (`feat/`, `fix/`, `test/`, `docs/`, `ci/`, `chore/`).
 3. Open a PR whose description says `Closes #N`. Assign the issue to yourself and set its Status to **In Code Review**.
-4. Add the **`READY_FOR_REVIEW`** label: nothing runs before it. Then the 10 checks run: Ready for review, Linked issue, Issue assigned to PR author, Issue status: In Code Review, Type check, Lint, Formatting, Unit tests, Production build, End-to-end (the Playwright suite in QuickChess_E2E; it becomes required once stable). After assigning or moving the issue, **re-run** the failed check.
+4. Add the **`READY_FOR_REVIEW`** label: nothing runs before it. Then the 10 checks run: Ready for review, Linked issue, Issue assigned to PR author, Issue status: In Code Review, Type check, Lint, Formatting, Unit tests, Production build, End-to-end (the Playwright suite in QuickChess_E2E). All 10 are required. After assigning or moving the issue, **re-run** the failed check.
 5. A code reviewer approves (your own approval doesn't count; new commits dismiss approvals); the **author** squash-merges.
 
 Full process: [CONTRIBUTING.md](CONTRIBUTING.md).

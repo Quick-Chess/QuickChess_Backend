@@ -2024,6 +2024,18 @@ points were right; six are fixed here.
   session cookie → 403 `INVALID_ORIGIN` and the session stays. Unit: `buildLogContext`, and a token
   and hash in an argument come out redacted.
 
+## Step 72 — Deploys end live games, accepted until they survive restarts (GitHub issue #143)
+
+- **A deploy doesn't wait for games in progress.** Every merge to `main` reloads `chess-api` at
+  once, and the games in memory end (players see the connection close; finished games are already
+  in the database). Decided by the maintainer on 22 Dec 2026, after an audit raised it.
+  _Alternatives:_ a drain step (refuse new games with 503, wait up to ~15 minutes for live games
+  to finish, then reload), or a warning to players before the restart. Both make deploys slower or
+  more complex for a problem that #4 (phase A, #53–#55) solves properly.
+- **End-to-end is now a required check** on `main` (all 10 checks), in this repository and the
+  frontend: it passed on every recent pull request once the better-auth settings were added to
+  the suite (Quick-Chess/QuickChess_E2E#12).
+
 ## Step 73 — The Android app's version also comes from its User-Agent (GitHub issue #145, frontend epic #135)
 
 The Android app moves to the website's cookies (frontend #135): its page will run on

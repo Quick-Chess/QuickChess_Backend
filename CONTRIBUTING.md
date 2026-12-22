@@ -158,7 +158,7 @@ Examples: `fix/13-token-id-length`, `feat/21-ratings`, `docs/48-contributing-gui
 
 ## Pull request checks
 
-Every pull request runs **one workflow, PR checks**, with ten checks. **All are required** to merge into `main` (End-to-end once it has proven stable).
+Every pull request runs **one workflow, PR checks**, with ten checks. **All are required** to merge into `main`, End-to-end included (since GitHub issue #143).
 
 **Nothing runs until the pull request has the `READY_FOR_REVIEW` label.** Until then only **Ready for review** runs, and fails within seconds. That is on purpose: GitHub counts a skipped required check as passed, so this failing gate keeps an unlabelled pull request from being merged.
 
