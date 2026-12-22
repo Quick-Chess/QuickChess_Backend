@@ -22,6 +22,10 @@ const TABLES = [
   'admin_users',
   'logs',
   'insight_snapshots',
+  // better-auth (#130)
+  'sessions',
+  'accounts',
+  'verifications',
 ];
 
 export interface TestDatabase {

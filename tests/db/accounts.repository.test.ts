@@ -80,7 +80,8 @@ describe('users', () => {
 
   it('any other database error is passed on unchanged', async () => {
     await expect(
-      users.createUser({ username: 'x', email: 'x@example.com', passwordHash: null as never }),
+      // A missing username (password_hash may be empty since #130, so it no longer fails there).
+      users.createUser({ username: null as never, email: 'x@example.com', passwordHash: 'h' }),
     ).rejects.not.toMatchObject({ statusCode: 409 });
   });
 });

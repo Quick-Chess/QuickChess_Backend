@@ -67,6 +67,23 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                |
 | 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                 |
 
+**better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
+`{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`). Unused by the app until the
+switch-over (#131), which decides how the frontend reads them. Its own codes include
+`INVALID_USERNAME_OR_PASSWORD` / `INVALID_EMAIL_OR_PASSWORD` (401),
+`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422), `USERNAME_IS_ALREADY_TAKEN`, `PASSWORD_TOO_SHORT` and
+`EMAIL_PASSWORD_SIGN_UP_DISABLED` (400), `INVALID_ORIGIN` (403, a cookie request from a page
+other than the website). A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
+shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.ts`:
+
+| Status | Code                | When                                                                                                                                                       |
+| ------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `PASSWORD_TOO_LONG` | A password over 72 bytes (bcrypt would ignore the rest): sign-up, sign-in, change, reset or verify password (`password`, `newPassword`, `currentPassword`) |
+| 400    | `VALIDATION_ERROR`  | Sign-up breaks a `/auth/signup` rule or uses a reserved username; `message` says which                                                                     |
+
+better-auth's own log lines go to the `auth` service; their extra arguments are laid out as
+top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.
+
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
 `INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`, `NOT_A_PLAYER`,
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,

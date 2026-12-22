@@ -40,6 +40,21 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   `game_state` with `rematch.closed: true`. After that the game id gives `404 GAME_NOT_FOUND`
   on `/games/:id`; saved games are in `/me/past-games`.
 
+**better-auth: `/api/auth/*` (GitHub issue #130, epic #138)**
+
+The new sign-in system runs next to `/auth`, which the app still uses until the switch-over
+(#131). Its routes are better-auth's own ([docs](https://better-auth.com/docs)), for example
+`POST /api/auth/sign-in/username` `{ username, password }`, `POST /api/auth/sign-in/email`
+`{ email, password }`, `GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are
+bcrypt, as on `/auth`; usernames follow the same rules. `POST /api/auth/sign-up/email` is **off**
+(`400 EMAIL_PASSWORD_SIGN_UP_DISABLED`) until #131; it will take `{ username, email, password }`
+and refuse reserved usernames. Only the website's origin (`CORS_ORIGINS`) may use its cookie
+sessions; the apps' come with the bearer plugin (#132). Bodies are JSON (sign-up and email
+sign-in also take form bodies), at most 100 kB (`413 PAYLOAD_TOO_LARGE`). Every route that takes a
+password refuses one over 72 bytes. `POST /api/auth/update-user` is switched off (404): players
+can't rename themselves. Its errors have their own shape: see
+[Errors and logs](errors-and-logs.md).
+
 **Sessions (who is calling)**
 
 The website uses the cookies below. The **mobile apps** use tokens instead: see
