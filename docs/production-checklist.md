@@ -53,6 +53,8 @@ and runs [scripts/deploy.sh](../scripts/deploy.sh):
 5. not ready → checks out the previous live commit (`.deployed-commit`), rebuilds and reloads it.
    A failed build or migration never touches the running process.
 
+**Deploys end live games** (accepted, DECISIONS.md Step 72): the reload doesn't wait for games in progress, so every merge to `main` ends them. Players see the game end; finished games are already saved. This stays until live games survive restarts (#4, phase A #53–#55).
+
 **Migrations only move forward**: a rollback doesn't undo them, so every migration must also work
 with the previous version (add columns and tables first, remove them in a later release).
 
