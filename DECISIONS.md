@@ -2023,3 +2023,26 @@ points were right; six are fixed here.
   404 with nothing changed; a 200 kB body → 413; form bodies still work; the app's origin with a
   session cookie → 403 `INVALID_ORIGIN` and the session stays. Unit: `buildLogContext`, and a token
   and hash in an argument come out redacted.
+
+## Step 73 — The Android app's version also comes from its User-Agent (GitHub issue #145, frontend epic #135)
+
+The Android app moves to the website's cookies (frontend #135): its page will run on
+`https://chess.quadtekk.in`, the same site as the API, so the API's `SameSite=Lax` cookies are
+first-party in the WebView. It then sends no custom header, but the server still needs its
+version for the minimum app version (426 / 4426, #100) and Insights.
+
+- **The User-Agent, not a new header.** The native app appends `QuickChessAndroid/<versionName>`
+  to the WebView's User-Agent. Browsers send it on every request **and on WebSocket upgrades**
+  (custom headers can't go there, which is why token-based apps needed `?client=`), it needs no
+  CORS preflight, and it is the APK's version (live updates change the web code, not the native
+  level the minimum is about).
+- **Only for the version.** A User-Agent is easy to fake; faking it changes only the version check
+  and Insights, neither a security check. What makes a request a token request (tokens in the
+  login answer, the origin exemption, bearer auth) still looks only at `X-QuickChess-Client` and
+  `Authorization`. A request known by its User-Agent is an ordinary cookie request.
+- **Additive.** The header (and `?client=` on sockets) wins when present, so today's token-based
+  apps keep working until frontend #137 raises `MIN_ANDROID_VERSION` past them. Then better-auth
+  #131 removes the token path (tickets, bearer, `APP_ORIGINS`, the header).
+- **Parsing:** `QuickChessAndroid/x.y.z` as its own word (an optional `-debug`-style suffix is
+  ignored), User-Agents over 1 kB ignored, never an error: a browser's User-Agent isn't ours to
+  refuse.

@@ -182,7 +182,13 @@ example `1.4.0`; not set = every version is served):
   minimum. A `client` value that isn't an app and version → HTTP 400 before the upgrade.
 - **`GET /app/version`** (public, never 426): `{ android: { minVersion, latestUrl } }`
   (`minVersion` is `null` when not set), so the app can check before logging in.
-- **Websites** (no header) are never affected. `/health` is never 426.
+- **The cookie-based app** (GitHub issue #145, frontend epic #135): its page runs on
+  `https://chess.quadtekk.in` and signs in with the website's cookies, so it sends no
+  `X-QuickChess-Client` header. The native app ends its User-Agent with
+  `QuickChessAndroid/<version>` instead, on HTTP requests and WebSocket upgrades alike; the
+  same 426 / 4426 apply. The header wins when both are present (today's token-based apps). The
+  User-Agent only gives the version: such a request is a normal cookie request, never a token one.
+- **Websites** (neither) are never affected. `/health` is never 426.
 
 ## Insights
 
@@ -224,5 +230,6 @@ max-age=10`):
     `p95Ms`, `serverErrorRate`. Steps without a snapshot are left out.
   - `gamesByHour`: `{ from, counts }`, games started per hour over the last 28 days, for the
     busiest-hours heatmap.
-- **Clients:** the Android app is known by `X-QuickChess-Client`; the Home Screen app sends
+- **Clients:** the Android app is known by `X-QuickChess-Client` or its `QuickChessAndroid/<version>`
+  User-Agent (#145); the Home Screen app sends
   `X-QuickChess-Surface: home-screen` on every request; anything else counts as the website.

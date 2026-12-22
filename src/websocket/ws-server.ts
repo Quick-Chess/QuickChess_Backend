@@ -36,7 +36,11 @@ import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { env } from '../config/env.js';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
-import { readAppClient, type AppClient } from '../lib/auth/app-client.js';
+import {
+  readAppClient,
+  readAppClientFromUserAgent,
+  type AppClient,
+} from '../lib/auth/app-client.js';
 import { findRequiredUpgrade } from '../lib/auth/app-version.js';
 import { isAllowedOrigin, isAppOrigin } from '../lib/auth/allowed-origins.js';
 import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
@@ -147,11 +151,14 @@ export function attachWebSocketServer(
         done(false, 404, 'Not found');
         return;
       }
-      // Apps say which version they are in the `client` query (GitHub issue #100): a socket
-      // request can't carry custom headers. Not an app and version → 400.
+      // Token-based apps say which version they are in the `client` query (GitHub issue #100):
+      // a socket request can't carry custom headers. Not an app and version → 400. The
+      // cookie-based app (#145) says it in its User-Agent, which the WebView sends here too.
       let client: AppClient | undefined;
       try {
-        client = readAppClient(readQueryParam(req.url, 'client'));
+        client =
+          readAppClient(readQueryParam(req.url, 'client')) ??
+          readAppClientFromUserAgent(req.headers['user-agent']);
       } catch {
         done(false, 400, 'Unknown app or version');
         return;

@@ -66,8 +66,11 @@ async function playerWithTicket() {
 }
 
 /** Open a connection and collect what happens: the first message, or the close. */
-async function open(path: string, origin = APP_ORIGIN, cookie?: string) {
-  const ws = new WebSocket(baseUrl + path, { origin, headers: cookie ? { Cookie: cookie } : {} });
+async function open(path: string, origin = APP_ORIGIN, cookie?: string, userAgent?: string) {
+  const headers: Record<string, string> = {};
+  if (cookie) headers.Cookie = cookie;
+  if (userAgent) headers['User-Agent'] = userAgent;
+  const ws = new WebSocket(baseUrl + path, { origin, headers });
   openClients.push(ws);
   const messages: { type: string }[] = [];
   ws.on('message', (data) => messages.push(JSON.parse(data.toString())));
@@ -160,5 +163,49 @@ describe('minimum app version on the WebSocket (GitHub issue #100)', () => {
     const { player, gameId } = await playerWithTicket();
     const client = await open(`/ws/games/${gameId}`, TEST_ORIGIN, player.cookie);
     expect((await firstMessage(client)).type).toBe('authenticated');
+  });
+});
+
+describe('the cookie-based app on the WebSocket (GitHub issue #145)', () => {
+  const UA = (version: string) =>
+    `Mozilla/5.0 (Linux; Android 14; wv) Chrome/131.0 Mobile Safari/537.36 QuickChessAndroid/${version}`;
+
+  /** A player and a game made like the website does it: with the cookie, from the website's origin. */
+  async function cookiePlayerWithGame() {
+    const player = await createTestPlayer();
+    const gameId = (
+      await supertest(server)
+        .post('/games')
+        .set('Origin', TEST_ORIGIN)
+        .set('Cookie', player.cookie)
+        .send({ color: 'white' })
+    ).body.gameId as string;
+    return { player, gameId };
+  }
+
+  it('below the minimum (from the User-Agent) → closed with 4426', async () => {
+    const { player, gameId } = await cookiePlayerWithGame();
+    const client = await open(`/ws/games/${gameId}`, TEST_ORIGIN, player.cookie, UA('1.8.9'));
+    expect(await client.closed).toBe(CLOSE_CODES.UPGRADE_REQUIRED);
+  });
+
+  it('at or above the minimum → connects with the cookie, no ticket', async () => {
+    const { player, gameId } = await cookiePlayerWithGame();
+    const client = await open(`/ws/games/${gameId}`, TEST_ORIGIN, player.cookie, UA('1.9.0'));
+    expect(await firstMessage(client)).toEqual({
+      type: 'authenticated',
+      player: { name: player.name },
+    });
+  });
+
+  it('the client query of token-based apps still wins over the User-Agent', async () => {
+    const { gameId, ticket } = await playerWithTicket();
+    const client = await open(
+      `/ws/games/${gameId}?ticket=${ticket}&client=android/1.8.9`,
+      APP_ORIGIN,
+      undefined,
+      UA('2.0.0'),
+    );
+    expect(await client.closed).toBe(CLOSE_CODES.UPGRADE_REQUIRED);
   });
 });
