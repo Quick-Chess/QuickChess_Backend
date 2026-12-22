@@ -18,7 +18,9 @@ JSON object with a `type`.
    or other game's ticket closes with `4401` (ask for a new one). The app's origin
    (`https://localhost`) without a ticket is refused before the upgrade (HTTP 403). Apps also add
    `&client=android/<version>`: an app older than `MIN_ANDROID_VERSION` is closed with **`4426`**
-   (reason: the minimum version; update the app, don't reconnect; GitHub issue #100).
+   (reason: the minimum version; update the app, don't reconnect; GitHub issue #100). The
+   cookie-based app (#145) connects like the website, with its cookie and no ticket; its version
+   comes from the upgrade request's User-Agent (`QuickChessAndroid/<version>`), same 4426.
 2. From then on the server pushes `game_state` whenever the game changes (the opponent joined, a
    move was played, a draw was offered, the game ended), and `opponent_presence` when the
    opponent connects or disconnects.
