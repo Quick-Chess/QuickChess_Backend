@@ -2058,3 +2058,38 @@ version for the minimum app version (426 / 4426, #100) and Insights.
 - **Parsing:** `QuickChessAndroid/x.y.z` as its own word (an optional `-debug`-style suffix is
   ignored), User-Agents over 1 kB ignored, never an error: a browser's User-Agent isn't ours to
   refuse.
+
+## Step 74 — The bot's engine: Stockfish processes behind an `Engine` interface (GitHub issue #59, epic #16)
+
+- **Child processes of `chess-api`, not a separate service.** Stockfish runs on the same EC2
+  machine (decided in #16), spawned with `shell: false` and spoken to over UCI on stdin/stdout:
+  no port, no network. Everything goes through the `Engine` interface (`engine/index.ts`), so
+  moving engines to their own server later is a new implementation of it, not a rewrite.
+- **Never blocks the event loop.** All I/O is streams and promises; a test keeps timers firing
+  during a slow search. Each process runs with `Threads 1` at a lower OS priority, so human games
+  go first. The pool starts processes lazily: a server with no bot games starts none.
+- **Nothing user-supplied reaches stdin.** `buildSearchCommands` checks the FEN (chess.js), every
+  move's format **and** legality, and every limit before a single byte is written. A FEN or move
+  carrying a newline is refused. Engine output is read line by line with a 4 KB cap and strict
+  patterns; an illegal or `(none)` best move is a failure, never a move.
+- **Deadlines:** movetime + 500 ms without an answer → `stop`; 500 ms later → `SIGKILL` and a new
+  process. An abort (resign, takeback, game over) sends `stop` and discards the answer.
+  `ucinewgame` is sent when a process moves to a different game (`gameId` on the request, compared
+  only).
+- **Queue:** two priorities, bot moves before hints (#142), FIFO within each; waiting longer than
+  `BOT_QUEUE_TIMEOUT_MS` → `EngineBusyError` (`ENGINE_BUSY`). Think time is capped at
+  `BOT_MAX_MOVETIME_MS`.
+- **Crash loop:** a dead process is replaced on the next request (status `degraded` for a minute);
+  more than 3 restarts in a minute → `unavailable` for a minute and queued requests fail, instead
+  of spawning in a loop.
+- **Shutdown:** `stopEngine()` runs alongside the game saves: queued requests fail, every process
+  gets `quit` and is killed if still there after 500 ms; a process still in its handshake is
+  stopped too. No orphans.
+- **The fake engine** (`BOT_ENGINE=fake`) plays the first legal move, or a scripted one, and can
+  simulate a delay, a crash or a hang. _Deviation from the issue:_ it is refused unless
+  `USE_TEST_DATABASE=true`, rather than when `NODE_ENV=production`, because `env.ts` no longer
+  reads `NODE_ENV` (Step 44). Only development and the end-to-end suite use the test database.
+- **Names:** `startEngine` / `stopEngine` / `getEngineStatus` instead of the issue's
+  `…EnginePool` names: callers get "the engine", whichever implementation it is.
+- **Not here:** installing Stockfish on EC2 and its credit (#62), the bot game itself (#60), the
+  load test that sets `BOT_ENGINE_POOL_SIZE` (#63).

@@ -9,9 +9,10 @@
  * values differ (your machine's .env, the server's .env). A missing or blank one stops the
  * server at startup, naming it. .env.example lists them all.
  *
- * Exception: the WebSocket limits (WS_*) are optional, with defaults in the schema below
- * (user's choice: they are tuning values that rarely differ between machines). A value that is
- * set must still be valid.
+ * Exception: the WebSocket limits (WS_*) and the chess engine settings (BOT_*, STOCKFISH_PATH)
+ * are optional, with defaults in the schema below (user's choice: they are tuning values that
+ * rarely differ between machines, and a server without Stockfish simply has no bot games). A
+ * value that is set must still be valid.
  *
  * The one exception is the database, which comes from exactly ONE of two variables:
  *   USE_TEST_DATABASE=true  → the shared, public test database (db/test_db.config.ts): contributors
@@ -68,6 +69,26 @@ const envSchema = z.object({
   WS_STRIKES_BEFORE_CLOSE: z.coerce.number().int().min(1).default(3),
   // Per player: open WebSocket connections at once (one per game tab). One more is closed with 4429.
   WS_MAX_CONNECTIONS_PER_PLAYER: z.coerce.number().int().min(1).default(10),
+
+  // The chess engine for bot games (GitHub issue #59, src/engine/). All optional: without
+  // STOCKFISH_PATH the engine is unavailable and the server runs as before.
+  // stockfish → the real engine (STOCKFISH_PATH); fake → a scripted engine for development and
+  // the end-to-end tests, allowed only with USE_TEST_DATABASE=true (checked below), so
+  // production can't run it.
+  BOT_ENGINE: z
+    .enum(['stockfish', 'fake'], { error: 'Must be stockfish or fake' })
+    .default('stockfish'),
+  // The Stockfish binary's full path, e.g. /opt/stockfish/17/stockfish (installed by #63).
+  STOCKFISH_PATH: z.string().trim().min(1).optional(),
+  // Stockfish processes at most (each uses one CPU core while it thinks). Raised only after the
+  // load test (#63) shows human games stay fast.
+  BOT_ENGINE_POOL_SIZE: z.coerce.number().int().min(1).max(16).default(1),
+  // Each process's hash table, in MB.
+  BOT_ENGINE_HASH_MB: z.coerce.number().int().min(1).max(1024).default(16),
+  // How long a request may wait for a free process before "the computer is busy".
+  BOT_QUEUE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(3000),
+  // The longest any search may think; longer requests are capped.
+  BOT_MAX_MOVETIME_MS: z.coerce.number().int().min(50).max(10_000).default(1500),
 
   // The web pages (origins) allowed to use the API with the player's cookies. Comma-separated.
   CORS_ORIGINS: z
@@ -202,6 +223,13 @@ export function parseEnv(source: NodeJS.ProcessEnv): Readonly<Env> {
   const resolved = withDatabase(result.data);
   if (typeof resolved === 'string') {
     throw new Error(`Invalid environment configuration:\n✖ ${resolved}`);
+  }
+  // The fake engine plays the first legal move: never on a server with real players.
+  if (resolved.BOT_ENGINE === 'fake' && resolved.databaseTarget !== 'test') {
+    throw new Error(
+      'Invalid environment configuration:\n✖ BOT_ENGINE=fake is allowed only with ' +
+        'USE_TEST_DATABASE=true (development and the end-to-end tests).',
+    );
   }
   return Object.freeze(resolved);
 }

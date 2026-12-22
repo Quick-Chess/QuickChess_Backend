@@ -1,0 +1,120 @@
+/**
+ * A scripted engine for tests, local development and the end-to-end suite (GitHub issue #59):
+ * no Stockfish needed. `BOT_ENGINE=fake` uses it, only together with the shared test database
+ * (config/env.ts), so production never runs it.
+ *
+ * Without a script it plays the first legal move in alphabetical UCI order: deterministic, always
+ * legal, and good enough to drive a game. Tests can script moves and evaluations, add a delay,
+ * or make the next search crash or hang (to test the callers' failure handling).
+ */
+import { isLegalUciMove, legalUciMoves } from '../game/chess-rules.js';
+import {
+  EngineAbortedError,
+  EngineFailedError,
+  EngineRequestError,
+  EngineUnavailableError,
+  type Engine,
+  type EngineStatus,
+  type Evaluation,
+  type SearchRequest,
+  type SearchResult,
+} from './types.js';
+
+export interface FakeEngineScript {
+  /** The move to play for a request (must be legal); default: the first legal move. */
+  move?: (request: SearchRequest) => string;
+  /** The score to report, from the side to move's point of view; default 0. */
+  evalCp?: (request: SearchRequest) => number;
+  /** How long each search "thinks", in ms; default 0 (answers on the next tick). */
+  delayMs?: number;
+}
+
+export class FakeEngine implements Engine {
+  /** Every request received, in order (for assertions). */
+  readonly requests: SearchRequest[] = [];
+  private nextFailure: 'crash' | 'hang' | undefined;
+  private stopped = false;
+  private busy = 0;
+
+  constructor(private readonly script: FakeEngineScript = {}) {}
+
+  /** The next search fails like a crashed process, or never answers (until aborted). */
+  failNext(kind: 'crash' | 'hang'): void {
+    this.nextFailure = kind;
+  }
+
+  bestMove(request: SearchRequest): Promise<SearchResult> {
+    if (this.stopped)
+      return Promise.reject(new EngineUnavailableError('The engine is shutting down'));
+    if (request.signal?.aborted) return Promise.reject(new EngineAbortedError());
+    this.requests.push(request);
+    const moves = request.moves ?? [];
+    const legal = legalUciMoves(request.fen, moves);
+    if (legal.length === 0)
+      return Promise.reject(new EngineRequestError('No legal move in this position'));
+
+    const failure = this.nextFailure;
+    this.nextFailure = undefined;
+    this.busy += 1;
+
+    return new Promise<SearchResult>((resolve, reject) => {
+      // Set below; onAbort may run before (a hang) or after it is set.
+      const pending: { timer?: NodeJS.Timeout } = {};
+      const done = () => {
+        this.busy -= 1;
+        request.signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        clearTimeout(pending.timer);
+        done();
+        reject(new EngineAbortedError());
+      };
+      request.signal?.addEventListener('abort', onAbort, { once: true });
+      if (failure === 'hang') return; // only an abort ends it
+
+      pending.timer = setTimeout(() => {
+        done();
+        if (failure === 'crash') return reject(new EngineFailedError('fake engine crashed'));
+        const move = this.script.move?.(request) ?? legal[0]!;
+        if (!isLegalUciMove(request.fen, moves, move)) {
+          return reject(new EngineFailedError(`the engine answered an illegal move: ${move}`));
+        }
+        const evalCp = this.script.evalCp?.(request) ?? 0;
+        resolve({
+          uciMove: move,
+          lines: [{ rank: 1, uciMove: move, pv: [move], evalCp, depth: 1 }],
+          evalCp,
+          searchMs: this.script.delayMs ?? 0,
+          waitedMs: 0,
+        });
+      }, this.script.delayMs ?? 0);
+    });
+  }
+
+  async evaluate(
+    fen: string,
+    movetimeMs: number,
+    options: Pick<SearchRequest, 'moves' | 'priority' | 'signal'> = {},
+  ): Promise<Evaluation> {
+    const { evalCp } = await this.bestMove({ fen, movetimeMs, ...options });
+    return evalCp === undefined ? {} : { evalCp };
+  }
+
+  status(): EngineStatus {
+    return {
+      state: this.stopped ? 'unavailable' : 'ready',
+      ...(this.stopped && { reason: 'stopped' }),
+      kind: 'fake',
+      size: 1,
+      started: 1,
+      busy: this.busy,
+      queued: 0,
+      restartsLastMinute: 0,
+      info: { name: 'Fake engine', elo: { min: 1320, max: 3190 } },
+    };
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+  }
+}

@@ -1,5 +1,11 @@
 ﻿import { describe, expect, it } from '@jest/globals';
-import { ChessPosition, canCheckmate } from '../../../src/game/chess-rules.js';
+import {
+  canCheckmate,
+  ChessPosition,
+  isLegalUciMove,
+  isValidFen,
+  legalUciMoves,
+} from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type MoveRequest } from '../../../src/game/types.js';
 
 // White pawn on e7 about to promote; kings on e1 (white) and a2 (black).
@@ -187,5 +193,46 @@ describe('canCheckmate', () => {
     const fen = '1n5k/8/8/8/8/8/8/1N5K w - - 0 1';
     expect(canCheckmate(fen, 'white')).toBe(true);
     expect(canCheckmate(fen, 'black')).toBe(true);
+  });
+});
+
+// For the bot engine (GitHub issue #59): positions as a FEN plus UCI moves, as engines speak.
+describe('UCI helpers', () => {
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+
+  it('isValidFen', () => {
+    expect(isValidFen(START)).toBe(true);
+    expect(isValidFen('8/8/8/8/8/8/8/8 w - - 0 1')).toBe(false); // no kings
+    expect(isValidFen('not a fen')).toBe(false);
+  });
+
+  it('legalUciMoves: sorted, from the position after the moves', () => {
+    const moves = legalUciMoves(START);
+    expect(moves).toHaveLength(20);
+    expect(moves[0]).toBe('a2a3');
+    expect(moves).toEqual([...moves].sort());
+    expect(legalUciMoves(START, ['e2e4'])).toContain('e7e5');
+  });
+
+  it('legalUciMoves: promotions carry their piece', () => {
+    expect(legalUciMoves('8/P6k/8/8/8/8/8/K7 w - - 0 1')).toEqual(
+      expect.arrayContaining(['a7a8q', 'a7a8r', 'a7a8b', 'a7a8n']),
+    );
+  });
+
+  it('legalUciMoves: empty when the game is over or the input is wrong', () => {
+    expect(legalUciMoves(START, ['f2f3', 'e7e5', 'g2g4', 'd8h4'])).toEqual([]); // mated
+    expect(legalUciMoves('not a fen')).toEqual([]);
+    expect(legalUciMoves(START, ['e2e5'])).toEqual([]); // an illegal move on the way
+    expect(legalUciMoves(START, ['e2-e4'])).toEqual([]); // not UCI
+  });
+
+  it('isLegalUciMove', () => {
+    expect(isLegalUciMove(START, [], 'g1f3')).toBe(true);
+    expect(isLegalUciMove(START, ['e2e4'], 'e7e5')).toBe(true);
+    expect(isLegalUciMove(START, [], 'e2e5')).toBe(false);
+    expect(isLegalUciMove(START, [], '(none)')).toBe(false);
+    expect(isLegalUciMove(START, ['e2e5'], 'e7e5')).toBe(false);
+    expect(isLegalUciMove('not a fen', [], 'e2e4')).toBe(false);
   });
 });

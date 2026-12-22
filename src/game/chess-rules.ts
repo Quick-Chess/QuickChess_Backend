@@ -2,7 +2,7 @@
  * Chess rules — the only file that uses the chess.js library. Everything else works with plain
  * data (FEN strings and move objects) and ChessPosition.
  */
-import { Chess, type Square as ChessSquare } from 'chess.js';
+import { Chess, validateFen, type Square as ChessSquare } from 'chess.js';
 import {
   STARTING_FEN,
   type ChessMove,
@@ -132,4 +132,53 @@ export class ChessPosition {
       return { legal: false, reason: `${request.from}-${request.to} is not a legal move` };
     }
   }
+}
+
+// ── For the chess engine (GitHub issue #59) ─────────────────────────────────
+// The engine (src/engine/) never imports chess.js: it asks these helpers instead.
+
+/** A move in UCI notation: from, to and an optional promotion piece, e.g. e2e4 or e7e8q. */
+const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+
+/** Is this a valid position in FEN, as chess.js would produce it? (Checked before it reaches the engine.) */
+export function isValidFen(fen: string): boolean {
+  return validateFen(fen).ok;
+}
+
+/**
+ * The position after `moves` (UCI) from `fen`, or null if `fen` is invalid or any move is
+ * illegal there.
+ */
+function playUciMoves(fen: string, moves: readonly string[]): Chess | null {
+  if (!isValidFen(fen)) return null;
+  const chess = new Chess(fen);
+  for (const uci of moves) {
+    if (!UCI_MOVE.test(uci)) return null;
+    try {
+      chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+    } catch {
+      return null;
+    }
+  }
+  return chess;
+}
+
+/** Is `uci` a legal move after `moves` from `fen`? (Engine answers are checked with this.) */
+export function isLegalUciMove(fen: string, moves: readonly string[], uci: string): boolean {
+  const chess = playUciMoves(fen, moves);
+  if (!chess || !UCI_MOVE.test(uci)) return false;
+  return legalUciMovesOf(chess).includes(uci);
+}
+
+/** Every legal move after `moves` from `fen`, in UCI, sorted (empty if the game is over or the input is invalid). */
+export function legalUciMoves(fen: string, moves: readonly string[] = []): string[] {
+  const chess = playUciMoves(fen, moves);
+  return chess ? legalUciMovesOf(chess) : [];
+}
+
+function legalUciMovesOf(chess: Chess): string[] {
+  return chess
+    .moves({ verbose: true })
+    .map((m) => `${m.from}${m.to}${m.promotion ?? ''}`)
+    .sort();
 }
