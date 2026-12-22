@@ -36,7 +36,7 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 src/server.ts      start: DB check → log saving → createApp → HTTP server → WebSocket on /ws/games/<id> → listen
                    every 4 h: remove stale waiting games; SIGINT/SIGTERM: graceful shutdown (10 s max)
 src/app.ts         middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
-                   → checkAppVersion → /api/auth/* (better-auth, reads its own body) → json (100 kb)
+                   → checkAppVersion → /api/auth/* (json + form, 100 kb, then better-auth) → json (100 kb)
                    → routes → notFound → errorHandler
 auth/auth.ts       better-auth (epic #138): the one instance, /api/auth; foundation only (#130), the
                    app still signs in through /auth until the switch-over (#131); sign-up off until then

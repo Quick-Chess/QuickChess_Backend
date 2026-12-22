@@ -72,6 +72,7 @@ src/
   auth/
     auth.ts            better-auth (GitHub epic #138), served at /api/auth: its single instance and
                        settings. Foundation only (#130): the app still signs in through /auth
+    log-context.ts     Lays out better-auth's log arguments so the logger can redact them
 
   lib/                 Building blocks with no knowledge of HTTP routes
     auth/              Password hashing (bcrypt), access/refresh tokens (JWT), session cookies,

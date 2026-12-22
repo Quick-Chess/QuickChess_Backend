@@ -1,7 +1,9 @@
 /**
  * better-auth at /api/auth (GitHub issue #130) against a real Postgres (PGlite, every migration
- * applied), through the whole app (createApp): the mount before the JSON parser, the CSRF check,
- * the schema it writes, bcrypt, today's username rules, reserved names and the 72-byte limit.
+ * applied), through the whole app (createApp): the mount and its body limit, the CSRF check and
+ * trusted origins, the schema it writes, bcrypt, today's username rules, reserved names, the
+ * 72-byte limit on every route that takes a password, and /update-user switched off (PR #140
+ * review).
  *
  * The app's own instance has sign-up off until the switch-over (#131); these tests build one with
  * it on, and one with it off.
@@ -135,6 +137,18 @@ describe('sign-up (on only in this test instance until #131)', () => {
     expect(await count('users')).toBe(0);
   });
 
+  it('displayUsername is always the username and no image is stored, whatever is sent', async () => {
+    const response = await signUp({
+      ...dan,
+      displayUsername: 'Admin (official)',
+      image: 'https://example.com/fake-badge.png',
+    });
+
+    expect(response.status).toBe(200);
+    const [user] = await database.query<Record<string, unknown>>('select * from users');
+    expect(user).toMatchObject({ username: 'dan-1', display_username: 'dan-1', image: null });
+  });
+
   it('a taken username or email is refused', async () => {
     expect((await signUp(dan)).status).toBe(200);
 
@@ -217,6 +231,55 @@ describe('passwords over 72 bytes (bcrypt would ignore the rest)', () => {
     expect(tooLong.status).toBe(400);
     expect(tooLong.body).toMatchObject({ code: 'PASSWORD_TOO_LONG' });
   });
+
+  describe('the other routes that take a password (signed in where the route needs it)', () => {
+    let cookie: string;
+    beforeEach(async () => {
+      await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+      cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+    });
+
+    it.each([
+      ['/change-password', { currentPassword: 'password123', newPassword: hindi }],
+      ['/change-password', { currentPassword: hindi, newPassword: 'password456' }],
+      ['/reset-password', { token: 'any', newPassword: hindi }],
+      ['/verify-password', { password: hindi }],
+    ])('%s %j → 400 PASSWORD_TOO_LONG, nothing changed', async (path, body) => {
+      const before = await database.query('select password from accounts');
+
+      const response = await request(app).post(`/api/auth${path}`).set('Cookie', cookie).send(body);
+
+      expect(response.status).toBe(400);
+      expect(response.body).toMatchObject({ code: 'PASSWORD_TOO_LONG' });
+      expect(await database.query('select password from accounts')).toEqual(before);
+    });
+
+    it('a new password within the limit is accepted (the check doesn’t block the route)', async () => {
+      const response = await request(app)
+        .post('/api/auth/change-password')
+        .set('Cookie', cookie)
+        .send({ currentPassword: 'password123', newPassword: 'password456' });
+
+      expect(response.status).toBe(200);
+      expect((await signInWithUsername('dan-1', 'password456')).status).toBe(200);
+    });
+  });
+});
+
+describe('/update-user is switched off (no rename feature)', () => {
+  it('→ 404, even signed in with a reserved username; nothing changes', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+
+    const response = await request(app)
+      .post('/api/auth/update-user')
+      .set('Cookie', cookie)
+      .send({ username: 'admin', displayUsername: 'Admin (official)', image: 'x' });
+
+    expect(response.status).toBe(404);
+    const [user] = await database.query<Record<string, unknown>>('select * from users');
+    expect(user).toMatchObject({ username: 'dan-1', display_username: null, image: null });
+  });
 });
 
 describe('the mount in app.ts', () => {
@@ -229,7 +292,46 @@ describe('the mount in app.ts', () => {
     expect(response.body.error).toMatchObject({ code: 'FORBIDDEN_ORIGIN' });
   });
 
-  it('the other routes still read JSON bodies (better-auth is before the JSON parser)', async () => {
+  it('a body over 100 kB → 413 PAYLOAD_TOO_LARGE, as on every other route', async () => {
+    const response = await request(app)
+      .post('/api/auth/sign-in/username')
+      .send({ username: 'dan-1', password: 'x'.repeat(200 * 1024) });
+
+    expect(response.status).toBe(413);
+    expect(response.body.error).toMatchObject({ code: 'PAYLOAD_TOO_LARGE' });
+  });
+
+  it('form bodies still reach it after the parser', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+
+    const response = await request(app)
+      .post('/api/auth/sign-in/email') // the username sign-in accepts JSON only
+      .type('form')
+      .send({ email: 'dan@example.com', password: 'password123' });
+
+    expect(response.status).toBe(200);
+    expect(readSessionCookie(response)).toBeDefined();
+  });
+
+  it('the app’s page (APP_ORIGINS) can’t use a cookie session: 403 INVALID_ORIGIN', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+
+    // Passes the CSRF check as an app request (it has the app header, no qc_* cookie)...
+    const response = await supertest(app)
+      .post('/api/auth/sign-out')
+      .set('Origin', 'https://localhost')
+      .set('X-QuickChess-Client', 'android/2.0.0')
+      .set('Cookie', cookie)
+      .send({});
+
+    // ...but better-auth trusts only the website.
+    expect(response.status).toBe(403);
+    expect(response.body).toMatchObject({ code: 'INVALID_ORIGIN' });
+    expect(await count('sessions')).toBe(1);
+  });
+
+  it('the other routes still read JSON bodies (better-auth is before the general parser)', async () => {
     const response = await request(app)
       .post('/auth/login')
       .send({ login: 'nobody', password: 'x' });

@@ -1913,7 +1913,7 @@ in the app switches over until #131.
 
 - **One instance in `src/auth/auth.ts`, served at `/api/auth/*`** (`toNodeHandler`, Express 5's
   `/api/auth/*splat`). It sits after CORS, the CSRF check and the app version check like every
-  route, but **before `express.json`**: better-auth reads the request body itself.
+  route. Its bodies are parsed just before it, with the usual 100 kB limit (review fix below).
   `createAuth(db, settings)` builds it; the app's instance is `auth`, and tests pass their own to
   `createApp`.
 - **Agreed in the epic's handover, unchanged:** bcrypt (12 rounds, through `lib/auth/password.ts`,
@@ -1961,7 +1961,7 @@ in the app switches over until #131.
   reach the user as a 500.
 - **Everything passed in explicitly**, nothing from defaults that depend on the environment:
   secret and URL from `config/env.ts` (`BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, both required),
-  trusted origins = `CORS_ORIGINS` + `APP_ORIGINS`, its rate limit **off** until #5 (its default
+  trusted origins = `CORS_ORIGINS` only (review fix below), its rate limit **off** until #5 (its default
   turns on with `NODE_ENV`, and it needs the real client IP behind nginx), telemetry off, and its
   log messages go through `logger` (service `auth`).
 - **Not done here:** the switch-over (#131: sessions for HTTP and WebSocket, turning sign-up on,
@@ -1983,3 +1983,43 @@ in the app switches over until #131.
   pattern and near-misses (`anonymousfan`, `teammate`, `chessadmin`), the admin script's rules
   still accept them, the username format, bytes vs characters, `verifyPassword`, the old login
   without a hash, and the two settings.
+
+### Step 71, part 2 — fixes from the PR review (PR #140)
+
+The review checked every route better-auth serves, not only the ones the app calls. All seven
+points were right; six are fixed here.
+
+- **`/update-user` is switched off** (`disabledPaths`, 404 before any of its code runs). It let a
+  signed-in player rename to a reserved name (our check ran on sign-up only) and set any
+  `displayUsername` or `image`. Nothing in QuickChess renames players, so the route goes rather
+  than getting rules nobody uses; a rename feature turns it back on with them. _Not taken:_ the
+  reserved check in the plugin's `usernameValidator`, as the review suggested: that validator also
+  runs on `/sign-in/username`, so admins with reserved names (#133) couldn't sign in. _Nor:_ rules
+  in the hook for `/update-user` (reserved names, refusing `displayUsername`/`image`/`name`).
+- **Sign-up sets `displayUsername` to the username and drops `image`**, whatever is sent: until
+  now `{ displayUsername: 'Admin (official)' }` was stored as sent.
+- **72 bytes on every route that takes a password:** also `/change-password`, `/reset-password`
+  and `/verify-password`, on `password`, `newPassword` and `currentPassword`.
+- **A 100 kB body limit on `/api/auth`:** `toNodeHandler` sets none, so any size was read.
+  `express.json` and `express.urlencoded` (the only body types better-auth accepts; others get its
+  415 without being read) now run on `/api/auth` before it, so a bigger body gets our
+  `413 PAYLOAD_TOO_LARGE`; better-auth reads the parsed body. _Not taken:_ its own
+  `bodySizeLimit`: it ends in a 500, not a 413.
+- **Trusted origins = the website only (`CORS_ORIGINS`).** With `APP_ORIGINS` too, a request from
+  the app's page with the app header and a better-auth cookie passed our CSRF check (it looks for
+  the `qc_*` cookies only) and better-auth's. The apps never use cookies; they get the bearer
+  plugin in #132.
+- **Its origin check is on everywhere** (`disableOriginCheck: false`). Found while testing the
+  previous point: better-auth turns that check off when `NODE_ENV` is `test`, so the tests ran
+  without it while production runs with it.
+- **better-auth's log arguments are redacted** (`src/auth/log-context.ts`): the logger redacts
+  top-level fields only, and the arguments were nested under `args`. Now the first Error becomes
+  `err`, plain objects are spread to the top level, the rest stays under `args`. Values nested
+  deeper than one object are still not redacted (the logger's documented limit).
+- **Not done: a sign-in rate limit** (point 7). Off until #5, as decided for #130; the old
+  `/auth/login` has the same gap, so it is no regression. Noted on #5.
+- **Tests:** in `better-auth.test.ts`: `displayUsername`/`image` at sign-up; 72 bytes on change
+  (new and current), reset and verify password, and a valid change still works; `/update-user` →
+  404 with nothing changed; a 200 kB body → 413; form bodies still work; the app's origin with a
+  session cookie → 403 `INVALID_ORIGIN` and the session stays. Unit: `buildLogContext`, and a token
+  and hash in an argument come out redacted.

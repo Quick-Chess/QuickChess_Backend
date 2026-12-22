@@ -18,6 +18,9 @@ import { requestContext } from './middlewares/request-context.js';
 import { requestLogger } from './middlewares/request-logger.js';
 import { router as defaultRouter } from './routes/index.js';
 
+/** The largest request body accepted. */
+const BODY_LIMIT = '100kb';
+
 export interface CreateAppOptions {
   /** Tests pass their own routes. */
   router?: Router;
@@ -67,12 +70,19 @@ export function createApp({
   app.use(checkAppVersion);
 
   // 5c. better-auth under /api/auth (src/auth/auth.ts, GitHub issue #130): after CORS and the
-  //     CSRF check like every route, but BEFORE express.json: it reads the request body itself.
-  //     It answers everything under /api/auth, its own errors included.
+  //     CSRF check like every route. It sets no size limit of its own, so its bodies are parsed
+  //     here first with the same 100 kB limit as everywhere (bigger → 413 PAYLOAD_TOO_LARGE),
+  //     and it reads the parsed body. Only JSON and form bodies: the only kinds it accepts.
+  //     better-auth then answers every request under /api/auth, its own errors included.
+  app.use(
+    '/api/auth',
+    express.json({ limit: BODY_LIMIT }),
+    express.urlencoded({ limit: BODY_LIMIT }),
+  );
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
   // 6. JSON bodies only, at most 100 kB.
-  app.use(express.json({ limit: '100kb' }));
+  app.use(express.json({ limit: BODY_LIMIT }));
 
   // 7. The routes.
   app.use(router);

@@ -12,8 +12,8 @@
  *                                                 reserved names at sign-up (auth.validators.ts)
  *
  * Every setting is passed in explicitly: better-auth would otherwise read BETTER_AUTH_* from
- * process.env itself and pick some defaults from NODE_ENV (e.g. its rate limit), and this project
- * reads settings only through config/env.ts and behaves the same everywhere.
+ * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
+ * this project reads settings only through config/env.ts and behaves the same everywhere.
  */
 import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
@@ -30,11 +30,20 @@ import {
   PASSWORD_TOO_LONG,
   playerSignupSchema,
 } from '../validators/auth.validators.js';
+import { buildLogContext } from './log-context.js';
 
 const authLogger = logger.child({ service: 'auth' });
 
-/** better-auth's routes that take a password. */
-const PATHS_WITH_PASSWORD = new Set(['/sign-up/email', '/sign-in/email', '/sign-in/username']);
+/** better-auth's routes that take a password, and the body fields that carry one. */
+const PATHS_WITH_PASSWORD = new Set([
+  '/sign-up/email',
+  '/sign-in/email',
+  '/sign-in/username',
+  '/change-password',
+  '/reset-password',
+  '/verify-password',
+]);
+const PASSWORD_FIELDS = ['password', 'newPassword', 'currentPassword'] as const;
 
 const normalizeUsername = (value: string) => value.trim().toLowerCase();
 
@@ -52,8 +61,14 @@ export function createAuth(db: Database, settings: AuthSettings) {
     baseURL: env.BETTER_AUTH_URL,
     basePath: '/api/auth',
     secret: env.BETTER_AUTH_SECRET,
-    // The pages allowed to call it: the same as the rest of the API (lib/auth/allowed-origins.ts).
-    trustedOrigins: [...env.CORS_ORIGINS, ...env.APP_ORIGINS],
+    // The pages allowed to call it: the website only (CORS_ORIGINS). Not the apps' pages
+    // (APP_ORIGINS): they never use cookies, and get their own sign-in with the bearer plugin
+    // (GitHub issue #132). Trusting them here would accept their cookie sessions.
+    trustedOrigins: env.CORS_ORIGINS,
+    // Routes QuickChess doesn't use, answered with 404 before any of their code runs.
+    // /update-user: players can't rename themselves; it would accept a reserved username, a
+    // made-up displayUsername or image. Turned back on, with its rules, by a rename feature.
+    disabledPaths: ['/update-user'],
 
     database: drizzleAdapter(db, {
       provider: 'pg',
@@ -63,8 +78,14 @@ export function createAuth(db: Database, settings: AuthSettings) {
       // A sign-up writes the user and its password account together, or neither.
       transaction: true,
     }),
-    // Ids stay UUIDs, like every user id so far (games.white_user_id refers to them).
-    advanced: { database: { generateId: 'uuid' } },
+    advanced: {
+      // Ids stay UUIDs, like every user id so far (games.white_user_id refers to them).
+      database: { generateId: 'uuid' },
+      // Its check of the Origin against trustedOrigins (requests with cookies): on everywhere.
+      // Its default turns it off when NODE_ENV is "test", which would let the tests pass
+      // without it.
+      disableOriginCheck: false,
+    },
 
     emailAndPassword: {
       enabled: true,
@@ -99,7 +120,11 @@ export function createAuth(db: Database, settings: AuthSettings) {
 
         // bcrypt uses only the first 72 BYTES; better-auth counts characters, so a long password
         // in another alphabet would be cut without anyone knowing. Refused, as on /auth.
-        if (typeof body.password === 'string' && !fitsPasswordLimit(body.password)) {
+        const tooLong = PASSWORD_FIELDS.some((field) => {
+          const value = body[field];
+          return typeof value === 'string' && !fitsPasswordLimit(value);
+        });
+        if (tooLong) {
           throw new APIError('BAD_REQUEST', {
             code: 'PASSWORD_TOO_LONG',
             message: PASSWORD_TOO_LONG,
@@ -117,8 +142,10 @@ export function createAuth(db: Database, settings: AuthSettings) {
             });
           }
           const { username: name, email } = result.data;
-          // better-auth requires a name; QuickChess shows the username.
-          Object.assign(body, { username: name, email, name });
+          // better-auth requires a name; QuickChess shows the username. displayUsername is set
+          // to it too, so nobody can pick e.g. "Admin (official)" there, and no image is taken.
+          Object.assign(body, { username: name, email, name, displayUsername: name });
+          delete body.image;
         }
       }),
     },
@@ -127,14 +154,12 @@ export function createAuth(db: Database, settings: AuthSettings) {
     // nginx). Set here because its default depends on NODE_ENV.
     rateLimit: { enabled: false },
     telemetry: { enabled: false },
-    // Its messages go to this project's logs (saved and shown on the admin dashboard).
+    // Its messages go to this project's logs (saved and shown on the admin dashboard), with
+    // their arguments laid out so the logger can hide secrets in them (log-context.ts).
     logger: {
       log(level, message, ...args) {
         if (level === 'debug') return;
-        const [first] = args;
-        const context =
-          first instanceof Error ? { err: first } : args.length ? { args } : undefined;
-        authLogger[level](message, context);
+        authLogger[level](message, buildLogContext(args));
       },
     },
   });
