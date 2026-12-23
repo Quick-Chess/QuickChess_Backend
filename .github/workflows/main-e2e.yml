@@ -1,0 +1,73 @@
+# End-to-end on main: after every merge to main, the end-to-end suites (browser and API,
+# Quick-Chess/QuickChess_E2E's e2e.yml) run against the merged commit, with the frontend and the
+# tests from their main branches (GitHub issue #164). Pull requests run them before merging; this
+# catches what only shows up after it (two merges that clash, a change on main since the PR's run).
+#
+# A failure turns the run red and opens one issue, "End-to-end failing on main" (a comment on it
+# if it is already open); the next passing run comments and closes it. Can also be started by
+# hand (Actions → End-to-end on main → Run workflow).
+
+name: End-to-end on main
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time; a merge during a run waits for it (never cancelled: each merge gets a result).
+concurrency:
+  group: main-e2e
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: End-to-end
+    uses: Quick-Chess/QuickChess_E2E/.github/workflows/e2e.yml@main
+    with:
+      backend-ref: ${{ github.sha }}
+    secrets: inherit
+
+  report:
+    name: Failure issue
+    needs: e2e
+    # After a pass or a failure, not when the run was cancelled.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.e2e.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      SHA: ${{ github.sha }}
+      ACTOR: ${{ github.actor }}
+      TITLE: End-to-end failing on main
+    steps:
+      - name: Open, update or close the issue
+        run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "map(select(.title == env.TITLE)) | .[0].number // empty")
+          commit="${SHA:0:7}"
+          if [ "$RESULT" = "success" ]; then
+            if [ -n "$open" ]; then
+              gh issue comment "$open" --body "Passing again on \`$commit\`: $RUN_URL"
+              gh issue close "$open" --reason completed
+            fi
+            exit 0
+          fi
+          body="The end-to-end suites failed on \`main\` at \`$commit\` (pushed by $ACTOR).
+
+          - Run, with the Playwright report: $RUN_URL
+          - Commit: ${{ github.server_url }}/${{ github.repository }}/commit/$SHA
+
+          Closed automatically by the next passing run on main."
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$TITLE" --label Bug --label "module: testing" --body "$body"
+          fi

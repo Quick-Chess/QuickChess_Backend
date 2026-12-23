@@ -369,7 +369,7 @@ Every pull request runs **one workflow, PR checks**. **Nothing runs until the pu
 
 **Merging** needs an approval from a member of the **code_reviewers** team, every check passing and every review conversation resolved. The author then merges with **Squash and merge**. Details, including the teams and roles, are in [CONTRIBUTING.md](CONTRIBUTING.md#roles-and-access).
 
-`main` is also built after every merge (**Main build**). Two more workflows look after the [shared test database](docs/test-database.md): **Test database cleanup** (every night at 00:00 IST) and **Test database migrations** (after a merge that adds a migration).
+`main` is also built after every merge (**Main build**), and the end-to-end suites, browser and API, run against the merged commit (**End-to-end on main**). If they fail, the run goes red and opens an issue, "End-to-end failing on main", which the next passing run closes. Two more workflows look after the [shared test database](docs/test-database.md): **Test database cleanup** (every night at 00:00 IST) and **Test database migrations** (after a merge that adds a migration).
 
 ## Contributing
 
