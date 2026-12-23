@@ -34,12 +34,6 @@ export default tseslint.config(
     rules: { 'no-console': 'off' },
   },
 
-  // The admin dashboard runs in the browser.
-  {
-    files: ['public/**/*.js'],
-    languageOptions: { globals: globals.browser },
-  },
-
   // Must be last: turns off ESLint rules that would fight with Prettier.
   prettier,
 );

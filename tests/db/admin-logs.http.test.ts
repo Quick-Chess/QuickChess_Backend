@@ -1,12 +1,13 @@
 /**
  * GET /admin/logs and /admin/logs/summary end to end (#120): the HTTP layer, validation and the
- * real log queries on an in-process Postgres (PGlite).
+ * real log queries on an in-process Postgres (PGlite). The admin is a better-auth account with
+ * role 'admin' (#133), on the tests' in-memory better-auth.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { createApp } from '../../src/app.js';
-import { createAdminToken } from '../../src/lib/auth/tokens.js';
 import { insertLogs } from '../../src/repositories/logs.repository.js';
-import { clearAdmins, memoryAdminUsersRepository } from '../support/memory-repositories.js';
+import { clearUsers } from '../support/memory-repositories.js';
+import { createTestAdmin } from '../support/players.js';
 import { request } from '../support/request.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
@@ -19,14 +20,8 @@ beforeAll(async () => {
 }, 60_000);
 beforeEach(async () => {
   await database.empty();
-  clearAdmins();
-  await memoryAdminUsersRepository.createAdmin({
-    username: 'boss',
-    email: 'boss@example.com',
-    passwordHash: 'x',
-  });
-  const admin = await memoryAdminUsersRepository.findAdminByLogin('boss');
-  cookie = `qc_admin=${await createAdminToken(admin!.id)}`;
+  clearUsers();
+  cookie = (await createTestAdmin('boss')).cookie;
   const now = Date.now();
   await insertLogs(
     [5, 4, 3, 2, 1].map((minutes) => ({

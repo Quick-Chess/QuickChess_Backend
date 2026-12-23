@@ -18,9 +18,11 @@ const REQUIRED = {
   MAX_LIVE_GAMES: '5',
   CORS_ORIGINS: 'http://localhost:5173',
   DATABASE_URL: 'postgresql://user@localhost/db',
-  JWT_SECRET: 'a-secret-of-at-least-thirty-two-characters',
   BETTER_AUTH_SECRET: 'another-secret-of-at-least-32-characters',
   BETTER_AUTH_URL: 'http://localhost:3000',
+  ADMIN_USERNAME: 'admin',
+  ADMIN_EMAIL: 'admin@example.com',
+  ADMIN_PASSWORD: 'an admin password',
 };
 
 /** The WebSocket limits (optional), set to values other than their defaults. */
@@ -106,15 +108,22 @@ describe('parseEnv', () => {
   });
 
   it('reports every invalid variable at once', () => {
-    const message = parseError({ ...VALID, PORT: 'abc', JWT_SECRET: 'short' });
+    const message = parseError({ ...VALID, PORT: 'abc', BETTER_AUTH_SECRET: 'short' });
 
     expect(message).toContain('Invalid environment configuration');
     expect(message).toContain('PORT');
-    expect(message).toContain('JWT_SECRET');
+    expect(message).toContain('BETTER_AUTH_SECRET');
   });
 
-  it('refuses a JWT_SECRET shorter than 32 characters', () => {
-    expect(parseError({ ...VALID, JWT_SECRET: 'short' })).toContain('JWT_SECRET');
+  it('a leftover JWT_SECRET (removed in GitHub issue #133) is ignored, even invalid', () => {
+    const env = parseEnv({ ...VALID, JWT_SECRET: 'short' });
+    expect('JWT_SECRET' in env).toBe(false);
+  });
+
+  it('the default admin (#133): the username trimmed, the password kept exactly as given', () => {
+    const env = parseEnv({ ...VALID, ADMIN_USERNAME: ' boss ', ADMIN_PASSWORD: ' pass word ' });
+    expect(env.ADMIN_USERNAME).toBe('boss');
+    expect(env.ADMIN_PASSWORD).toBe(' pass word ');
   });
 
   it('better-auth: a secret of 32+ characters and the backend address as an origin (GitHub issue #130)', () => {

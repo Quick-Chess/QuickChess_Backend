@@ -23,9 +23,12 @@ Object.assign(process.env, {
   DATABASE_URL: 'postgresql://tests@127.0.0.1:1/no-database-in-tests',
   // Set so that a developer's .env (USE_TEST_DATABASE=true) can't add it: both set = refused.
   USE_TEST_DATABASE: 'false',
-  JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters',
   BETTER_AUTH_SECRET: 'test-only-better-auth-secret-at-least-32-chars',
   BETTER_AUTH_URL: 'http://localhost:3000',
+  // The default admin (GitHub issue #133): created only where a test calls ensureDefaultAdmin.
+  ADMIN_USERNAME: 'admin',
+  ADMIN_EMAIL: 'admin@example.com',
+  ADMIN_PASSWORD: 'test-only-admin-password',
 });
 
 // Keep test output clean: the app's log lines are not printed. Logger behavior is tested

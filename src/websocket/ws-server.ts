@@ -90,6 +90,7 @@ const CLOSE_REASONS: Record<SessionEndReason, string> = {
   signed_out: 'Signed out',
   signed_in_elsewhere: 'Signed in on another device',
   expired: 'Session expired',
+  banned: 'Account suspended',
   ended: 'Session ended',
 };
 

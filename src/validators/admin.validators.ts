@@ -18,3 +18,30 @@ export const logListSchema = logFiltersSchema.extend({
   before: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
+
+// ── Users (GitHub issue #133) ────────────────────────────────────────────────
+
+/** GET /admin/users?search&page&pageSize: newest accounts first. */
+export const userListSchema = z.object({
+  /** Part of a username (usernames are stored lowercase). */
+  search: z.string().trim().toLowerCase().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+/** The :username in /admin/users/:username/… (stored lowercase). */
+export const usernameParamSchema = z.object({
+  username: z.string().trim().toLowerCase().min(1).max(30),
+});
+
+/** POST /admin/users/:username/ban { reason, days? } */
+export const banUserSchema = z.object({
+  /** Shown to the player when they try to sign in, so it is required. */
+  reason: z
+    .string()
+    .trim()
+    .min(1, 'Give a reason: the player sees it')
+    .max(200, 'Reason must be at most 200 characters'),
+  /** How long the ban lasts, in days; missing = until an admin lifts it. */
+  days: z.number().int().min(1).max(3650).optional(),
+});

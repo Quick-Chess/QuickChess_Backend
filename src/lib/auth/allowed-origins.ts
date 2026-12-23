@@ -10,7 +10,8 @@
  *
  * Allowed:
  *   - an origin listed in CORS_ORIGINS (the frontend; the Android app's page runs there too)
- *   - the backend's own origin (pages it serves itself: the admin dashboard)
+ *   - the backend's own origin (it served the old admin dashboard; it serves no page since
+ *     GitHub issue #133)
  * Anything else is refused, including a request without an Origin header: browsers always
  * send one on the requests checked here.
  */

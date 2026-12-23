@@ -80,8 +80,9 @@ describe('cleanTestDatabase', () => {
     expect(users.where).not.toContain('username');
   });
 
-  it('never touches admin accounts', () => {
-    expect(CLEANUP_STEPS.map((step) => step.table)).not.toContain('admin_users');
+  it('admins go like other accounts (#133): the server creates the default admin again', () => {
+    const users = CLEANUP_STEPS.find((step) => step.table === 'users')!;
+    expect(users.where).not.toContain('role');
   });
 
   it('dry run: the same deletes, then rolls back (exact counts, nothing changed)', async () => {

@@ -30,7 +30,7 @@ import { getAuth } from '../../../src/auth/auth.js';
 import { clearUsers } from '../../support/memory-repositories.js';
 import { createSessionFor, storedSessions, testAuth } from '../../support/test-auth.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
-import { createTestPlayer, type TestPlayer } from '../../support/players.js';
+import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import {
   WAITING_GAME_TTL_MS,
   clearGames,
@@ -1293,6 +1293,52 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
         reason: 'Session ended',
       });
     }
+  });
+
+  it('an admin ban closes the player\'s connections at once, mid-game, with "Account suspended" (#133)', async () => {
+    const { white, black, alice } = await playingPair();
+    const admin = await createTestAdmin();
+
+    await request(server)
+      .post(`/admin/users/${alice.name}/ban`)
+      .set('Cookie', admin.cookie)
+      .send({ reason: 'cheating' })
+      .expect(200);
+
+    expect(await white.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Account suspended',
+    });
+    expect(black.ws.readyState).toBe(WebSocket.OPEN); // the opponent stays, and wins later
+  });
+
+  it('a banned player reconnecting → 4401 (no session any more)', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const admin = await createTestAdmin();
+    await request(server)
+      .post(`/admin/users/${alice.name}/ban`)
+      .set('Cookie', admin.cookie)
+      .send({ reason: 'cheating' })
+      .expect(200);
+
+    const again = await connect(gameId, alice.cookie);
+    expect(await again.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
+  });
+
+  it('an admin ending the sessions closes them with "Session ended" (#133)', async () => {
+    const { client, player } = await connectToOwnGame();
+    const admin = await createTestAdmin();
+
+    await request(server)
+      .post(`/admin/users/${player.name}/end-sessions`)
+      .set('Cookie', admin.cookie)
+      .expect(204);
+
+    expect(await client.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Session ended',
+    });
   });
 
   it('after sign-out: that device reconnects → 4401', async () => {

@@ -23,6 +23,7 @@ import {
 import { startEventLoopMonitor } from './services/insights/server-health.js';
 import { startEngine, stopEngine } from './engine/index.js';
 import { startBotPlayer } from './services/bot-player.service.js';
+import { ensureDefaultAdmin } from './services/default-admin.service.js';
 
 const logger = rootLogger.child({ service: 'server' });
 
@@ -63,6 +64,8 @@ async function start(): Promise<void> {
         : 'DATABASE_URL',
     logs: savingLogs ? 'console and database' : 'console only',
   });
+  // The dashboard's account (ADMIN_* in .env, GitHub issue #133), if it doesn't exist yet.
+  await ensureDefaultAdmin();
 
   startEventLoopMonitor(); // Insights: how busy the server is (#106)
   startInsightSnapshots(); // Insights: the live numbers every 5 minutes

@@ -12,6 +12,7 @@
  *
  *   POST /auth/signup  { username, email, password } → 201 { user } + session cookie
  *   POST /auth/login   { login, password }           → 200 { user } + session cookie
+ *                                                       (banned: 403 BANNED_USER, #133)
  *   POST /auth/logout                                → 204, session ended, cookie removed
  *   POST /auth/refresh                               → 401 MISSING_TOKEN, always
  */
@@ -19,7 +20,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { APIError } from 'better-auth/api';
 import type { RequestHandler, Response } from 'express';
 import { getAuth } from '../auth/auth.js';
-import { ConflictError, UnauthorizedError } from '../lib/errors/index.js';
+import { ConflictError, ForbiddenError, UnauthorizedError } from '../lib/errors/index.js';
 import { setRequestPlayer } from '../lib/request-context/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { NOT_SIGNED_IN, type PublicUser } from '../services/players.service.js';
@@ -99,7 +100,14 @@ export const login: RequestHandler = async (req, res) => {
   try {
     result = await signIn();
   } catch (error) {
-    // Any refusal (4xx) is a wrong login, as before #131: a wrong password, an unknown user,
+    // A banned account (GitHub issue #133): the ban and its reason, not "wrong password", so the
+    // player knows why. The message is describeBan's (auth.ts).
+    if (error instanceof APIError && error.body?.code === 'BANNED_USER') {
+      throw new ForbiddenError(error.body.message ?? 'Your account is suspended', {
+        code: 'BANNED_USER',
+      });
+    }
+    // Any other refusal (4xx) is a wrong login, as before #131: a wrong password, an unknown user,
     // and also a login better-auth's own rules refuse before looking (USERNAME_TOO_SHORT,
     // INVALID_EMAIL…), which the old login answered with 401 too. A 5xx stays a 500.
     if (error instanceof APIError && error.statusCode >= 400 && error.statusCode < 500) {
@@ -188,7 +196,7 @@ const createInvalidCredentialsError = () =>
 /**
  * better-auth's sign-up errors as the old codes, which the frontend on main and the end-to-end
  * setup read. Anything else is unexpected and goes on to the error handler (500). (Login maps
- * its errors itself: every refusal is INVALID_CREDENTIALS.)
+ * its errors itself: every refusal is INVALID_CREDENTIALS, except a ban.)
  */
 const BETTER_AUTH_ERRORS: Record<string, () => Error> = {
   USERNAME_IS_ALREADY_TAKEN: () =>

@@ -48,7 +48,7 @@ This repository is the **game server**. It handles accounts, validates every mov
 | Rules      | Server-side move validation with [chess.js](https://github.com/jhlywa/chess.js): checkmate, stalemate, threefold repetition, fifty-move rule, insufficient material |
 | Time       | 10 minutes per player; a 60-second limit for White's first move; 1 minute to come back after a disconnect                                                           |
 | History    | Finished games saved with every move; past games (filters, pages), replays, win/loss/draw record                                                                    |
-| Operations | Health and readiness checks, structured JSON logs with request ids, an admin dashboard, a live-game limit                                                           |
+| Operations | Health and readiness checks, structured JSON logs with request ids, an admin API (live games, logs, users and bans), a live-game limit                              |
 
 Games in progress live in server memory; accounts and finished games are stored in PostgreSQL.
 
@@ -107,7 +107,7 @@ npm ci
 cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-Open `.env` and set `JWT_SECRET` and `BETTER_AUTH_SECRET`, two different secrets (see [Environment variables](#environment-variables)). The database is already chosen: `USE_TEST_DATABASE=true`. Generate each secret with:
+Open `.env` and set `BETTER_AUTH_SECRET` and the default admin's `ADMIN_PASSWORD` (see [Environment variables](#environment-variables)). The database is already chosen: `USE_TEST_DATABASE=true`. Generate the secret with:
 
 ```bash
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
@@ -121,7 +121,7 @@ With `USE_TEST_DATABASE=true` the server uses the team's **shared test database*
 >
 > - Sign up and play with **fake data only**: never a real email or password.
 > - **Everything older than 7 days is deleted** every night at 00:00 IST.
-> - **Logs are not saved in it**; they're only in your terminal. So the admin dashboard's log pages are empty.
+> - **Logs are not saved in it**; they're only in your terminal. So the admin API's log pages are empty.
 > - Its login (`user_dev`) can read and write rows, nothing else. You **can't run migrations** on it: after a pull request with a migration is merged, the maintainers' automation applies it.
 >
 > More: [docs/test-database.md](docs/test-database.md) (safety, the nightly cleanup, migrations, limits).
@@ -152,14 +152,9 @@ curl http://localhost:3000/health
 
 The startup log names the database, for example `"database":"test (shared and PUBLIC: …)","logs":"console only"`. The server refuses to start if a variable is missing, if both or neither of `USE_TEST_DATABASE=true` and `DATABASE_URL` are set, or if the database can't be reached; it names the problem.
 
-### 5. (Optional) Create an admin account
+### 5. The admin account
 
-The admin dashboard at http://localhost:3000/admin shows live games and the saved logs (none on the shared test database). It uses its own accounts, separate from players. On the shared test database, choose a fake email and a password you use nowhere else:
-
-```bash
-ADMIN_PASSWORD='choose-a-password' npm run admin:create -- <username> <email>
-# PowerShell: $env:ADMIN_PASSWORD = 'choose-a-password'; npm run admin:create -- <username> <email>
-```
+At startup the server creates the default admin from `ADMIN_USERNAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` if no account has that username or email yet (an existing admin is left as it is; if a **player** has them, an error is logged and no admin is created). The admin is a normal account with role `admin`: sign in like a player, and the admin API (`/admin/*`: live games, logs, users and bans) answers. The frontend's admin area uses it (QuickChess_Frontend#153). On the shared test database, use a fake email and a password you use nowhere else.
 
 ### Troubleshooting
 
@@ -208,9 +203,11 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 | `BOT_FAKE_LINE`                 | not set                                                               | not set                                  | Optional. `BOT_ENGINE=fake` only (end-to-end tests): the bot's moves in order while legal, e.g. `e7e5,d8h4` (Fool's mate)        |
 | `USE_TEST_DATABASE`             | `true`                                                                | **never set**                            | `true`: use the shared, public test database (no logs saved in it, small connection pool)                                        |
 | `DATABASE_URL`                  | not set (or your own DB)                                              | Neon production                          | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`                                    |
-| `JWT_SECRET`                    | 64 random hex characters                                              | a different random value                 | Signs the admin dashboard's login token (until #133). At least 32 characters                                                     |
-| `BETTER_AUTH_SECRET`            | 64 random hex characters                                              | a different random value                 | Signs better-auth's session cookies: every player's sign-in (#131). At least 32 characters, not the same as `JWT_SECRET`         |
+| `BETTER_AUTH_SECRET`            | 64 random hex characters                                              | a different random value                 | Signs better-auth's session cookies: every sign-in, players' and admins' (#131, #133). At least 32 characters                    |
 | `BETTER_AUTH_URL`               | `http://localhost:3000`                                               | `https://chess-api.quadtekk.in`          | This backend's public address (an origin: no path, no trailing slash); better-auth builds its links with it                      |
+| `ADMIN_USERNAME`                | `admin`                                                               | the admin's username                     | The default admin (#133), created at startup if no account has this username or email. Reserved names are allowed                |
+| `ADMIN_EMAIL`                   | a fake email                                                          | the admin's real email                   | The default admin's email                                                                                                        |
+| `ADMIN_PASSWORD`                | a password used nowhere else                                          | a strong, unique password                | The default admin's password when it is created (8+ characters). Changing it later doesn't change an existing admin's password   |
 
 **Optional:**
 
@@ -289,7 +286,6 @@ npm run check                 # typecheck + lint + format check + tests — run 
 | `npm run db:generate`                          | After changing `src/db/schema/`: generate a new migration in `drizzle/`                               |
 | `npm run db:migrate`                           | Apply pending migrations (needs the owner; not on the shared test DB)                                 |
 | `npm run db:studio`                            | Browse the tables in a local web UI                                                                   |
-| `npm run admin:create`                         | Create an admin account for `/admin`                                                                  |
 | `npm run db:cleanup-test`                      | Delete test-database data older than 7 days (`-- --dry-run` to count)                                 |
 
 ## Project structure
@@ -308,7 +304,6 @@ src/
   websocket/          /ws/games/<id> server, message protocol, game rooms
   middlewares/        Request ids, logging, origin (CSRF) check, auth guards, errors
   lib/                Auth, errors, logger, request context
-public/admin/         Admin dashboard (plain HTML/CSS/JS)
 drizzle/              SQL migrations (generated, never edited by hand)
 tests/                Unit and integration tests
 docs/                 Reference documentation
