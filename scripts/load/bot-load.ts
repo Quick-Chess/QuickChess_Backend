@@ -15,7 +15,7 @@
  *   top -b -d 5 | grep -E 'node|stockfish'
  * Record the results and the instance type in docs/bot-capacity.md.
  *
- * The server must allow the --origin (its ALLOWED_ORIGINS) and have bot games on.
+ * The server must allow the --origin (its CORS_ORIGINS) and have bot games on.
  */
 import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';

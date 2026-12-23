@@ -34,7 +34,7 @@ Run it against a **production-like instance**: the same EC2 type, its own databa
 plays real games.
 
 ```bash
-npx tsx scripts/load/bot-load.ts --api http://<host>:3000 --origin <an ALLOWED_ORIGINS entry> --out results.json
+npx tsx scripts/load/bot-load.ts --api http://<host>:3000 --origin <a CORS_ORIGINS entry> --out results.json
 # meanwhile, on that server:
 top -b -d 5 | grep -E 'node|stockfish'
 ```
