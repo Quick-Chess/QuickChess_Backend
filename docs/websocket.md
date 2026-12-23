@@ -88,6 +88,17 @@ GitHub issues #60 and #61. In a game against the computer (`game.bot` is set, se
   pawns) and each side has at most 13 points of pieces left (queen 9, rook 5, bishop or knight 3;
   pawns not counted). Another offer within 5 moves of a declined one is declined at once. On its
   own turn the bot answers your offer before it moves. It never offers a draw and never resigns.
+- **Takebacks** (#94): send `{ "type": "takeback" }`.
+  - On your turn it takes back the bot's last move and yours before it (2 moves); while the bot
+    is thinking, it takes back your last move (1 move) and the bot's search is dropped.
+  - Clocks aren't restored: time spent stays spent, and the clock of the side to move runs.
+    Taking back White's opening move goes back to the start: no clock runs and White has a new
+    60 s for the first move.
+  - An open draw offer ends. `game.takebacks` goes up and `game.assisted` becomes `true`: the
+    game is saved (with the final line only) and replayable, but not counted in the stats.
+  - Errors: `TAKEBACK_NOT_AVAILABLE` (none of your moves to take back, e.g. the bot is White
+    and has played only its first move), `NOT_A_BOT_GAME` (a game between people),
+    `GAME_OVER`, and `TAKEBACK_TOO_SOON` (one takeback a second).
 - **No rematch.** `offer_rematch`, `accept_rematch` and `decline_rematch` get
   `NOT_ALLOWED_IN_BOT_GAME` ("Play again" creates a new bot game). When the game ends, the last
   `game_state` is followed straight away by the close with `4000`.

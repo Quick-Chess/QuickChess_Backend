@@ -18,7 +18,7 @@
  *      then sends 'authenticated', 'game_state' and 'opponent_presence'; nothing to send first
  *   3. from then on the server pushes 'game_state' whenever the game changes, and
  *      'opponent_presence' when the opponent connects or disconnects
- *   4. browser sends game actions (move, resign, draw offers, rematch), all on this game
+ *   4. browser sends game actions (move, resign, draw offers, rematch, takeback), all on this game
  *   5. it ends when:
  *        the game leaves server memory (rematch window over, rematch started, cancelled,
  *        removed) → closed with GAME_ENDED, after the last 'game_state'. After a rematch the
@@ -453,6 +453,9 @@ export function attachWebSocketServer(
         return;
       case 'decline_rematch':
         gamesService.declineRematch(gameId, playerId);
+        return;
+      case 'takeback':
+        gamesService.takeback(gameId, playerId);
         return;
     }
   }

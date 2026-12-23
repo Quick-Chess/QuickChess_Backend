@@ -2154,3 +2154,12 @@ Since 1.0.13 the Android app runs its page on `https://chess.quadtekk.in` and si
   - `tests/integration/http/app-clients.test.ts`: a bearer token alone → `401 MISSING_TOKEN`; a bearer next to the cookie is ignored; the header changes nothing (cookies, no tokens, no `BAD_CLIENT`, no 426 from a low version in it); `POST /ws-tickets` → 404; refresh and logout ignore `{ refreshToken }` in the body (the session still renews with its cookie); `https://localhost` gets no CORS and `403 FORBIDDEN_ORIGIN`.
   - `tests/integration/websocket/ws-app.test.ts` (new): a User-Agent below the minimum → closed `4426` with the minimum as the reason; at the minimum → `authenticated`; `?client=` and `?ticket=` are ignored (cookie → `authenticated`, no cookie → `4401`); origin `https://localhost` → HTTP 403.
   - `tests/unit/config/env.test.ts`: a leftover `APP_ORIGINS` is ignored, not an error.
+
+## Step 80 — Takebacks in bot games (GitHub issue #94, epic #16)
+
+- **Over the WebSocket, not HTTP:** a takeback is a game action like a move, so it goes through the same connection, limiter and `game_state` broadcast.
+- **What is taken back depends on whose turn it is.** On the player's turn: the bot's reply and the player's move (2 plies), so the player is to move again. While the bot is thinking: only the player's move (1 ply), and the search is aborted. `takebacks` is part of the bot's move token, so an engine answer that still arrives is dropped.
+- **Clocks aren't restored.** Giving time back would make a takeback a way to gain time; the side to move's clock simply runs from now. The one special case is going back to the start: as before White's first move, no clock runs and the 60 s opening-move rule starts again.
+- **chess.js `undo()`** keeps its repetition counts, so `ChessPosition.undo` reuses it instead of replaying the game; tests check threefold repetition across a takeback.
+- **One "assisted" rule** (`isAssisted`, shared with hints in #142): in the game view, the saved game and the stats. The saved game keeps only the final line, plus `takeback_count`.
+- **One takeback a second per game** (`429 TAKEBACK_TOO_SOON`) on top of the message limiter, so a stuck key can't unwind a whole game in one go.

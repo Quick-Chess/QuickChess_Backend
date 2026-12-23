@@ -270,6 +270,8 @@ export interface GameView {
   rematchOf: string | null;
   bot: BotView | null;
   takebacks: number;
+  /** Takebacks (or hints, #142) were used: this game won't count in the stats (#94). */
+  assisted: boolean;
   createdAt: Date;
   startedAt: Date | null;
   endedAt: Date | null;

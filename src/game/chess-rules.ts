@@ -132,6 +132,19 @@ export class ChessPosition {
       return { legal: false, reason: `${request.from}-${request.to} is not a legal move` };
     }
   }
+
+  /**
+   * Take back the last `plies` moves (a takeback in a bot game, #94). The earlier positions and
+   * their repetition counts are kept exactly as if those moves had never been played, so
+   * threefold repetition is still right afterwards. Throws if fewer moves were played.
+   */
+  undo(plies: number): { fen: string; turn: Color } {
+    if (!Number.isInteger(plies) || plies < 1 || plies > this.chess.history().length) {
+      throw new RangeError(`Can't take back ${plies} moves`);
+    }
+    for (let i = 0; i < plies; i++) this.chess.undo();
+    return { fen: this.chess.fen(), turn: parseChessJsColor(this.chess.turn()) };
+  }
 }
 
 // ── For the chess engine (GitHub issue #59) ─────────────────────────────────
