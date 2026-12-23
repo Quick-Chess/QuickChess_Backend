@@ -37,6 +37,13 @@ export interface EnginePoolOptions {
   /** Every search's think time is capped at this. */
   maxMovetimeMs: number;
   hashMb: number;
+  /**
+   * How long a new process's UCI handshake may take; default HANDSHAKE_TIMEOUT_MS (5 s). Real
+   * Stockfish starts in ~50 ms; the real-process tests run a Node script and allow more (#155).
+   */
+  handshakeTimeoutMs?: number;
+  /** See UciEngineOptions.lowPriority (default true; off only in the real-process tests). */
+  lowPriority?: boolean;
   /** How to start one process; undefined = not configured (the pool is unavailable). */
   spawn: SpawnEngine | undefined;
   /** Shown in the status when `spawn` is undefined. */
@@ -172,6 +179,10 @@ export class EnginePool implements Engine {
   private startOne(): void {
     const engine = new UciEngine(this.options.spawn!, {
       hashMb: this.options.hashMb,
+      ...(this.options.handshakeTimeoutMs !== undefined && {
+        handshakeTimeoutMs: this.options.handshakeTimeoutMs,
+      }),
+      ...(this.options.lowPriority !== undefined && { lowPriority: this.options.lowPriority }),
       onDead: (reason) => this.onDead(engine, reason),
     });
     const started = engine

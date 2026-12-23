@@ -67,6 +67,20 @@ describe('UciEngine: handshake', () => {
     jest.useRealTimers();
   });
 
+  it('a custom handshake limit is honoured (#155)', async () => {
+    jest.useFakeTimers();
+    const process = new FakeEngineProcess({ silentHandshake: true });
+    const engine = new UciEngine(() => process, { hashMb: 16, handshakeTimeoutMs: 20_000 });
+    const started = engine.start();
+    const failure = expect(started).rejects.toThrow('handshake timed out');
+    await jest.advanceTimersByTimeAsync(HANDSHAKE_TIMEOUT_MS); // the default has passed…
+    expect(engine.alive).toBe(true); // …but this engine still waits
+    await jest.advanceTimersByTimeAsync(20_000 - HANDSHAKE_TIMEOUT_MS);
+    await failure;
+    expect(process.killedWith).toBe('SIGKILL');
+    jest.useRealTimers();
+  });
+
   it('a process that fails to start (e.g. no binary) rejects the handshake', async () => {
     const process = new FakeEngineProcess({ silentHandshake: true });
     const engine = new UciEngine(() => process, { hashMb: 16 });

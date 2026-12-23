@@ -7,10 +7,11 @@
  * Stockfish starts in ~50 ms), so the queue timeout and test time limits here are generous, and
  * the tests wait for states (a search running, a process gone) instead of sleeping.
  */
+import { getPriority } from 'node:os';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { EnginePool } from '../../../src/engine/engine-pool.js';
+import { EnginePool, type EnginePoolOptions } from '../../../src/engine/engine-pool.js';
 import { EngineAbortedError, EngineError, EngineFailedError } from '../../../src/engine/types.js';
 import { spawnStockfish } from '../../../src/engine/uci-engine.js';
 import { STARTING_FEN } from '../../support/fake-engine-process.js';
@@ -28,11 +29,20 @@ afterEach(async () => {
 });
 
 /** A pool whose processes run the stand-in engine; every child is recorded. */
-function realPool(path = process.execPath, args: string[] = [SCRIPT]) {
+function realPool(
+  path = process.execPath,
+  args: string[] = [SCRIPT],
+  extra: Partial<EnginePoolOptions> = {},
+) {
   const spawn = spawnStockfish(path, args);
   const pool = new EnginePool({
     size: 1,
     queueTimeoutMs: 20_000,
+    // Starting Node under the full suite's load can take seconds (Stockfish: ~50 ms), #155.
+    handshakeTimeoutMs: 20_000,
+    // Normal priority: a low-priority child on a machine busy with the test run can be starved
+    // past its search deadline (#155). Production keeps the engine below normal priority.
+    lowPriority: false,
     maxMovetimeMs: 1_500,
     hashMb: 16,
     spawn: () => {
@@ -40,6 +50,7 @@ function realPool(path = process.execPath, args: string[] = [SCRIPT]) {
       children.push(child);
       return child;
     },
+    ...extra,
   });
   pools.push(pool);
   return pool;
@@ -81,6 +92,15 @@ describe('engine pool with real processes', () => {
       started: 1,
       info: { name: 'FakeFish 1', elo: { min: 1320, max: 3190 } },
     });
+  });
+
+  it('runs the engine below normal OS priority by default; lowPriority: false keeps it normal (#155)', async () => {
+    const low = realPool(process.execPath, [SCRIPT], { lowPriority: true });
+    await low.bestMove({ fen: STARTING_FEN, movetimeMs: 100 });
+    expect(getPriority(children[0]!.pid!)).toBe(10); // below normal (Windows) / nice 10
+    const normal = realPool();
+    await normal.bestMove({ fen: STARTING_FEN, movetimeMs: 100 });
+    expect(getPriority(children[1]!.pid!)).toBe(0);
   });
 
   it('evaluate() returns the score from a real search', async () => {
