@@ -2105,7 +2105,8 @@ version for the minimum app version (426 / 4426, #100) and Insights.
 
 ## Step 76 — The bot-game columns ship before the bot code (GitHub issue #153, for #60)
 
-- **Expand first.** Migration `0009_bot_games` goes in its own pull request, ahead of #60's code. The End-to-end check runs against the shared test database, which `test-db-migrate.yml` migrates only after a merge to `main`. A pull request whose code reads new columns (Drizzle's `select()` lists every column in the schema) therefore can't pass E2E together with its migration.
-- **Safe to ship alone:** it only adds nullable or defaulted columns, two check constraints that existing rows satisfy (`bot_color` null), and the enum value `aborted`, which nothing produces until #61. Today's code never reads or writes the new columns.
+- **Migration first, in its own pull request.** The End-to-end check runs against the shared test database, which `test-db-migrate.yml` migrates only after a merge to `main`. Drizzle's `select()` lists every column in the schema, so once `schema/games.ts` has the new columns, every game read and save fails there until the migration is applied. That is true even for today's code. So a PR that adds columns to a table the code reads can't pass End-to-end before the merge. #152 (the bot code) failed for that reason, and so did this one.
+- **So this PR merges with an admin bypass of End-to-end, and #60's code follows normally.** Everything else passes: the unit, integration and PGlite migration tests. The failure is only the environment (missing columns), and the migration only adds.
+- **Safe to ship alone:** nullable or defaulted columns, two check constraints that existing rows satisfy (`bot_color` null), and the enum value `aborted`, which nothing produces until #61. Production deploys migrate before reloading the server.
 - **All of the bot epic's columns at once:** #60's, plus #141's `bot_character_id` and #142's `hints_used`, `hint_plies` and `assisted`, as the epic decided. Later bot issues then need no migration.
-- **Rule for later:** a migration whose columns the code reads ships in its own pull request first (`docs/architecture.md`).
+- **The lasting fix is QuickChess_E2E#15:** End-to-end on a fresh Postgres with the PR's own migrations.

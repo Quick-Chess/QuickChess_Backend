@@ -137,9 +137,12 @@ its side has no user id and keeps the display name ("Stockfish · Level 5"), and
 a game without `bot_color` has no bot details, and the bot's seat never has an account. Games
 saved before the migration read as games between two people.
 
-**A migration whose columns the code reads goes in its own pull request first** (#153): the
-End-to-end check runs against the shared test database, which is migrated only after a merge to
-`main`. Only-adding migrations are safe to ship ahead of the code that uses them.
+**Adding columns to a table the code reads breaks End-to-end until the migration is on `main`**
+(#153). Drizzle's queries list every column in the schema, and the End-to-end check runs against
+the shared test database, which is migrated only after a merge. Ship such a migration (it must
+only add) in its own pull request; it needs an admin bypass of the End-to-end check, then the
+code that uses the columns follows normally. QuickChess_E2E#15 (a fresh database per run) removes
+the need.
 
 | Command               | What it does                                                                                                                       |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
