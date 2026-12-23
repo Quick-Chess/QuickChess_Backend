@@ -1,6 +1,6 @@
 /** The scripted engine for tests, development and the end-to-end suite (GitHub issue #59). */
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { FakeEngine } from '../../../src/engine/fake-engine.js';
+import { FakeEngine, fakeLineScript } from '../../../src/engine/fake-engine.js';
 import {
   EngineAbortedError,
   EngineFailedError,
@@ -144,5 +144,22 @@ describe('FakeEngine', () => {
     await expect(engine.bestMove({ fen: STARTING_FEN, movetimeMs: 10 })).rejects.toBeInstanceOf(
       EngineUnavailableError,
     );
+  });
+});
+
+describe('fakeLineScript (BOT_FAKE_LINE, #60)', () => {
+  const engine = new FakeEngine(fakeLineScript(['e7e5', 'd8h4']));
+  const play = (moves: string[]) =>
+    engine.bestMove({ fen: STARTING_FEN, moves, movetimeMs: 100 }).then((r) => r.uciMove);
+
+  it('the bot’s n-th move is the line’s n-th, whichever side it plays', async () => {
+    expect(await play(['f2f3'])).toBe('e7e5'); // the bot's 1st move (Black)
+    expect(await play(['f2f3', 'e7e5', 'g2g4'])).toBe('d8h4'); // its 2nd: mate
+  });
+
+  it('an illegal planned move, or the end of the line: the first legal move', async () => {
+    expect(await play(['e2e4', 'e7e5', 'd2d4'])).toBe('d8h4'); // still legal here
+    expect(await play(['e2e4', 'e7e6', 'd1h5', 'g7g6', 'h5h4'])).toBe('a7a5'); // Qh4 blocked: a7a5 is first in UCI order
+    expect(await play(['e2e4', 'e7e5', 'd2d4', 'd8h4', 'g1f3', 'h4e4', 'f1e2'])).toBe('a7a5'); // past the line
   });
 });

@@ -22,7 +22,9 @@ import {
   buildGameView,
   buildPlayerView,
 } from '../game/clock.js';
+import { botPlayer, buildBotView } from '../game/bot.js';
 import { generateGameId } from '../game/game-id.js';
+import type { BotStrength } from '../engine/strength.js';
 import {
   DEFAULT_TIME_CONTROL,
   CREATOR_AWAY_TIMEOUT_MS,
@@ -85,6 +87,41 @@ function generateUniqueGameId(): string {
  * startRematch). The slot is free once the game leaves memory.
  */
 export function createGame(creator: Player, colorChoice: ColorChoice): Game {
+  requireLiveGameSlot();
+  return addWaitingGame(creator, colorChoice);
+}
+
+/**
+ * Start a game against the computer (GitHub issue #60): the player in their chosen seat, the bot
+ * in the other, already active. The bot loop (services/bot-player.service.ts) hears the update
+ * and plays the bot's moves; if the bot is White it moves first.
+ *   503 TOO_MANY_LIVE_GAMES  as createGame (a bot game takes a slot like any other)
+ * The strength is checked by the caller (engine/strength.ts, resolveBotStrength).
+ */
+export function createBotGame(
+  player: Player,
+  colorChoice: ColorChoice,
+  strength: BotStrength,
+  engine: string | null,
+): Game {
+  requireLiveGameSlot();
+  const game = addWaitingGame(player, colorChoice);
+  const botColor: Color = game.white ? 'black' : 'white';
+  game[botColor] = botPlayer(strength);
+  game.bot = { color: botColor, strength, engine };
+  startGame(game, Date.now());
+  logger.info('bot game created', {
+    gameId: game.gameId,
+    botColor,
+    level: strength.level,
+    elo: strength.elo,
+  });
+  emitGameUpdated(game);
+  return game;
+}
+
+/** 503 TOO_MANY_LIVE_GAMES when the server already holds MAX_LIVE_GAMES games. */
+function requireLiveGameSlot(): void {
   if (games.size >= env.MAX_LIVE_GAMES) {
     logger.warn('game refused: live game limit reached', {
       liveGames: games.size,
@@ -95,7 +132,6 @@ export function createGame(creator: Player, colorChoice: ColorChoice): Game {
       { code: 'TOO_MANY_LIVE_GAMES' },
     );
   }
-  return addWaitingGame(creator, colorChoice);
 }
 
 /** A new waiting game in memory, without the limit check. */
@@ -122,6 +158,8 @@ function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
     result: null,
     rematch: { offeredBy: null, declinedBy: null, nextGameId: null, closed: false },
     rematchOf: null,
+    bot: null,
+    takebacks: 0,
     createdAt: new Date(),
     startedAt: null,
     endedAt: null,
@@ -450,10 +488,12 @@ export function syncPresence(game: Game, present: Record<Color, boolean>): boole
   let changed = false;
   for (const color of ['white', 'black'] as const) {
     const deadline = game.disconnectDeadline[color];
-    if (present[color] && deadline !== null) {
+    // The bot never connects, and is always there (#60).
+    const isPresent = present[color] || game.bot?.color === color;
+    if (isPresent && deadline !== null) {
       game.disconnectDeadline[color] = null;
       changed = true;
-    } else if (!present[color] && deadline === null) {
+    } else if (!isPresent && deadline === null) {
       game.disconnectDeadline[color] = now + DISCONNECT_TIMEOUT_MS;
       changed = true;
     }
@@ -730,6 +770,8 @@ export function listCurrentGamesOf(playerId: string, limit = 10): GameSummary[] 
       yourColor,
       opponent: opponent && buildPlayerView(opponent),
       movesPlayed: game.moves.length,
+      bot: buildBotView(game.bot),
+      takebacks: game.takebacks,
       createdAt: game.createdAt,
     });
   }

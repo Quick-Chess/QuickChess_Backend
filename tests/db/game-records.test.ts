@@ -15,7 +15,14 @@ import {
   saveFinishedGame,
   waitForGameSaves,
 } from '../../src/services/game-records.service.js';
-import { clearGames, createGame, joinGame, resign } from '../../src/services/games.service.js';
+import { resolveBotStrength } from '../../src/engine/strength.js';
+import {
+  clearGames,
+  createBotGame,
+  createGame,
+  joinGame,
+  resign,
+} from '../../src/services/games.service.js';
 import { createAccount, finishedGame, moveRows } from '../support/db-rows.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
@@ -109,5 +116,50 @@ describe('reading them back', () => {
       outcome: 'loss',
       opponent: { name: 'alice' },
     });
+  });
+});
+
+describe('bot games (GitHub issue #60)', () => {
+  it('a finished bot game is saved with its bot, and the replay and list return it', async () => {
+    const strength = resolveBotStrength(
+      { level: 5 },
+      { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+    );
+    const game = createBotGame(alice, 'white', strength, 'Stockfish 17');
+    resign(game.gameId, alice.playerId);
+    await waitForGameSaves();
+
+    const [row] = await database.query(
+      'select black_user_id, black_name, bot_color, bot_level, bot_elo, bot_movetime_ms, engine_version, takeback_count, assisted from games',
+    );
+    expect(row).toEqual({
+      black_user_id: null,
+      black_name: 'Stockfish · Level 5',
+      bot_color: 'black',
+      bot_level: 5,
+      bot_elo: 1650,
+      bot_movetime_ms: 400,
+      engine_version: 'Stockfish 17',
+      takeback_count: 0,
+      assisted: false,
+    });
+
+    const bot = { color: 'black', name: 'Stockfish · Level 5', level: 5, elo: 1650 };
+    expect(await getPastGame(alice, game.gameId)).toMatchObject({
+      bot,
+      takebacks: 0,
+      outcome: 'loss',
+      result: { winner: 'black', reason: 'resignation' },
+    });
+    const page = await listPastGames(alice, { result: 'loss', page: 1 });
+    expect(page.games).toEqual([expect.objectContaining({ gameId: game.gameId, bot })]);
+  });
+
+  it('games saved before #60 (and human games) read with no bot', async () => {
+    const game = createGame(alice, 'white');
+    joinGame(game.gameId, bob);
+    resign(game.gameId, bob.playerId);
+    await waitForGameSaves();
+    expect(await getPastGame(alice, game.gameId)).toMatchObject({ bot: null, takebacks: 0 });
   });
 });

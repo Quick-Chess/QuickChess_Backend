@@ -119,6 +119,8 @@ The website uses the cookies below. The **mobile apps** use tokens instead: see
     "result": null,
     "rematch": { "offeredBy": null, "declinedBy": null, "nextGameId": null, "closed": false },
     "rematchOf": null,
+    "bot": null,
+    "takebacks": 0,
     "createdAt": "2026-12-05T06:16:50.156Z",
     "startedAt": null,
     "endedAt": null,
@@ -130,6 +132,12 @@ The website uses the cookies below. The **mobile apps** use tokens instead: see
   `result`, and [Game endings](websocket.md#game-endings)). `fen` is the board position in FEN, the standard
   one-line text format for a chess position. `clock`, `firstMoveMsLeft` and `disconnectMsLeft`
   are times left **at the moment the response was sent** (see [Clocks](websocket.md#clocks)).
+- **Bot games** (GitHub issue #60; created through `POST /games/bot` from #62): `bot` is
+  `{ "color": "black", "name": "Stockfish · Level 5", "level": 5, "elo": 1650 }` (`level` null
+  for a custom Elo, `elo` null at full strength) and the bot's seat shows the same name. In a
+  game between two people `bot` is `null`. `takebacks` counts moves taken back (#94; 0 until
+  then). No engine output (evaluations, lines) is ever sent. `/me/games`, `/me/past-games` and
+  `/me/past-games/:id` carry `bot` and `takebacks` too.
 - **Game ids** are 8 characters without look-alikes (no `0 O o 1 I l`), e.g. `FASBwuRQ`. Share
   the id (or a link containing it) with the opponent.
 - **Joining** takes the empty seat and makes the game `active`. Joining a game you are already in

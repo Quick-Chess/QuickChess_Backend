@@ -22,8 +22,12 @@ import {
 } from './services/insights/insight-snapshots.js';
 import { startEventLoopMonitor } from './services/insights/server-health.js';
 import { startEngine, stopEngine } from './engine/index.js';
+import { startBotPlayer } from './services/bot-player.service.js';
 
 const logger = rootLogger.child({ service: 'server' });
+
+/** Stops the bot move loop (set at startup). */
+let stopBotPlayer: (() => void) | undefined;
 
 // How long running requests get to finish during shutdown before we force-exit.
 const SHUTDOWN_TIMEOUT_MS = 10_000;
@@ -63,6 +67,7 @@ async function start(): Promise<void> {
   startEventLoopMonitor(); // Insights: how busy the server is (#106)
   startInsightSnapshots(); // Insights: the live numbers every 5 minutes
   startEngine(); // bot games' chess engine (#59): processes start on the first request
+  stopBotPlayer = startBotPlayer(); // plays the bot's side of bot games (#60)
 
   const app = createApp();
   const server = createServer(app);
@@ -121,6 +126,7 @@ function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: strin
 
   wsServer.close();
   stopInsightSnapshots();
+  stopBotPlayer?.(); // no new bot moves; searches under way are aborted
 
   // server.close() calls its callback once the last running request has finished.
   server.close(() => {

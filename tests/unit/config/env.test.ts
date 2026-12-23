@@ -56,6 +56,7 @@ describe('parseEnv', () => {
       BOT_ENGINE_HASH_MB: 16,
       BOT_QUEUE_TIMEOUT_MS: 3000,
       BOT_MAX_MOVETIME_MS: 1500,
+      BOT_FAKE_LINE: [],
       databaseUrl: DATABASE_URL,
       databaseTarget: 'configured',
     });
@@ -177,6 +178,34 @@ describe('parseEnv', () => {
       expect(parseError({ ...VALID, BOT_ENGINE: 'fake' })).toContain(
         'BOT_ENGINE=fake is allowed only with USE_TEST_DATABASE=true',
       );
+    });
+
+    describe('BOT_FAKE_LINE (end-to-end tests, #60)', () => {
+      const { DATABASE_URL, ...withoutDatabase } = VALID;
+      void DATABASE_URL;
+      const FAKE = { ...withoutDatabase, USE_TEST_DATABASE: 'true', BOT_ENGINE: 'fake' };
+
+      it('empty by default', () => {
+        expect(parseEnv(VALID).BOT_FAKE_LINE).toEqual([]);
+      });
+
+      it('a comma-separated list of UCI moves, trimmed', () => {
+        expect(parseEnv({ ...FAKE, BOT_FAKE_LINE: ' e7e5, d8h4 ,,e7e8q' }).BOT_FAKE_LINE).toEqual([
+          'e7e5',
+          'd8h4',
+          'e7e8q',
+        ]);
+      });
+
+      it.each(['e5', 'e7e5,Qh4', 'e7e5;d8h4', 'e7e8k'])('refuses %j', (value) => {
+        expect(parseError({ ...FAKE, BOT_FAKE_LINE: value })).toContain('BOT_FAKE_LINE');
+      });
+
+      it('only with the fake engine', () => {
+        expect(parseError({ ...VALID, BOT_FAKE_LINE: 'e7e5' })).toContain(
+          'BOT_FAKE_LINE needs BOT_ENGINE=fake',
+        );
+      });
     });
   });
 

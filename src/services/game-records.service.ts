@@ -10,9 +10,11 @@
  * its win/loss record.
  */
 import { findPgError, PG_UNIQUE_VIOLATION } from '../db/errors.js';
+import { isBotPlayerId } from '../game/bot.js';
 import { generateGameId } from '../game/game-id.js';
 import type { GameRow, NewGameRow, NewMoveRow } from '../db/schema/index.js';
 import type {
+  BotView,
   Color,
   Game,
   Outcome,
@@ -63,11 +65,13 @@ export function saveFinishedGame(game: Game): void {
   const { white, black, result, startedAt, endedAt } = game;
   if (!white || !black || !result || !startedAt || !endedAt) return; // not a finished game
 
+  const { bot } = game;
   const row: NewGameRow = {
     id: game.gameId,
-    whiteUserId: white.playerId,
+    // The bot's side is not an account (#60): no user id, its display name.
+    whiteUserId: isBotPlayerId(white.playerId) ? null : white.playerId,
     whiteName: white.name,
-    blackUserId: black.playerId,
+    blackUserId: isBotPlayerId(black.playerId) ? null : black.playerId,
     blackName: black.name,
     winner: result.winner,
     endReason: result.reason,
@@ -78,6 +82,16 @@ export function saveFinishedGame(game: Game): void {
     finalFen: game.fen,
     moveCount: game.moves.length,
     rematchOf: game.rematchOf,
+    botColor: bot?.color ?? null,
+    botLevel: bot?.strength.level ?? null,
+    botElo: bot?.strength.elo ?? null,
+    botMovetimeMs: bot?.strength.thinkMs ?? null,
+    engineVersion: bot?.engine ?? null,
+    botCharacterId: null, // characters arrive with #141
+    takebackCount: game.takebacks,
+    hintsUsed: 0, // hints arrive with #142
+    hintPlies: [],
+    assisted: game.takebacks > 0,
     createdAt: game.createdAt,
     startedAt,
     endedAt,
@@ -169,6 +183,8 @@ export async function getPastGame(player: Player, gameId: string): Promise<PastG
       clockMsLeft: m.clockMsLeft,
     })),
     rematchOf: row.rematchOf,
+    bot: getBotViewOf(row),
+    takebacks: row.takebackCount,
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     endedAt: row.endedAt,
@@ -182,6 +198,17 @@ export async function getPlayerStats(player: Player): Promise<PlayerStats> {
 
 const getColorIn = (row: GameRow, userId: string): Color =>
   row.whiteUserId === userId ? 'white' : 'black';
+
+/** A saved bot game's bot, as browsers see it; null for a game between two people. */
+function getBotViewOf(row: GameRow): BotView | null {
+  if (row.botColor === null) return null;
+  return {
+    color: row.botColor,
+    name: row.botColor === 'white' ? row.whiteName : row.blackName,
+    level: row.botLevel,
+    elo: row.botElo,
+  };
+}
 
 function getOutcomeFor(winner: Color | null, yourColor: Color): Outcome {
   if (winner === null) return 'draw';
@@ -198,6 +225,8 @@ function buildPastGameSummary(row: GameRow, userId: string): PastGameSummary {
     result: { winner: row.winner, reason: row.endReason },
     outcome: getOutcomeFor(row.winner, yourColor),
     movesPlayed: row.moveCount,
+    bot: getBotViewOf(row),
+    takebacks: row.takebackCount,
     endedAt: row.endedAt,
   };
 }

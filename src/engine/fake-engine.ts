@@ -29,6 +29,21 @@ export interface FakeEngineScript {
   delayMs?: number;
 }
 
+/**
+ * A script that plays `line` as the bot's moves, in order, while each is legal, then the first
+ * legal move (BOT_FAKE_LINE, #60). The bot's n-th move is line[n], whichever side it plays.
+ */
+export function fakeLineScript(line: readonly string[]): FakeEngineScript {
+  return {
+    move: (request) => {
+      const moves = request.moves ?? [];
+      const planned = line[Math.floor(moves.length / 2)];
+      if (planned && isLegalUciMove(request.fen, moves, planned)) return planned;
+      return legalUciMoves(request.fen, moves)[0]!;
+    },
+  };
+}
+
 export class FakeEngine implements Engine {
   /** Every request received, in order (for assertions). */
   readonly requests: SearchRequest[] = [];
