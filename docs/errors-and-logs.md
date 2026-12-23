@@ -83,7 +83,7 @@ shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.
 | Status | Code                | When                                                                                                                                                       |
 | ------ | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 400    | `PASSWORD_TOO_LONG` | A password over 72 bytes (bcrypt would ignore the rest): sign-up, sign-in, change, reset or verify password (`password`, `newPassword`, `currentPassword`) |
-| 400    | `VALIDATION_ERROR`  | Sign-up breaks a `/auth/signup` rule or uses a reserved username; `message` says which                                                                     |
+| 400    | `VALIDATION_ERROR`  | Sign-up breaks a `/auth/signup` rule or uses a reserved username; `message` is the first problem, `details` lists each one as `{ path, message }` (#172)   |
 
 better-auth's own log lines go to the `auth` service; their extra arguments are laid out as
 top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.

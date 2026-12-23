@@ -30,6 +30,7 @@ import { env } from '../config/env.js';
 import { getDb, type Database } from '../db/client.js';
 import { accounts, sessions, users, verifications } from '../db/schema/index.js';
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
+import { buildFieldIssues } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
 import {
   announceSessionEnd,
@@ -320,13 +321,17 @@ export function createAuth(database: AuthDatabase) {
         }
 
         if (ctx.path === '/sign-up/email') {
-          // The same rules as /auth/signup, plus reserved usernames (players only: the admin
-          // script may use them). Changed in place, so the plugins and the route see it.
+          // The same rules as /auth/signup, plus reserved usernames (players only: the default
+          // admin may use them). Changed in place, so the plugins and the route see it.
           const result = playerSignupSchema.safeParse(body);
           if (!result.success) {
+            // `details`: one { path, message } per problem, as the error handler gives
+            // /auth/signup, so the sign-up page shows each message under its field (GitHub
+            // issue #172). `message` is the first problem, for clients that show only one.
             throw new APIError('BAD_REQUEST', {
               code: 'VALIDATION_ERROR',
               message: result.error.issues[0]?.message ?? 'Invalid sign-up details',
+              details: buildFieldIssues(result.error, 'body'),
             });
           }
           const { username: name, email } = result.data;
