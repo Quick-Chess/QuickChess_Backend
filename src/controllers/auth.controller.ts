@@ -41,16 +41,45 @@ export const signup: RequestHandler = async (req, res) => {
   // The same rules as before, and the same 400 VALIDATION_ERROR with per-field details;
   // reserved usernames are refused here too, as on /api/auth (auth.ts).
   const { username, email, password } = playerSignupSchema.parse(req.body);
-  const { headers, response } = await callBetterAuth(() =>
-    getAuth().api.signUpEmail({
-      body: { username, email, password, name: username },
-      headers: fromNodeHeaders(req.headers),
-      returnHeaders: true,
-    }),
-  );
+  const { headers, response } = await callBetterAuth(async () => {
+    try {
+      return await getAuth().api.signUpEmail({
+        body: { username, email, password, name: username },
+        headers: fromNodeHeaders(req.headers),
+        returnHeaders: true,
+      });
+    } catch (error) {
+      throw await explainFailedSignup(error, username, email);
+    }
+  });
   startSession(res, headers, response.user, 'user signed up');
   res.status(201).json({ user: buildPublicUser(response.user) });
 };
+
+/**
+ * Two sign-ups with the same username or email at the same moment both pass better-auth's
+ * "already taken?" check; the database's unique index then refuses the second insert, and
+ * better-auth reports only a generic FAILED_TO_CREATE_USER (seen in the end-to-end setup, where
+ * two runs recreate the same test account at once). So look again: if the username or email now
+ * exists, answer 409 USERNAME_TAKEN / EMAIL_TAKEN as before #131, and the losing run logs in.
+ * Anything else stays unexpected (500). The schema has already lowercased both values, as
+ * better-auth stores them.
+ */
+async function explainFailedSignup(error: unknown, username: string, email: string) {
+  if (!(error instanceof APIError) || error.body?.code !== 'FAILED_TO_CREATE_USER') return error;
+  const { adapter } = await getAuth().$context;
+  const takenUsername = await adapter.findOne({
+    model: 'user',
+    where: [{ field: 'username', value: username }],
+  });
+  if (takenUsername) return new ConflictError('Username already taken', { code: 'USERNAME_TAKEN' });
+  const takenEmail = await adapter.findOne({
+    model: 'user',
+    where: [{ field: 'email', value: email }],
+  });
+  if (takenEmail) return new ConflictError('Email already registered', { code: 'EMAIL_TAKEN' });
+  return error;
+}
 
 /** POST /auth/login { login, password } → 200 { user } + session cookie. Login: username or email. */
 export const login: RequestHandler = async (req, res) => {

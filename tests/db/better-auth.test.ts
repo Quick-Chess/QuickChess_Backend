@@ -19,10 +19,11 @@ import {
   it,
   jest,
 } from '@jest/globals';
+import { APIError } from 'better-auth/api';
 import supertest from 'supertest';
 import type { Express } from 'express';
 import { createApp } from '../../src/app.js';
-import { createAuth, createDrizzleAuthDatabase, setAuth } from '../../src/auth/auth.js';
+import { createAuth, createDrizzleAuthDatabase, getAuth, setAuth } from '../../src/auth/auth.js';
 import { hashPassword } from '../../src/lib/auth/password.js';
 import { type EndedSession, onSessionEnded } from '../../src/services/session-events.js';
 import { DAY_MS, moveClockBy } from '../support/clock.js';
@@ -376,6 +377,88 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
     expect(sameName.body.error.code).toBe('USERNAME_TAKEN');
     expect(sameEmail.status).toBe(409);
     expect(sameEmail.body.error.code).toBe('EMAIL_TAKEN');
+  });
+
+  describe('two sign-ups at once: the loser still gets the old 409 (end-to-end setup)', () => {
+    // Two requests for the same account can both pass better-auth's "already taken?" check
+    // before either inserts; the unique index then refuses the second insert and better-auth
+    // reports only FAILED_TO_CREATE_USER. The end-to-end setup does this when two runs recreate
+    // the same test account, and retries its login only on a 409. Two real requests rarely
+    // interleave here, so the loser's check is made to miss the first user instead: the same
+    // state as the race, every time.
+    /** better-auth's username plugin checks the username with adapter.findOne. */
+    async function makeUsernameCheckMissOnce() {
+      const { adapter } = await getAuth().$context;
+      const findOne = adapter.findOne.bind(adapter);
+      let missed = false;
+      jest.spyOn(adapter, 'findOne').mockImplementation(async (query) => {
+        if (!missed && query.model === 'user' && query.where?.[0]?.field === 'username') {
+          missed = true;
+          return null;
+        }
+        return findOne(query);
+      });
+    }
+
+    /** better-auth's sign-up route checks the email with internalAdapter.findUserByEmail. */
+    async function makeEmailCheckMissOnce() {
+      const { internalAdapter } = await getAuth().$context;
+      jest.spyOn(internalAdapter, 'findUserByEmail').mockResolvedValueOnce(null);
+    }
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('the same username → 409 USERNAME_TAKEN, and one user', async () => {
+      await request(app).post('/auth/signup').send(dan).expect(201);
+      await makeUsernameCheckMissOnce();
+
+      const loser = await request(app)
+        .post('/auth/signup')
+        .send({ ...dan, email: 'other@example.com' });
+
+      expect(loser.status).toBe(409);
+      expect(loser.body.error.code).toBe('USERNAME_TAKEN');
+      expect(await count('users')).toBe(1);
+    });
+
+    it('the same email → 409 EMAIL_TAKEN, and one user', async () => {
+      await request(app).post('/auth/signup').send(dan).expect(201);
+      await makeEmailCheckMissOnce();
+
+      const loser = await request(app)
+        .post('/auth/signup')
+        .send({ ...dan, username: 'other' });
+
+      expect(loser.status).toBe(409);
+      expect(loser.body.error.code).toBe('EMAIL_TAKEN');
+      expect(await count('users')).toBe(1);
+    });
+
+    it('a failed insert with nothing taken stays unexpected → 500', async () => {
+      jest.spyOn(getAuth().api, 'signUpEmail').mockRejectedValueOnce(
+        new APIError('UNPROCESSABLE_ENTITY', {
+          code: 'FAILED_TO_CREATE_USER',
+          message: 'Failed to create user',
+        }),
+      );
+
+      const response = await request(app).post('/auth/signup').send(dan);
+
+      expect(response.status).toBe(500);
+      expect(response.body.error.code).toBe('INTERNAL_ERROR');
+    });
+
+    it('/api/auth/sign-up/email itself is left as better-auth answers it (422)', async () => {
+      await request(app).post('/auth/signup').send(dan).expect(201);
+      await makeUsernameCheckMissOnce();
+
+      const loser = await signUp({ ...dan, email: 'other@example.com', name: dan.username });
+
+      expect(loser.status).toBe(422);
+      expect(loser.body.code).toBe('FAILED_TO_CREATE_USER');
+    });
   });
 
   it('sign-in and get-session answers carry no token and no ids', async () => {
