@@ -252,24 +252,39 @@ describe('answers that no longer fit are never applied', () => {
   });
 });
 
-describe('engine failures (handled by #61)', () => {
-  it('an illegal engine move is a failure: reported, nothing played', async () => {
+describe('engine failures (#61): one retry, then the game is aborted', () => {
+  const aborted = { winner: null, reason: 'aborted', abortedBecause: 'engine_failure' };
+
+  it('an illegal engine move is a failure: retried once, then the game is aborted', async () => {
+    let asked = 0;
     const illegal: Engine = {
-      bestMove: async () => ({ uciMove: 'e2e5', lines: [], searchMs: 1, waitedMs: 0 }),
+      bestMove: async () => {
+        asked += 1;
+        return { uciMove: 'e2e5', lines: [], searchMs: 1, waitedMs: 0 };
+      },
       evaluate: async () => ({}),
       status: () => engine.status(),
       stop: async () => {},
     };
     useEngine(illegal);
     const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
-    await eventually(() => failures.length === 1);
-    expect(failures[0]).toEqual({
-      gameId: game.gameId,
-      code: 'ILLEGAL_MOVE',
-      message: 'the engine answered an illegal move: e2e5',
-    });
+    await eventually(() => game.status === 'finished');
+    expect(failures).toEqual([
+      {
+        gameId: game.gameId,
+        code: 'ILLEGAL_MOVE',
+        message: 'the engine answered an illegal move: e2e5',
+      },
+      {
+        gameId: game.gameId,
+        code: 'ILLEGAL_MOVE',
+        message: 'the engine answered an illegal move: e2e5',
+      },
+    ]);
+    expect(asked).toBe(2);
     expect(game.moves).toHaveLength(0);
-    expect(game.status).toBe('active');
+    expect(game.result).toEqual(aborted);
+    expect(getGameView(game).result).toEqual(aborted); // the page says why
   });
 
   it('an error that isn’t an engine error is reported as ENGINE_FAILED', async () => {
@@ -280,11 +295,15 @@ describe('engine failures (handled by #61)', () => {
       stop: async () => {},
     });
     const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
-    await eventually(() => failures.length === 1);
+    await eventually(() => game.status === 'finished');
     expect(failures[0]).toEqual({ gameId: game.gameId, code: 'ENGINE_FAILED', message: 'boom' });
+    expect(game.result).toEqual(aborted);
   });
 
   it('a move that loses the race with the bot’s clock is not played, and is no failure', async () => {
+    // The answer comes after the bot's 10 ms are gone (in time trouble there is no pace wait).
+    engine = new FakeEngine({ delayMs: 50 });
+    useEngine(engine);
     const player = newPlayer();
     const game = createBotGame(player, 'white', LEVEL_1, null);
     makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
@@ -297,12 +316,53 @@ describe('engine failures (handled by #61)', () => {
     expect(failures).toEqual([]);
   });
 
-  it('a crash is reported with the engine’s code', async () => {
+  it('one crash: the retry plays the move, and the game goes on', async () => {
     engine.failNext('crash');
     const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
-    await eventually(() => failures.length === 1);
-    expect(failures[0]).toMatchObject({ gameId: game.gameId, code: 'ENGINE_FAILED' });
-    expect(game.moves).toHaveLength(0);
+    await eventually(() => game.moves.length === 1);
+    expect(failures).toEqual([
+      expect.objectContaining({ gameId: game.gameId, code: 'ENGINE_FAILED' }),
+    ]);
+    expect(engine.requests).toHaveLength(2);
+    expect(game.status).toBe('active');
+  });
+
+  it('the retry is per move: a crash on a later move gets its own retry', async () => {
+    const player = newPlayer();
+    engine.failNext('crash');
+    const game = createBotGame(player, 'black', LEVEL_1, null);
+    await eventually(() => game.moves.length === 1);
+    engine.failNext('crash'); // before the move: the move starts the bot's search
+    makeMove(game.gameId, player.playerId, toMoveRequest('e7e5'));
+    await eventually(() => game.moves.length === 3);
+    expect(failures).toHaveLength(2);
+    expect(game.status).toBe('active');
+  });
+
+  it('two crashes on the same move: aborted, saved as aborted with no winner', async () => {
+    const crashing = new FakeEngine();
+    const failTwice: Engine = {
+      bestMove: (request) => {
+        crashing.failNext('crash');
+        return crashing.bestMove(request);
+      },
+      evaluate: (...args) => crashing.evaluate(...args),
+      status: () => crashing.status(),
+      stop: () => crashing.stop(),
+    };
+    useEngine(failTwice);
+    const player = newPlayer();
+    const game = createBotGame(player, 'white', LEVEL_1, null);
+    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    await eventually(() => game.status === 'finished');
+    expect(game.result).toEqual(aborted);
+    expect(crashing.requests).toHaveLength(2);
+    await waitForGameSaves();
+    expect(savedGames()[0]?.game).toMatchObject({
+      endReason: 'aborted',
+      winner: null,
+      moveCount: 1,
+    });
   });
 });
 
