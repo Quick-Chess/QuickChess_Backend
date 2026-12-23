@@ -16,7 +16,7 @@ Put `USE_TEST_DATABASE=true` in `.env` and leave out `DATABASE_URL` (see the
 | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | **Fake data only**                    | The connection string is in this public repository ([`src/db/test_db.config.ts`](../src/db/test_db.config.ts)): anyone can read the data |
 | **Data older than 7 days is deleted** | Every night at 00:00 IST ([cleanup](#nightly-cleanup))                                                                                   |
-| **Logs are never saved in it**        | It's public, and saving every 2 s would keep it awake. Logs are in your terminal only; the admin dashboard's log pages stay empty        |
+| **Logs are never saved in it**        | It's public, and saving every 2 s would keep it awake. Logs are in your terminal only; the admin API's `/admin/logs` stays empty         |
 | **You can't run migrations on it**    | Its role can't change the schema. New migrations reach it after the merge ([migrations](#migrations))                                    |
 | **Don't rely on its data in tests**   | Tests use in-memory repositories and need no database                                                                                    |
 
@@ -48,13 +48,12 @@ The project and the role are set up once by a maintainer: issue
 **What it deletes**, in one transaction (all or nothing), with the cutoff taken from the
 database's clock:
 
-| Table            | Deleted when                                                                                                          | Notes                                                                             |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `games`          | ended more than 7 days ago                                                                                            | Their `moves` go with them                                                        |
-| `users`          | created more than 7 days ago (the end-to-end suite's test accounts too: it signs them up again on its next run, #117) | Their logins go with them. Their newer games stay, with that player set to `null` |
-| `refresh_tokens` | already expired                                                                                                       |                                                                                   |
-| `logs`           | older than 7 days                                                                                                     | Normally none: logs aren't saved in the test database                             |
-| `admin_users`    | **never**                                                                                                             | Admin accounts are kept                                                           |
+| Table            | Deleted when                                                                                                                                                                                       | Notes                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `games`          | ended more than 7 days ago                                                                                                                                                                         | Their `moves` go with them                                                        |
+| `users`          | created more than 7 days ago (the end-to-end suite's test accounts too: it signs them up again on its next run, #117; admins too: the server creates the default admin again when it starts, #133) | Their logins go with them. Their newer games stay, with that player set to `null` |
+| `refresh_tokens` | already expired                                                                                                                                                                                    |                                                                                   |
+| `logs`           | older than 7 days                                                                                                                                                                                  | Normally none: logs aren't saved in the test database                             |
 
 **Why it can't touch production:** the script ([`src/scripts/db-cleanup-test.ts`](../src/scripts/db-cleanup-test.ts),
 logic in [`src/db/test-db-cleanup.ts`](../src/db/test-db-cleanup.ts)) needs no `.env`. It

@@ -9,9 +9,7 @@
  * Accounts and sessions are better-auth's (GitHub issue #131), on its own in-memory store:
  * support/test-auth.ts. clearUsers is re-exported from there for the tests that import it here.
  */
-import { randomUUID } from 'node:crypto';
-import type { AdminUserRow, GameRow, NewGameRow, NewMoveRow } from '../../src/db/schema/index.js';
-import type { AdminUsersRepository } from '../../src/repositories/admin-users.repository.js';
+import type { GameRow, NewGameRow, NewMoveRow } from '../../src/db/schema/index.js';
 import type {
   GamesRepository,
   OpponentFilter,
@@ -26,28 +24,6 @@ import {
 import { storedUsers } from './test-auth.js';
 
 export { clearUsers } from './test-auth.js';
-
-// ── Admin accounts ───────────────────────────────────────────────────────────
-
-const admins = new Map<string, AdminUserRow>();
-
-export const memoryAdminUsersRepository: AdminUsersRepository = {
-  async findAdminById(id) {
-    return admins.get(id);
-  },
-  async findAdminByLogin(login) {
-    return [...admins.values()].find((a) => a.username === login || a.email === login);
-  },
-  async createAdmin(input) {
-    const admin: AdminUserRow = { id: randomUUID(), createdAt: new Date(), ...input };
-    admins.set(admin.id, admin);
-  },
-};
-
-/** Forget every admin (also: "the admin was deleted"). */
-export function clearAdmins(): void {
-  admins.clear();
-}
 
 // ── Finished games ───────────────────────────────────────────────────────────
 

@@ -1,130 +1,210 @@
 /**
- * The admin dashboard's API: POST /admin/login and /admin/logout, and the routes behind
- * requireAdmin (/admin/logs, /admin/logs/summary, /admin/live).
+ * The admin API (GitHub issue #133): who may use /admin (requireAdmin), GET /admin/session and
+ * /admin/live, and the users: list, ban, unban, end sessions. Admins are better-auth accounts with
+ * role 'admin' (tests/support/players.ts createTestAdmin); bans are the admin plugin's, on the
+ * tests' in-memory better-auth.
  *
- * Admin accounts are kept in memory in tests (tests/support/memory-repositories.ts). The
- * password is hashed once for the whole file: bcrypt is slow on purpose.
+ * /admin/logs and /admin/logs/summary read the database; their answers are tested on PGlite
+ * (tests/db/admin-logs.http.test.ts). Here only who may call them.
  */
-import { beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Response } from 'supertest';
 import { createApp } from '../../../src/app.js';
 import { env } from '../../../src/config/env.js';
-import { hashPassword } from '../../../src/lib/auth/password.js';
-import { createAdminToken } from '../../../src/lib/auth/tokens.js';
-import {
-  clearAdmins,
-  clearUsers,
-  memoryAdminUsersRepository,
-} from '../../support/memory-repositories.js';
-import { createTestPlayer } from '../../support/players.js';
+import { clearGames } from '../../../src/services/games.service.js';
+import { DAY_MS, moveClockBy } from '../../support/clock.js';
+import { clearUsers } from '../../support/memory-repositories.js';
+import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { request } from '../../support/request.js';
+import { storedSessions, storedUsers, type StoredUser } from '../../support/test-auth.js';
 
 jest.setTimeout(20_000);
 
 const app = createApp();
+const PASSWORD = 'password123';
 
-const admin = { username: 'boss', email: 'boss@example.com', password: 'admin password' };
-let passwordHash: string;
-
-beforeAll(async () => {
-  passwordHash = await hashPassword(admin.password);
-});
-
-beforeEach(async () => {
-  clearAdmins();
+beforeEach(() => {
   clearUsers();
-  await memoryAdminUsersRepository.createAdmin({
-    username: admin.username,
-    email: admin.email,
-    passwordHash,
-  });
+  clearGames();
+});
+afterEach(() => {
+  jest.useRealTimers();
 });
 
-function login(body: object) {
-  return request(app).post('/admin/login').send(body);
-}
+// ── helpers ──────────────────────────────────────────────────────────────────
 
-/** The Set-Cookie header for the admin cookie, or undefined if the response set none. */
-function adminSetCookie(res: Response): string | undefined {
+/** The Cookie header a browser would send back after this answer (every cookie it set). */
+function readCookies(res: Response): string {
   const setCookie = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
-  return setCookie.find((cookie) => cookie.startsWith('qc_admin='));
+  return setCookie.map((cookie) => cookie.split(';')[0]!).join('; ');
 }
 
-/** Log in as the admin and return the cookie a browser would send back. */
-async function loginAsAdmin(): Promise<string> {
-  const res = await login({ login: admin.username, password: admin.password });
-  return adminSetCookie(res)!.split(';')[0]!;
+function findStoredUser(username: string): StoredUser {
+  const user = storedUsers().find((row) => row.username === username);
+  if (!user) throw new Error(`no user ${username}`);
+  return user;
 }
 
-const PROTECTED_ROUTES = ['/admin/logs', '/admin/logs/summary', '/admin/live'];
+/**
+ * An account with a password, signed in through better-auth like the website: the Cookie header
+ * holds the session cookie and the 5-minute cache cookie (qc.session_data).
+ */
+async function signUpAndSignIn(username: string, role: 'user' | 'admin' = 'user') {
+  await request(app)
+    .post('/api/auth/sign-up/email')
+    .send({ username, email: `${username}@example.com`, password: PASSWORD })
+    .expect(200);
+  findStoredUser(username).role = role;
+  return readCookies(await signIn(username).expect(200));
+}
 
-describe('POST /admin/login', () => {
-  it('right password → 204 and the admin cookie (httpOnly, Strict, only for /admin)', async () => {
-    const res = await login({ login: admin.username, password: admin.password });
+const signIn = (username: string) =>
+  request(app).post('/api/auth/sign-in/username').send({ username, password: PASSWORD });
 
-    expect(res.status).toBe(204);
-    const cookie = adminSetCookie(res);
-    expect(cookie).toMatch(/^qc_admin=[\w-]+\.[\w-]+\.[\w-]+;/);
-    expect(cookie).toMatch(/; Path=\/admin(;|$)/);
-    expect(cookie).toMatch(/; HttpOnly/);
-    expect(cookie).toMatch(/; Secure/);
-    expect(cookie).toMatch(/; SameSite=Strict/);
-    expect(cookie).toMatch(/; Max-Age=28800;/); // 8 hours
-  });
+const sessionsOf = (player: { playerId: string }) =>
+  storedSessions().filter((row) => row.userId === player.playerId);
 
-  it('works with the email too, in any case', async () => {
-    const res = await login({ login: 'BOSS@example.com', password: admin.password });
+const ban = (admin: TestPlayer, username: string, body: object) =>
+  request(app).post(`/admin/users/${username}/ban`).set('Cookie', admin.cookie).send(body);
 
-    expect(res.status).toBe(204);
-  });
+/** Every admin route, with a body that would pass validation. */
+const ADMIN_ROUTES: [method: 'get' | 'post', url: string][] = [
+  ['get', '/admin/session'],
+  ['get', '/admin/live'],
+  ['get', '/admin/logs'],
+  ['get', '/admin/logs/summary'],
+  ['get', '/admin/users'],
+  ['post', '/admin/users/alice/ban'],
+  ['post', '/admin/users/alice/unban'],
+  ['post', '/admin/users/alice/end-sessions'],
+];
 
-  it('wrong password and unknown admin get the same 401, and no cookie', async () => {
-    const wrongPassword = await login({ login: admin.username, password: 'not it at all' });
-    const unknown = await login({ login: 'nobody', password: admin.password });
+const callRoute = (method: 'get' | 'post', url: string, cookie?: string) => {
+  const call = request(app)[method](url);
+  if (cookie) call.set('Cookie', cookie);
+  return method === 'post' ? call.send({ reason: 'test' }) : call;
+};
 
-    for (const res of [wrongPassword, unknown]) {
-      expect(res.status).toBe(401);
-      expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
-      expect(adminSetCookie(res)).toBeUndefined();
-    }
-    expect(wrongPassword.body.error.message).toBe(unknown.body.error.message);
-  });
+// ── who may use /admin ───────────────────────────────────────────────────────
 
-  it("a player's username and password don't work here (separate accounts)", async () => {
-    await request(app)
-      .post('/auth/signup')
-      .send({ username: 'alice', email: 'alice@example.com', password: admin.password })
-      .expect(201);
-
-    const res = await login({ login: 'alice', password: admin.password });
-
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
-  });
-
-  it('missing fields → 400', async () => {
-    const res = await login({ login: admin.username });
-
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION_ERROR');
-  });
-});
-
-describe('routes that need an admin (requireAdmin)', () => {
-  it.each(PROTECTED_ROUTES)(
-    '%s without the admin cookie → 401 ADMIN_LOGIN_REQUIRED',
-    async (url) => {
-      const res = await request(app).get(url);
+describe('requireAdmin', () => {
+  it.each(ADMIN_ROUTES)(
+    '%s %s without a session → 401 ADMIN_LOGIN_REQUIRED',
+    async (method, url) => {
+      const res = await callRoute(method, url);
 
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('ADMIN_LOGIN_REQUIRED');
     },
   );
 
-  it('with the admin cookie → the live numbers', async () => {
-    const cookie = await loginAsAdmin();
+  it.each(ADMIN_ROUTES)("%s %s with a player's session → 403 NOT_AN_ADMIN", async (method, url) => {
+    const player = await createTestPlayer('alice');
 
-    const res = await request(app).get('/admin/live').set('Cookie', cookie);
+    const res = await callRoute(method, url, player.cookie);
+
+    expect(res.status).toBe(403);
+    expect(res.body.error).toMatchObject({
+      code: 'NOT_AN_ADMIN',
+      message: 'This account is not an admin',
+    });
+  });
+
+  it('an unknown /admin path: 401 without a session, 404 for an admin', async () => {
+    const admin = await createTestAdmin();
+
+    const anonymous = await request(app).get('/admin/nothing-here');
+    const asAdmin = await request(app).get('/admin/nothing-here').set('Cookie', admin.cookie);
+
+    expect(anonymous.status).toBe(401);
+    expect(asAdmin.status).toBe(404);
+    expect(asAdmin.body.error.code).toBe('ROUTE_NOT_FOUND');
+  });
+
+  it('a changed or unknown session cookie → 401', async () => {
+    const admin = await createTestAdmin();
+    const changed = admin.cookie.slice(0, -2) + (admin.cookie.endsWith('AA') ? 'BB' : 'AA');
+
+    for (const cookie of [changed, 'qc.session_token=unknown.token']) {
+      const res = await request(app).get('/admin/session').set('Cookie', cookie);
+      expect(res.status).toBe(401);
+    }
+  });
+
+  it('the old admin cookie (qc_admin, before #133) means nothing any more', async () => {
+    const res = await request(app).get('/admin/session').set('Cookie', 'qc_admin=a.b.c');
+
+    expect(res.status).toBe(401);
+  });
+
+  it('signed out → 401 at once, even with the 5-minute cache cookie (GitHub issue #8)', async () => {
+    const cookies = await signUpAndSignIn('boss', 'admin');
+    expect(cookies).toContain('qc.session_data=');
+    await request(app).get('/admin/session').set('Cookie', cookies).expect(200);
+
+    await request(app).post('/api/auth/sign-out').set('Cookie', cookies).expect(200);
+
+    const res = await request(app).get('/admin/session').set('Cookie', cookies);
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('ADMIN_LOGIN_REQUIRED');
+    // A player route still trusts the cache for up to 5 minutes (accepted, DECISIONS Step 81):
+    // the admin routes are the ones that read the database.
+    await request(app).get('/me').set('Cookie', cookies).expect(200);
+  });
+
+  it('a role taken away applies at once, even with the cache cookie', async () => {
+    const cookies = await signUpAndSignIn('boss', 'admin');
+    await request(app).get('/admin/session').set('Cookie', cookies).expect(200);
+
+    findStoredUser('boss').role = 'user';
+
+    const res = await request(app).get('/admin/session').set('Cookie', cookies);
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('NOT_AN_ADMIN');
+  });
+
+  it("better-auth's own admin routes are switched off (404), also for an admin", async () => {
+    const admin = await createTestAdmin();
+    const alice = await createTestPlayer('alice');
+
+    const calls = [
+      request(app).get('/api/auth/admin/list-users'),
+      request(app).post('/api/auth/admin/ban-user').send({ userId: alice.playerId }),
+      request(app).post('/api/auth/admin/set-role').send({ userId: alice.playerId, role: 'admin' }),
+      request(app).post('/api/auth/admin/impersonate-user').send({ userId: alice.playerId }),
+    ];
+    for (const call of calls) {
+      const res = await call.set('Cookie', admin.cookie);
+      expect(res.status).toBe(404);
+    }
+    expect(findStoredUser('alice')).toMatchObject({ role: 'user', banned: false });
+  });
+
+  it('an admin is a normal player too: it can create a game', async () => {
+    const admin = await createTestAdmin();
+
+    const res = await request(app).post('/games').set('Cookie', admin.cookie).send({});
+
+    expect(res.status).toBe(201);
+  });
+});
+
+describe('GET /admin/session', () => {
+  it('→ 200 { username, role }, nothing else', async () => {
+    const admin = await createTestAdmin('boss');
+
+    const res = await request(app).get('/admin/session').set('Cookie', admin.cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ username: 'boss', role: 'admin' });
+  });
+});
+
+describe('GET /admin/live', () => {
+  it("→ this server's live numbers", async () => {
+    const admin = await createTestAdmin();
+
+    const res = await request(app).get('/admin/live').set('Cookie', admin.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
@@ -140,68 +220,330 @@ describe('routes that need an admin (requireAdmin)', () => {
       playersInGames: { players: 0, connections: 0 },
     });
   });
+});
 
-  it.each(PROTECTED_ROUTES)(
-    "%s with a player's session (as itself or as the admin cookie) → 401",
-    async (url) => {
-      const player = await createTestPlayer();
-      const sessionValue = player.cookie.replace('qc.session_token=', '');
+// ── users ────────────────────────────────────────────────────────────────────
 
-      const asSession = await request(app).get(url).set('Cookie', player.cookie);
-      const asAdmin = await request(app).get(url).set('Cookie', `qc_admin=${sessionValue}`);
+describe('GET /admin/users', () => {
+  let admin: TestPlayer;
 
-      for (const res of [asSession, asAdmin]) {
-        expect(res.status).toBe(401);
-        expect(res.body.error.code).toBe('ADMIN_LOGIN_REQUIRED');
-      }
-    },
-  );
-
-  it("and the other way: an admin's cookie is not a player's session (even with a player's id)", async () => {
-    // The id is a real player's, so only the kind of credential can refuse it.
-    const player = await createTestPlayer();
-    const adminToken = await createAdminToken(player.playerId);
-    const adminCookie = await loginAsAdmin();
-
-    for (const cookie of [adminCookie, `qc.session_token=${adminToken}`]) {
-      const res = await request(app).get('/me').set('Cookie', cookie);
-
-      expect(res.status).toBe(401);
-      expect(res.body.error.code).toBe('MISSING_TOKEN');
+  /** boss (the admin), then alice, bob, charlie: one a day, so the order is certain. */
+  beforeEach(async () => {
+    admin = await createTestAdmin('boss');
+    for (const name of ['alice', 'bob', 'charlie']) await createTestPlayer(name);
+    const start = Date.parse('2026-12-01T00:00:00Z');
+    for (const [index, name] of ['boss', 'alice', 'bob', 'charlie'].entries()) {
+      findStoredUser(name).createdAt = new Date(start + index * DAY_MS);
     }
   });
 
-  it('an admin deleted after logging in is locked out at once', async () => {
-    const cookie = await loginAsAdmin();
-    clearAdmins(); // the admin_users row is gone
+  const list = (query = '') => request(app).get(`/admin/users${query}`).set('Cookie', admin.cookie);
+  const namesOf = (res: Response) =>
+    res.body.users.map((user: { username: string }) => user.username);
 
-    const res = await request(app).get('/admin/live').set('Cookie', cookie);
+  it('newest first, 20 a page by default, with the total', async () => {
+    const res = await list();
 
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('ADMIN_LOGIN_REQUIRED');
+    expect(res.status).toBe(200);
+    expect(namesOf(res)).toEqual(['charlie', 'bob', 'alice', 'boss']);
+    expect(res.body).toMatchObject({ total: 4, page: 1, pageSize: 20 });
   });
 
-  it('a fake or changed token → 401', async () => {
-    const cookie = await loginAsAdmin();
-    const changed = cookie.slice(0, -2) + (cookie.endsWith('AA') ? 'BB' : 'AA');
+  it('a user: username, email, role, ban and creation time; no id', async () => {
+    const res = await list();
 
-    for (const value of ['qc_admin=not-a-jwt', changed]) {
-      const res = await request(app).get('/admin/live').set('Cookie', value);
-      expect(res.status).toBe(401);
-    }
+    expect(res.body.users[0]).toEqual({
+      username: 'charlie',
+      email: 'charlie@example.com',
+      role: 'user',
+      banned: false,
+      banReason: null,
+      banExpires: null,
+      createdAt: '2026-12-04T00:00:00.000Z',
+    });
+    expect(res.body.users[3]).toMatchObject({ username: 'boss', role: 'admin' });
+    expect(JSON.stringify(res.body)).not.toContain(admin.playerId);
+  });
+
+  it('pages', async () => {
+    const second = await list('?page=2&pageSize=3');
+
+    expect(namesOf(second)).toEqual(['boss']);
+    expect(second.body).toMatchObject({ total: 4, page: 2, pageSize: 3 });
+    expect(namesOf(await list('?page=3&pageSize=3'))).toEqual([]);
+  });
+
+  it('search: part of the username, any case; total counts the matches', async () => {
+    const res = await list('?search=LI');
+
+    expect(namesOf(res)).toEqual(['charlie', 'alice']);
+    expect(res.body.total).toBe(2);
+    expect(namesOf(await list('?search=nobody'))).toEqual([]);
+  });
+
+  it.each([
+    '?pageSize=0',
+    '?pageSize=101',
+    '?page=0',
+    '?page=10001',
+    '?page=x',
+    `?search=${'a'.repeat(101)}`,
+  ])('%s → 400 VALIDATION_ERROR', async (query) => {
+    const res = await list(query);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 });
 
-describe('POST /admin/logout', () => {
-  it('→ 204 and the admin cookie is removed', async () => {
+describe('POST /admin/users/:username/ban', () => {
+  it('→ 200 { user } banned until the end date; their sessions end at once', async () => {
+    const admin = await createTestAdmin();
+    const alice = await createTestPlayer('alice');
+    await createTestPlayer('bob');
+    const before = Date.now();
+
+    const res = await ban(admin, 'alice', { reason: 'cheating', days: 7 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({
+      username: 'alice',
+      role: 'user',
+      banned: true,
+      banReason: 'cheating',
+    });
+    const expires = Date.parse(res.body.user.banExpires);
+    expect(expires).toBeGreaterThanOrEqual(before + 7 * DAY_MS);
+    expect(expires).toBeLessThan(Date.now() + 7 * DAY_MS + 1_000);
+    expect(res.body.user).not.toHaveProperty('id');
+    expect(sessionsOf(alice)).toEqual([]);
+    expect(findStoredUser('bob').banned).toBe(false); // only alice
+    await request(app).get('/me').set('Cookie', alice.cookie).expect(401);
+  });
+
+  it("the player's sign-in is refused with the reason and end date (403 BANNED_USER)", async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+    const banned = await ban(admin, 'alice', { reason: 'cheating', days: 7 });
+    const until = new Date(banned.body.user.banExpires).toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+
+    const res = await signIn('alice');
+
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({
+      code: 'BANNED_USER',
+      message: `Your account is suspended until ${until}: cheating`,
+    });
+    expect(readCookies(res)).not.toContain('qc.session_token=');
+  });
+
+  it('the temporary /auth/login (#161) says so too: 403 BANNED_USER, by username or email', async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+    await ban(admin, 'alice', { reason: 'cheating' });
+
+    for (const login of ['alice', 'alice@example.com']) {
+      const res = await request(app).post('/auth/login').send({ login, password: PASSWORD });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error).toMatchObject({
+        code: 'BANNED_USER',
+        message: 'Your account is suspended: cheating',
+      });
+      expect(readCookies(res)).not.toContain('qc.session_token=');
+    }
+  });
+
+  it('a wrong password for a banned account is still just a wrong password (the ban stays private)', async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+    await ban(admin, 'alice', { reason: 'cheating' });
+
+    const wrapper = await request(app)
+      .post('/auth/login')
+      .send({ login: 'alice', password: 'not-the-password' });
+    const native = await request(app)
+      .post('/api/auth/sign-in/username')
+      .send({ username: 'alice', password: 'not-the-password' });
+
+    expect(wrapper.status).toBe(401);
+    expect(wrapper.body.error.code).toBe('INVALID_CREDENTIALS');
+    expect(native.status).toBe(401);
+    expect(JSON.stringify([wrapper.body, native.body])).not.toContain('cheating');
+  });
+
+  it('without days: until an admin lifts it (no end date in the message)', async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+
+    const res = await ban(admin, 'alice', { reason: 'abuse in chat' });
+
+    expect(res.body.user).toMatchObject({ banned: true, banExpires: null });
+    expect((await signIn('alice')).body.message).toBe('Your account is suspended: abuse in chat');
+    moveClockBy(3650 * DAY_MS);
+    expect((await signIn('alice')).status).toBe(403);
+  });
+
+  it('a ban that has run out is lifted at the next sign-in', async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+    await ban(admin, 'alice', { reason: 'cheating', days: 1 });
+
+    moveClockBy(DAY_MS + 60_000);
+    const res = await signIn('alice');
+
+    expect(res.status).toBe(200);
+    expect(findStoredUser('alice')).toMatchObject({ banned: false });
+  });
+
+  it('the username in any case', async () => {
+    const admin = await createTestAdmin();
+    await createTestPlayer('alice');
+
+    const res = await ban(admin, 'ALICE', { reason: 'cheating' });
+
+    expect(res.status).toBe(200);
+    expect(findStoredUser('alice').banned).toBe(true);
+  });
+
+  it('an unknown username → 404 USER_NOT_FOUND', async () => {
+    const admin = await createTestAdmin();
+
+    const res = await ban(admin, 'nobody', { reason: 'cheating' });
+
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('USER_NOT_FOUND');
+  });
+
+  it('another admin, or yourself → 403 TARGET_IS_ADMIN, nothing changed', async () => {
+    const admin = await createTestAdmin('boss');
+    const other = await createTestAdmin('chief');
+
+    for (const target of ['chief', 'boss']) {
+      const res = await ban(admin, target, { reason: 'test' });
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('TARGET_IS_ADMIN');
+    }
+    expect(findStoredUser('chief').banned).toBeFalsy();
+    expect(sessionsOf(other)).toHaveLength(1);
+  });
+
+  it.each([
+    ['no reason', {}],
+    ['a blank reason', { reason: '   ' }],
+    ['a reason over 200 characters', { reason: 'x'.repeat(201) }],
+    ['0 days', { reason: 'r', days: 0 }],
+    ['3651 days', { reason: 'r', days: 3651 }],
+    ['half a day', { reason: 'r', days: 0.5 }],
+    ['days as text', { reason: 'r', days: '7' }],
+  ])('%s → 400 VALIDATION_ERROR, nobody banned', async (_case, body) => {
+    const admin = await createTestAdmin();
+    await createTestPlayer('alice');
+
+    const res = await ban(admin, 'alice', body);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(findStoredUser('alice').banned).toBeFalsy();
+  });
+
+  it('the reason is trimmed', async () => {
+    const admin = await createTestAdmin();
+    await createTestPlayer('alice');
+
+    const res = await ban(admin, 'alice', { reason: '  cheating  ' });
+
+    expect(res.body.user.banReason).toBe('cheating');
+  });
+
+  it('a username over 30 characters → 400', async () => {
+    const admin = await createTestAdmin();
+
+    const res = await ban(admin, 'a'.repeat(31), { reason: 'r' });
+
+    expect(res.status).toBe(400);
+  });
+});
+
+describe('POST /admin/users/:username/unban', () => {
+  it('→ 200 { user } without the ban; the player can sign in again', async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+    await ban(admin, 'alice', { reason: 'cheating', days: 7 });
+
+    const res = await request(app).post('/admin/users/alice/unban').set('Cookie', admin.cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({
+      username: 'alice',
+      banned: false,
+      banReason: null,
+      banExpires: null,
+    });
+    expect((await signIn('alice')).status).toBe(200);
+  });
+
+  it('unknown → 404, an admin → 403', async () => {
+    const admin = await createTestAdmin();
+    await createTestAdmin('chief');
+
+    const unknown = await request(app)
+      .post('/admin/users/nobody/unban')
+      .set('Cookie', admin.cookie);
+    const anAdmin = await request(app).post('/admin/users/chief/unban').set('Cookie', admin.cookie);
+
+    expect(unknown.body.error.code).toBe('USER_NOT_FOUND');
+    expect(anAdmin.body.error.code).toBe('TARGET_IS_ADMIN');
+  });
+});
+
+describe('POST /admin/users/:username/end-sessions', () => {
+  it('→ 204: signed out everywhere, not banned; others keep theirs', async () => {
+    const admin = await createTestAdmin();
+    const alice = await createTestPlayer('alice');
+    const bob = await createTestPlayer('bob');
+
     const res = await request(app)
-      .post('/admin/logout')
-      .set('Cookie', await loginAsAdmin());
+      .post('/admin/users/alice/end-sessions')
+      .set('Cookie', admin.cookie);
 
     expect(res.status).toBe(204);
-    const cookie = adminSetCookie(res);
-    expect(cookie).toMatch(/^qc_admin=;/);
-    expect(cookie).toMatch(/; Path=\/admin(;|$)/);
-    expect(cookie).toMatch(/Expires=Thu, 01 Jan 1970/);
+    expect(sessionsOf(alice)).toEqual([]);
+    expect(sessionsOf(bob)).toHaveLength(1);
+    expect(findStoredUser('alice').banned).toBeFalsy();
+    await request(app).get('/me').set('Cookie', alice.cookie).expect(401);
+  });
+
+  it('the player can sign in again', async () => {
+    await signUpAndSignIn('alice');
+    const admin = await createTestAdmin();
+
+    await request(app)
+      .post('/admin/users/alice/end-sessions')
+      .set('Cookie', admin.cookie)
+      .expect(204);
+
+    expect((await signIn('alice')).status).toBe(200);
+  });
+
+  it('unknown → 404, an admin → 403 (its sessions stay)', async () => {
+    const admin = await createTestAdmin();
+    const chief = await createTestAdmin('chief');
+
+    const unknown = await request(app)
+      .post('/admin/users/nobody/end-sessions')
+      .set('Cookie', admin.cookie);
+    const anAdmin = await request(app)
+      .post('/admin/users/chief/end-sessions')
+      .set('Cookie', admin.cookie);
+
+    expect(unknown.body.error.code).toBe('USER_NOT_FOUND');
+    expect(anAdmin.body.error.code).toBe('TARGET_IS_ADMIN');
+    expect(sessionsOf(chief)).toHaveLength(1);
   });
 });

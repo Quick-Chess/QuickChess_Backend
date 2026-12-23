@@ -20,7 +20,6 @@ const TABLES = [
   'games',
   'refresh_tokens',
   'users',
-  'admin_users',
   'logs',
   'insight_snapshots',
   // better-auth (#130)

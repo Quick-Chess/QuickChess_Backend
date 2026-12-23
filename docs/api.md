@@ -291,3 +291,44 @@ max-age=10`):
 - **Clients:** the Android app is known by its `QuickChessAndroid/<version>` User-Agent (#145);
   the Home Screen app sends
   `X-QuickChess-Surface: home-screen` on every request; anything else counts as the website.
+
+## Admin API
+
+GitHub issue #133, for the frontend's admin area (FE #153). **Admins are normal accounts** with
+`role: "admin"` (better-auth's admin plugin): they sign in and out through `/api/auth` like
+players, with the same session cookie, and can play. The default admin is created at startup from
+`ADMIN_USERNAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` if no account has that username or email.
+
+Every `/admin/*` route is behind `requireAdmin`, which reads the session **from the database on
+every request** (not the 5-minute cookie cache), so a signed-out or banned admin is refused at
+once (GitHub issue #8): no session → `401 ADMIN_LOGIN_REQUIRED`; a session whose account isn't an
+admin → `403 NOT_AN_ADMIN`. Unknown `/admin/…` paths also answer one of those before `404`.
+
+| Method + URL                               | Success                                                                    |
+| ------------------------------------------ | -------------------------------------------------------------------------- |
+| `GET /admin/session`                       | `200 { username, role }`: which screen to show (with the 401 / 403 above)  |
+| `GET /admin/live`                          | `200 { serverStartedAt, games, playersInGames }` from this server's memory |
+| `GET /admin/logs`                          | `200 { entries, hasMore }`, newest first                                   |
+| `GET /admin/logs/summary`                  | `200` totals, time buckets, by service, problems, endpoints                |
+| `GET /admin/users`                         | `200 { users, total, page, pageSize }`, newest accounts first              |
+| `POST /admin/users/:username/ban`          | `200 { user }`: banned and signed out everywhere                           |
+| `POST /admin/users/:username/unban`        | `200 { user }`                                                             |
+| `POST /admin/users/:username/end-sessions` | `204`: signed out everywhere (not banned)                                  |
+
+- **Logs:** `range=1h|24h|7d|30d` (24h), `level=info|warn|error`, `service`, `search` (any
+  text in an entry, up to 200), `utcOffset` (minutes, −840 to 840); the list also takes
+  `before` (the last entry's id, for the next page) and `limit` (1–200, 50). Never saved on the
+  test database, so empty there.
+- **Users:** `search` (part of a username, up to 100), `page` (1–10 000, 1), `pageSize` (1–100,
+  20). A user is `{ username, email, role, banned, banReason, banExpires, createdAt }`; no ids.
+- **Ban:** body `{ reason, days? }`. `reason` is required (1–200 characters): the player sees it
+  when signing in (`403 BANNED_USER`, "Your account is suspended until 30 Dec 2026: cheating"; at
+  `/api/auth` and the temporary `/auth/login` alike; only with the right password).
+  `days` 1–3650; without it the ban lasts until an admin lifts it. An expired ban is cleared at
+  the next sign-in. The account's sessions are deleted and its WebSockets close with `4409`
+  (`Account suspended`).
+- **Errors:** unknown username → `404 USER_NOT_FOUND`; another admin (or yourself) →
+  `403 TARGET_IS_ADMIN`; bad input → `400 VALIDATION_ERROR`. Every action is logged with the
+  admin's username.
+- better-auth's own admin routes (`/api/auth/admin/*`) are switched off: these are the only way
+  in.

@@ -31,11 +31,19 @@ Things to verify on a production server. Deploys are automatic on every merge to
       old code. Release the new APK first, then raise `MIN_ANDROID_VERSION` to its version (older
       apps get `426 UPGRADE_REQUIRED` and an update screen), then deploy the change. Raising it
       before the APK is out locks every app user out.
-- [ ] **`JWT_SECRET`**: a new random secret, not the one from your computer.
-- [ ] **`BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`** (GitHub issue #130): another new random
-      secret (not `JWT_SECRET`), and the API's public address, `https://chess-api.quadtekk.in`.
-      Add both to the server's `.env` **before** merging #130: the new version refuses to start
-      without them (the deploy then rolls back to the previous commit).
+- [ ] **`BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`** (GitHub issue #130): a new random secret,
+      not the one from your computer, and the API's public address,
+      `https://chess-api.quadtekk.in`.
+- [ ] **`ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`** (GitHub issue #133): the default admin,
+      created at startup if no account has that username or email. A strong password used nowhere
+      else. Add them to the server's `.env` **before** merging #133: the new version refuses to
+      start without them (the deploy then rolls back). After the deploy, check the startup log for
+      `default admin created` (or nothing, if it already exists); `default admin not created` means
+      a player has that username or email: pick another and restart. `JWT_SECRET` is no longer
+      read and can be deleted from `.env`.
+- [ ] **A required setting added?** Add it to the server's `.env` before the merge that needs it,
+      and to the End-to-end workflow (QuickChess_E2E's `e2e.yml`, which starts the backend with
+      its own settings; older backends ignore unknown ones, so that change can go first).
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).
 

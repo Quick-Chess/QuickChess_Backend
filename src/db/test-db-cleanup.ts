@@ -22,14 +22,16 @@ const CUTOFF = `now() - interval '${RETENTION_DAYS} days'`;
 
 /**
  * What is deleted, in this order. Games before users: a user's games older than the cutoff are
- * deleted, not just unlinked. Not listed, so never touched: admin_users (admins are kept), and
- * games still being played (they live in memory, not in the database).
+ * deleted, not just unlinked. Admin accounts are users too (GitHub issue #133) and go like any
+ * other; the server creates the default admin again when it starts. Never touched: games still
+ * being played (they live in memory, not in the database).
  */
 export const CLEANUP_STEPS = [
   // Finished games (their moves go with them: ON DELETE CASCADE).
   { table: 'games', where: `ended_at < ${CUTOFF}` },
   // Accounts (their logins go with them; their newer games stay, with the player set to null).
   // The end-to-end suite's test accounts too: it signs them up again on its next run (#117).
+  // Admins too (#133): the default admin is created again at the next server start.
   { table: 'users', where: `created_at < ${CUTOFF}` },
   // Logins that have expired (normally none left: they are renewed or deleted with the user).
   { table: 'refresh_tokens', where: 'expires_at < now()' },

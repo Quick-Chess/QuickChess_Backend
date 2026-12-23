@@ -25,9 +25,12 @@ const SESSION_ENDED = 'session-ended';
  *   signed_out           "Log out" on its device
  *   signed_in_elsewhere  the user signed in on another device (one device per account)
  *   expired              it ran out (better-auth deletes an expired session when it reads it)
- *   ended                ended any other way (later: a ban, a deleted account)
+ *   banned               an admin banned the user (GitHub issue #133)
+ *   ended                ended any other way (an admin ended the user's sessions; later: a
+ *                        deleted account)
  */
-export type SessionEndReason = 'signed_out' | 'signed_in_elsewhere' | 'expired' | 'ended';
+export type SessionEndReason =
+  'signed_out' | 'signed_in_elsewhere' | 'expired' | 'banned' | 'ended';
 
 /** The session that ended, whose it was, and why. */
 export interface EndedSession {

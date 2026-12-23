@@ -39,6 +39,7 @@ describe('readPlayerSession', () => {
       user: { username: 'alice', email: 'alice@example.com', createdAt: expect.anything() },
       sessionId: alice.sessionId,
       expiresAt: storedSessions()[0]!.expiresAt.getTime(),
+      role: 'user', // the admin plugin's (#133)
       setCookies: expect.any(Array),
     });
     // (A Date from better-auth's module realm: expect.any(Date) can't recognise it.)
@@ -103,6 +104,21 @@ describe('readPlayerSession', () => {
     const httpRead = await readPlayerSession({ cookie: alice.cookie });
     expect(httpRead!.expiresAt).toBeGreaterThan(expiresAt);
     expect(httpRead!.setCookies.some((c) => c.startsWith('qc.session_token='))).toBe(true);
+  });
+
+  // requireAdmin (#133, #8): the database every time, but still renewed by use.
+  it('uncached: a deleted session → undefined; after 1 day it is renewed', async () => {
+    const alice = await createTestPlayer('alice');
+    const expiresAt = storedSessions()[0]!.expiresAt.getTime();
+    jest.useFakeTimers({ now: Date.now() + DAY_MS + 1_000 });
+
+    const read = await readPlayerSession({ cookie: alice.cookie }, { uncached: true });
+    expect(read!.expiresAt).toBeGreaterThan(expiresAt);
+    expect(read!.setCookies.some((c) => c.startsWith('qc.session_token='))).toBe(true);
+
+    const context = await testAuth.$context;
+    await context.internalAdapter.deleteUserSessions(alice.playerId);
+    expect(await readPlayerSession({ cookie: alice.cookie }, { uncached: true })).toBeUndefined();
   });
 });
 

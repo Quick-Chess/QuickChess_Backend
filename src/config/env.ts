@@ -163,17 +163,20 @@ const envSchema = z.object({
   // Any other Postgres database (Neon in production): accounts, finished games, logs.
   DATABASE_URL: z.string().trim().min(1).optional(),
 
-  // Secret used to sign the admin dashboard's login token (a JWT, lib/auth/tokens.ts). Random,
-  // at least 32 characters. Players' sessions are better-auth's (GitHub issue #131); this goes
-  // when admins move to better-auth too (#133, #137).
-  JWT_SECRET: z.string().min(32, 'Must be at least 32 characters'),
-
-  // better-auth (GitHub issues #130, #131, src/auth/auth.ts): every player's session. Its secret
-  // signs its cookies: random, at least 32 characters, different from JWT_SECRET.
+  // better-auth (GitHub issues #130, #131, src/auth/auth.ts): every session, players' and admins'.
+  // Its secret signs its cookies: random, at least 32 characters.
   BETTER_AUTH_SECRET: z.string().min(32, 'Must be at least 32 characters'),
   // This backend's public address, which better-auth builds its own links with, e.g.
   // https://chess-api.example.com (production) or http://localhost:3000 (your machine).
   BETTER_AUTH_URL: origin,
+
+  // The default admin (GitHub issue #133, services/default-admin.service.ts): created at startup
+  // with role 'admin' when no account has this username or email yet; never changed afterwards
+  // (a password changed later is not reset). The sign-up rules apply, except that reserved names
+  // such as "admin" are allowed; checked at startup.
+  ADMIN_USERNAME: z.string().trim().min(1),
+  ADMIN_EMAIL: z.string().trim().min(1),
+  ADMIN_PASSWORD: z.string().min(1),
 });
 
 /**

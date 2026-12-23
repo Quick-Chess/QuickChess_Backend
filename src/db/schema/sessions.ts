@@ -25,6 +25,10 @@ export const sessions = pgTable(
       .notNull()
       .defaultNow()
       .$onUpdate(() => new Date()),
+    // The admin plugin's (GitHub issue #133): the admin behind an impersonated session. Always
+    // null: impersonation is switched off. It is here only because the plugin's schema declares
+    // it and better-auth's Drizzle adapter refuses to run without it.
+    impersonatedBy: text(),
   },
   (table) => [index('sessions_user_id_idx').on(table.userId)],
 );

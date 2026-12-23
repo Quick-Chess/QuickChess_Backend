@@ -1,5 +1,6 @@
 /**
- * The command-line scripts (#120): the nightly test-database cleanup and creating an admin.
+ * The command-line scripts (#120): the nightly test-database cleanup and the one-off deletion
+ * after #131. (The admin script is gone since #133: the server creates the default admin.)
  * Each run imports a fresh copy (they do their work when loaded) with their database and logger
  * replaced, and checks what they did, what they logged and their exit code.
  */
@@ -23,7 +24,6 @@ beforeEach(() => {
 afterEach(() => {
   process.argv = argv;
   process.exitCode = undefined;
-  delete process.env.ADMIN_PASSWORD;
 });
 
 describe('db:cleanup-test', () => {
@@ -89,67 +89,6 @@ describe('db:cleanup-test', () => {
     ]);
     expect(process.exitCode).toBe(1);
     expect(client.end).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('create-admin', () => {
-  async function run(
-    args: string[],
-    password: string | undefined,
-    createAdmin = jest.fn(async (_admin: unknown) => {}),
-  ) {
-    const closeDatabase = jest.fn(async () => {});
-    jest.unstable_mockModule('../../../src/db/client.js', () => ({ closeDatabase }));
-    jest.unstable_mockModule('../../../src/services/admin-auth.service.js', () => ({
-      createAdmin,
-    }));
-    jest.unstable_mockModule('../../../src/lib/logger/index.js', () => ({ logger: fakeLogger }));
-    process.argv = ['node', 'create-admin.ts', ...args];
-    if (password !== undefined) process.env.ADMIN_PASSWORD = password;
-    await import('../../../src/scripts/create-admin.js');
-    return { createAdmin, closeDatabase };
-  }
-
-  it('creates the admin from the arguments and ADMIN_PASSWORD, logs only the name', async () => {
-    const { createAdmin, closeDatabase } = await run(
-      ['Root', 'Root@Example.com'],
-      'a-long-password',
-    );
-    expect(createAdmin).toHaveBeenCalledWith({
-      username: 'root',
-      email: 'root@example.com',
-      password: 'a-long-password',
-    });
-    expect(logged).toEqual([
-      { level: 'info', message: 'admin created', data: { adminUsername: 'root' } },
-    ]);
-    expect(JSON.stringify(logged)).not.toContain('a-long-password');
-    expect(closeDatabase).toHaveBeenCalledTimes(1);
-    expect(process.exitCode).toBeUndefined();
-  });
-
-  it.each([
-    ['no password', ['root', 'root@example.com'], undefined],
-    ['a short password', ['root', 'root@example.com'], 'short'],
-    ['a bad email', ['root', 'not-an-email'], 'a-long-password'],
-    ['no arguments', [], 'a-long-password'],
-  ])('%s → refused, exit 1, database closed', async (_case, args, password) => {
-    const { createAdmin, closeDatabase } = await run(args, password);
-    expect(createAdmin).not.toHaveBeenCalled();
-    expect(logged[0]).toMatchObject({ level: 'error', message: 'could not create the admin' });
-    expect(process.exitCode).toBe(1);
-    expect(closeDatabase).toHaveBeenCalledTimes(1);
-  });
-
-  it('an admin that already exists → error, exit 1', async () => {
-    await run(
-      ['root', 'root@example.com'],
-      'a-long-password',
-      jest.fn(async () => {
-        throw new Error('duplicate key');
-      }),
-    );
-    expect(process.exitCode).toBe(1);
   });
 });
 
