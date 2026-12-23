@@ -11,6 +11,7 @@
  *
  *   a valid session   → go on (most requests: no database read, the 5-minute cookie cache)
  *   none, or ended    → 401 MISSING_TOKEN: sign in again
+ *   ended by a sign-in on another device → 401 SIGNED_IN_ELSEWHERE (one device per account)
  */
 import type { RequestHandler, Response } from 'express';
 import type { Player } from '../game/types.js';
@@ -18,9 +19,9 @@ import { readClientKind } from '../lib/auth/app-client.js';
 import { InternalError, UnauthorizedError } from '../lib/errors/index.js';
 import { setRequestPlayer } from '../lib/request-context/index.js';
 import {
-  NOT_SIGNED_IN,
   getPlayerLogFields,
   readPlayerSession,
+  whyNotSignedIn,
   type PublicUser,
 } from '../services/players.service.js';
 import { recordPlayerSeen } from '../services/insights/live-metrics.js';
@@ -28,7 +29,8 @@ import { recordPlayerSeen } from '../services/insights/live-metrics.js';
 export const requirePlayer: RequestHandler = async (req, res, next) => {
   const session = await readPlayerSession(req.headers);
   if (!session) {
-    throw new UnauthorizedError(NOT_SIGNED_IN.message, { code: NOT_SIGNED_IN.code });
+    const why = whyNotSignedIn(req.headers);
+    throw new UnauthorizedError(why.message, { code: why.code });
   }
 
   // A renewed session comes with a new cookie: the browser keeps it, also on a 4xx answer.

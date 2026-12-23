@@ -24,12 +24,13 @@
  *        the game leaves server memory (rematch window over, rematch started, cancelled,
  *        removed) → closed with GAME_ENDED, after the last 'game_state'. After a rematch the
  *        browser connects to game.rematch.nextGameId
- *        its session ends: signed out (at once, through better-auth's session hook), or expired
- *        (the heartbeat reads it again once its end time has passed, since use renews it)
- *        → closed with TOKEN_EXPIRED; the browser finds out over HTTP that it must sign in
- *        again. The user's other sessions (other devices) keep their connections. A session
- *        that runs out while its game is waiting or being played is read again only when the
- *        game finishes: a player in a game may finish it. Sign-out still closes at once.
+ *        its session is signed out: "Log out" on that device, or a sign-in on another device
+ *        (one device per account, auth.ts) → closed at once with TOKEN_EXPIRED, reason
+ *        "Signed out" / "Signed in on another device" (services/session-events.ts). The new
+ *        device opens the running game and plays on
+ *        its session runs out: never while its game is waiting or in play (the player finishes
+ *        it); read again when the game ends, and by the heartbeat after that (use renews it)
+ *        → closed with TOKEN_EXPIRED, "Session expired"
  *        the session check on connect fails (e.g. the database) → closed with SERVER_ERROR;
  *        the server and its other connections go on
  *
@@ -54,11 +55,13 @@ import { emitGameUpdated, onGameRemoved, onGameUpdated } from '../services/game-
 import * as gamesService from '../services/games.service.js';
 import {
   NOT_SIGNED_IN,
+  SIGNED_IN_ELSEWHERE,
   getPlayerLogFields,
   readPlayerSession,
+  whyNotSignedIn,
   type PlayerSession,
 } from '../services/players.service.js';
-import { onSessionEnded } from '../services/session-events.js';
+import { onSessionEnded, type SessionEndReason } from '../services/session-events.js';
 import { buildPlayerView } from '../game/clock.js';
 import type { Game, Player } from '../game/types.js';
 import { recordRateLimited } from '../services/insights/live-metrics.js';
@@ -81,6 +84,17 @@ const MAX_MESSAGE_BYTES = 16 * 1024;
  * or two; more than this gets NOT_AUTHENTICATED, as before.
  */
 const MAX_HELD_MESSAGES = 10;
+
+/** The reason of a TOKEN_EXPIRED close, per way a session ended (the page shows it). */
+const CLOSE_REASONS: Record<SessionEndReason, string> = {
+  signed_out: 'Signed out',
+  signed_in_elsewhere: 'Signed in on another device',
+  expired: 'Session expired',
+  ended: 'Session ended',
+};
+
+/** How long a session ended on purpose is remembered for connections still checking theirs. */
+const RECENTLY_ENDED_MS = 60_000;
 
 /** Messages per connection (GitHub issue #1): see message-rate-limiter.ts and .env.example. */
 const MESSAGE_LIMITS: MessageLimits = {
@@ -265,33 +279,46 @@ export function attachWebSocketServer(
     }
   });
 
-  // ── A session ended (signed out, later also ended elsewhere): its connections close ──
-  const stopListeningToSessions = onSessionEnded(({ sessionId, expired }) => {
-    closeConnectionsOfSession(sessionId, expired);
+  // ── A session ended: its connections close (services/session-events.ts) ──────
+  const stopListeningToSessions = onSessionEnded(({ sessionId, reason }) => {
+    if (reason !== 'expired') rememberEndedSession(sessionId, reason);
+    closeConnectionsOfSession(sessionId, reason);
   });
 
   /**
-   * Close every connection opened with this session, with TOKEN_EXPIRED: the browser then
-   * learns over HTTP that it must sign in again. The user's other sessions (other devices) keep
-   * their connections: signing out on one device must not sign the others out. `expired`: the
-   * session had run out (better-auth deletes it when it reads it, e.g. checkSessionAgain), not
-   * signed out.
+   * Close every connection opened with this session, with TOKEN_EXPIRED and why (the reason
+   * the page shows): "Signed out", "Signed in on another device", "Session ended". A session
+   * that only ran out doesn't close a connection whose game is waiting or in play: the player
+   * finishes it, and the session is read again when the game ends (onGameUpdated).
    */
-  function closeConnectionsOfSession(sessionId: string, expired: boolean): void {
+  function closeConnectionsOfSession(sessionId: string, reason: SessionEndReason): void {
     for (const connection of connections.values()) {
       if (connection.session?.id !== sessionId) continue;
-      // Ran out (not signed out) during a game: the player may finish it. When the game ends,
-      // the session is read again and the connection closes then (onGameUpdated).
-      if (expired && isInOpenGame(connection)) continue;
-      logger.info(
-        expired ? 'websocket closed: session expired' : 'websocket closed: signed out',
-        getConnectionLogFields(connection),
-      );
-      connection.socket.close(
-        CLOSE_CODES.TOKEN_EXPIRED,
-        expired ? 'Session expired' : 'Signed out',
-      );
+      if (reason === 'expired' && isInOpenGame(connection)) continue;
+      closeForEndedSession(connection, reason);
     }
+  }
+
+  function closeForEndedSession(connection: Connection, reason: SessionEndReason): void {
+    logger.info(`websocket closed: ${CLOSE_REASONS[reason].toLowerCase()}`, {
+      ...getConnectionLogFields(connection),
+      reason,
+    });
+    connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, CLOSE_REASONS[reason]);
+  }
+
+  /**
+   * Sessions ended on purpose in the last minute (signed out, signed in elsewhere). A connection
+   * whose session check was still reading the database when its session ended isn't in the
+   * list closeConnectionsOfSession goes through yet: connectToGame looks here after the read.
+   */
+  const recentlyEnded = new Map<string, { reason: SessionEndReason; at: number }>();
+  function rememberEndedSession(sessionId: string, reason: SessionEndReason): void {
+    const now = Date.now();
+    for (const [id, entry] of recentlyEnded) {
+      if (now - entry.at > RECENTLY_ENDED_MS) recentlyEnded.delete(id);
+    }
+    recentlyEnded.set(sessionId, { reason, at: now });
   }
 
   // ── Incoming messages ──────────────────────────────────────────────────────
@@ -401,7 +428,17 @@ export function attachWebSocketServer(
     // Closed during the check (the browser left, or too many messages): nothing to do.
     if (connection.socket.readyState !== WebSocket.OPEN) return;
     if (!session) {
-      connection.socket.close(CLOSE_CODES.AUTH_FAILED, NOT_SIGNED_IN.message);
+      if (whyNotSignedIn({ cookie }) === SIGNED_IN_ELSEWHERE) {
+        connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, CLOSE_REASONS.signed_in_elsewhere);
+      } else {
+        connection.socket.close(CLOSE_CODES.AUTH_FAILED, NOT_SIGNED_IN.message);
+      }
+      return;
+    }
+    // Ended (signed out, signed in elsewhere) while the read above was running.
+    const endedMeanwhile = recentlyEnded.get(session.sessionId);
+    if (endedMeanwhile) {
+      closeForEndedSession(connection, endedMeanwhile.reason);
       return;
     }
 

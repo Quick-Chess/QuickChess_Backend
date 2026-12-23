@@ -40,27 +40,28 @@ real message is **never** sent to the client; it is logged with its stack trace.
 
 ## Codes used so far
 
-| Status | Code                   | When                                                                         |
-| ------ | ---------------------- | ---------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                    |
-| 400    | `INVALID_JSON`         | Body is not valid JSON                                                       |
-| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                         |
-| 401    | `MISSING_TOKEN`        | No session, or it expired or ended: sign in again (#131)                     |
-| 401    | `INVALID_CREDENTIALS`  | `/auth/login`: wrong username/email or password                              |
-| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                             |
-| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)              |
-| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                               |
-| 404    | `GAME_NOT_FOUND`       | No game with this id (or it was removed)                                     |
-| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                               |
-| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                                            |
-| 409    | `GAME_FULL`            | Joining a game that already has two players                                  |
-| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                 |
-| 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }` |
-| 429    | `RATE_LIMITED`         | Too many Insights requests (30/min)                                          |
-| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                             |
-| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                            |
-| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                               |
-| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                |
+| Status | Code                   | When                                                                          |
+| ------ | ---------------------- | ----------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                     |
+| 400    | `INVALID_JSON`         | Body is not valid JSON                                                        |
+| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                          |
+| 401    | `MISSING_TOKEN`        | No session, or it expired or ended: sign in again (#131)                      |
+| 401    | `SIGNED_IN_ELSEWHERE`  | The session was ended by a sign-in on another device (one device per account) |
+| 401    | `INVALID_CREDENTIALS`  | `/auth/login`: wrong username/email or password                               |
+| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                              |
+| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)               |
+| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                                |
+| 404    | `GAME_NOT_FOUND`       | No game with this id (or it was removed)                                      |
+| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                                |
+| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                                             |
+| 409    | `GAME_FULL`            | Joining a game that already has two players                                   |
+| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                  |
+| 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`  |
+| 429    | `RATE_LIMITED`         | Too many Insights requests (30/min)                                           |
+| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                              |
+| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                             |
+| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                |
+| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                 |
 
 `TOKEN_EXPIRED` and `INVALID_TOKEN` are gone since #131: better-auth renews a session while it is
 used, so there is nothing to renew and every "no session" is `MISSING_TOKEN`.
@@ -97,8 +98,9 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
 computer, #61). See [WebSocket](websocket.md) for those and the close codes.
 
 A connection whose session ends closes with `4409` (`TOKEN_EXPIRED` in `protocol.ts`) and an
-`info` log: `websocket closed: signed out` at once on sign-out, or `websocket closed: session
-expired` when it ran out. A player in a game may finish it: a session that runs out while its
+`info` log: `websocket closed: signed out` at once on sign-out, `websocket closed: signed in on
+another device` at once when the account signs in elsewhere (with auth's `signed in on another
+device: other sessions ended`), or `websocket closed: session expired` when it ran out. A player in a game may finish it: a session that runs out while its
 game is waiting or being played is read again only when the game finishes (PR #163 review), so
 that log then comes right after the game. `websocket session check failed` is an `error` when
 the check on connect fails (the connection closes with `1011`, the server goes on) and a

@@ -76,8 +76,13 @@ The website and the **Android app** use the cookies below (see
   To play yourself, use two browsers or a private window.
 - **Passwords:** 8 characters to 72 bytes (bcrypt uses only the first 72 bytes: 72 letters,
   digits or symbols, fewer for other alphabets).
-- **Sign-out** deletes that device's session row; other devices stay signed in. Only that
-  session's WebSocket connections close (`4409`). Because of the 5-minute `qc.session_data`
+- **One device per account** (PR #163): signing in or up ends the account's other sessions,
+  on any device (website, Home Screen app, Android app). The old device's game connections close
+  at once (`4409`, reason `Signed in on another device`) and its next request gets
+  `401 SIGNED_IN_ELSEWHERE` (`Signed in on another device`), so it can say why it was signed out.
+  A game in progress goes on: the new device opens it and plays (the 1-minute "away" rule covers
+  the switch).
+- **Sign-out** deletes the session row; its WebSocket connections close (`4409`, `Signed out`). Because of the 5-minute `qc.session_data`
   copy, a copied cookie pair can still pass HTTP checks for up to 5 minutes after sign-out; the
   WebSocket always reads the database. Only HTTP requests renew a session (a WebSocket can't
   deliver the new cookie).

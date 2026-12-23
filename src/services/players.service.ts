@@ -13,9 +13,50 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { getAuth } from '../auth/auth.js';
 import type { Player } from '../game/types.js';
 import type { PlayerLogFields } from '../lib/request-context/index.js';
+import { wasReplacedBySignInElsewhere } from './session-events.js';
 
 /** The 401 code and message (HTTP) and the close reason (WebSocket) without a session. */
 export const NOT_SIGNED_IN = { code: 'MISSING_TOKEN', message: 'Not logged in' } as const;
+
+/**
+ * The same, when the session was ended by a sign-in on another device (one device per account,
+ * #131): the app tells the player why they were signed out.
+ */
+export const SIGNED_IN_ELSEWHERE = {
+  code: 'SIGNED_IN_ELSEWHERE',
+  message: 'Signed in on another device',
+} as const;
+
+/** better-auth's session cookie (auth.ts: cookiePrefix "qc"). */
+const SESSION_COOKIE = 'qc.session_token';
+
+/**
+ * The session token in a Cookie header, if any. The cookie is signed: "<token>.<signature>",
+ * URL-encoded. Only for telling the player why a session is gone, never to sign anyone in
+ * (better-auth checks the signature for that).
+ */
+export function readSessionToken(cookieHeader: string | undefined): string | undefined {
+  for (const part of (cookieHeader ?? '').split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name !== SESSION_COOKIE) continue;
+    try {
+      const value = decodeURIComponent(rest.join('='));
+      const dot = value.lastIndexOf('.');
+      return dot > 0 ? value.slice(0, dot) : undefined;
+    } catch {
+      return undefined; // broken encoding: no token
+    }
+  }
+  return undefined;
+}
+
+/** Why a request without a valid session has none: signed in elsewhere, or just not signed in. */
+export function whyNotSignedIn(
+  headers: IncomingHttpHeaders,
+): typeof NOT_SIGNED_IN | typeof SIGNED_IN_ELSEWHERE {
+  const token = readSessionToken(headers.cookie);
+  return token && wasReplacedBySignInElsewhere(token) ? SIGNED_IN_ELSEWHERE : NOT_SIGNED_IN;
+}
 
 /** A user as the browser sees it: no id. */
 export interface PublicUser {

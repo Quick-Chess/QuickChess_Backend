@@ -40,9 +40,11 @@
  * server memory (rematch window over, rematch started, cancelled, removed) the connection is
  * closed with GAME_ENDED, after the last 'game_state'.
  *
- * The session is followed while connected (GitHub issues #2, #131): when it ends (signed out:
- * at once; expired: within one heartbeat, about 10 seconds) the connection is closed with
- * TOKEN_EXPIRED. Signing out on one device leaves the other devices' connections open.
+ * The session is checked when the connection opens (GitHub issues #2, #131). While its game is
+ * waiting or in play only a sign-out closes it: "Log out" on that device, or a sign-in on another
+ * device (one device per account), at once, with TOKEN_EXPIRED and the reason "Signed out" or
+ * "Signed in on another device". A session that runs out during the game is read again when the
+ * game ends ("Session expired").
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)

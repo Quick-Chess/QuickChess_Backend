@@ -179,7 +179,31 @@ describe('sign-in', () => {
 
     const byEmail = await signInWithEmail('Dan@Example.com', 'password123');
     expect(byEmail.status).toBe(200);
-    expect(await count('sessions')).toBe(2); // one per sign-in
+    expect(await count('sessions')).toBe(1); // one device per account: the second replaced the first
+  });
+
+  it('one device per account: a sign-in ends the other sessions, announced as signed in elsewhere', async () => {
+    const ended: EndedSession[] = [];
+    const stop = onSessionEnded((session) => ended.push(session));
+    try {
+      const first = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+      const [old] = await database.query<{ id: string; user_id: string }>(
+        'select id, user_id from sessions',
+      );
+      const second = readSessionCookie(await signInWithEmail('dan@example.com', 'password123'))!;
+
+      expect(await count('sessions')).toBe(1);
+      expect(ended).toEqual([
+        { userId: old!.user_id, sessionId: old!.id, reason: 'signed_in_elsewhere' },
+      ]);
+      // The first device is told why (the cookie cache is bypassed by a fresh read).
+      const me = await request(app).get('/me').set('Cookie', first);
+      expect(me.status).toBe(401);
+      expect(me.body.error.code).toBe('SIGNED_IN_ELSEWHERE');
+      expect((await request(app).get('/me').set('Cookie', second)).status).toBe(200);
+    } finally {
+      stop();
+    }
   });
 
   it('a wrong password or an unknown user → 401, the same answer', async () => {
@@ -314,7 +338,7 @@ describe('switched-off routes', () => {
     expect(response.status).toBe(404);
     expect(response.body).not.toHaveProperty('token');
     expect((await signInWithUsername('dan-1', 'password123')).status).toBe(200);
-    expect(await count('sessions')).toBe(3);
+    expect(await count('sessions')).toBe(1); // one device per account
   });
 });
 
@@ -392,7 +416,7 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
     const accounts = await database.query<Record<string, unknown>>('select * from accounts');
     expect(accounts).toEqual([expect.objectContaining({ provider_id: 'credential' })]);
     expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/);
-    expect(await count('sessions')).toBe(2); // one per sign-in
+    expect(await count('sessions')).toBe(1); // the login replaced the sign-up's session (one device)
     expect(await count('refresh_tokens')).toBe(0); // the old login's table is no longer written
   });
 
@@ -547,7 +571,7 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
       await request(app).post('/auth/logout').set('Cookie', cookie).expect(204);
 
       expect(await count('sessions')).toBe(0);
-      expect(ended).toEqual([{ userId: row!.user_id, sessionId: row!.id, expired: false }]);
+      expect(ended).toEqual([{ userId: row!.user_id, sessionId: row!.id, reason: 'signed_out' }]);
     } finally {
       stop();
     }
@@ -564,7 +588,7 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
       await request(app).get('/me').set('Cookie', cookie).expect(401);
 
       expect(await count('sessions')).toBe(0);
-      expect(ended).toEqual([expect.objectContaining({ expired: true })]);
+      expect(ended).toEqual([expect.objectContaining({ reason: 'expired' })]);
     } finally {
       stop();
     }

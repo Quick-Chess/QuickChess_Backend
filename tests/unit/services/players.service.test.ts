@@ -7,7 +7,14 @@ import {
   getPlayerLogFields,
   NOT_SIGNED_IN,
   readPlayerSession,
+  readSessionToken,
+  SIGNED_IN_ELSEWHERE,
+  whyNotSignedIn,
 } from '../../../src/services/players.service.js';
+import {
+  clearSessionEndRecords,
+  rememberReplacedSession,
+} from '../../../src/services/session-events.js';
 import { createTestPlayer } from '../../support/players.js';
 import { clearUsers, storedSessions, testAuth } from '../../support/test-auth.js';
 
@@ -106,5 +113,35 @@ describe('NOT_SIGNED_IN and getPlayerLogFields', () => {
       userId: 'u1',
       username: 'alice',
     });
+  });
+});
+
+describe('readSessionToken', () => {
+  it('the token of the signed session cookie, among other cookies', () => {
+    expect(readSessionToken('a=1; qc.session_token=tok123.sig%3D%3D; b=2')).toBe('tok123');
+  });
+
+  it('none: no cookie, another cookie, no signature, broken encoding', () => {
+    expect(readSessionToken(undefined)).toBeUndefined();
+    expect(readSessionToken('qc.session_data=x.y')).toBeUndefined();
+    expect(readSessionToken('qc.session_token=unsigned')).toBeUndefined();
+    expect(readSessionToken('qc.session_token=%E0%A4%A.sig')).toBeUndefined();
+  });
+});
+
+describe('whyNotSignedIn', () => {
+  beforeEach(() => {
+    clearSessionEndRecords();
+  });
+
+  it('SIGNED_IN_ELSEWHERE for a session a sign-in on another device replaced', () => {
+    rememberReplacedSession('tok123', new Date(Date.now() + DAY_MS));
+
+    expect(whyNotSignedIn({ cookie: 'qc.session_token=tok123.sig' })).toBe(SIGNED_IN_ELSEWHERE);
+  });
+
+  it('NOT_SIGNED_IN otherwise', () => {
+    expect(whyNotSignedIn({})).toBe(NOT_SIGNED_IN);
+    expect(whyNotSignedIn({ cookie: 'qc.session_token=other.sig' })).toBe(NOT_SIGNED_IN);
   });
 });

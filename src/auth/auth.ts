@@ -12,6 +12,8 @@
  *                                                 reserved names at sign-up (auth.validators.ts)
  *   the session                                   the httpOnly cookie qc.session_token: 7 days,
  *                                                 renewed by use (see SESSION below)
+ *   one device per account                        signing in (or up) ends the user's other
+ *                                                 sessions (the session hooks below)
  *
  * Every setting is passed in explicitly: better-auth would otherwise read BETTER_AUTH_* from
  * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
@@ -26,7 +28,12 @@ import { getDb, type Database } from '../db/client.js';
 import { accounts, sessions, users, verifications } from '../db/schema/index.js';
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
 import { logger } from '../lib/logger/index.js';
-import { emitSessionEnded } from '../services/session-events.js';
+import {
+  announceSessionEnd,
+  emitSessionEnded,
+  rememberReplacedSession,
+  takeSessionEndReason,
+} from '../services/session-events.js';
 import {
   fitsPasswordLimit,
   hasUsernameFormat,
@@ -116,7 +123,9 @@ export function createDrizzleAuthDatabase(db: Database): AuthDatabase {
 }
 
 export function createAuth(database: AuthDatabase) {
-  return betterAuth({
+  // The instance itself, for the session hook when better-auth gives it no request context.
+  const self: { auth?: { $context: Promise<{ internalAdapter: SessionStore }> } } = {};
+  const auth = betterAuth({
     appName: 'QuickChess',
     baseURL: env.BETTER_AUTH_URL,
     basePath: '/api/auth',
@@ -153,19 +162,42 @@ export function createAuth(database: AuthDatabase) {
     },
     session: SESSION,
 
-    // A session that ends (sign-out now; later "log out everywhere", a password change, a ban)
-    // closes its WebSocket connections at once (services/session-events.ts → ws-server.ts).
-    // better-auth runs this for every deleted session row, one by one also when it deletes
-    // several at once.
+    // The session rules (services/session-events.ts):
+    // - a new session (sign-in, sign-up) ends the user's other sessions: one device per account.
+    //   Their game connections close with "Signed in on another device"; the new device opens
+    //   the running game and plays on.
+    // - every ended session is announced with why it ended, and the WebSocket layer closes its
+    //   connections (ws-server.ts). better-auth runs the delete hook for every deleted row, one
+    //   by one also when it deletes several at once.
     databaseHooks: {
       session: {
+        create: {
+          after: async (session, context) => {
+            const store =
+              context?.context.internalAdapter ?? (await self.auth?.$context)?.internalAdapter;
+            if (!store) return;
+            const others = (await store.listSessions(session.userId)).filter(
+              (other) => other.token !== session.token,
+            );
+            for (const other of others) {
+              announceSessionEnd(other.token, 'signed_in_elsewhere');
+              rememberReplacedSession(other.token, other.expiresAt);
+              await store.deleteSession(other.token);
+            }
+            if (others.length > 0) {
+              authLogger.info('signed in on another device: other sessions ended', {
+                userId: session.userId,
+                ended: others.length,
+              });
+            }
+          },
+        },
         delete: {
           after: async (session) => {
             emitSessionEnded({
               userId: session.userId,
               sessionId: session.id,
-              // better-auth also deletes a session it finds expired when reading it.
-              expired: session.expiresAt.getTime() <= Date.now(),
+              reason: takeSessionEndReason(session.token, session.expiresAt),
             });
           },
         },
@@ -199,6 +231,15 @@ export function createAuth(database: AuthDatabase) {
     hooks: {
       // Runs before every better-auth route, before the plugins' own checks.
       before: createAuthMiddleware(async (ctx) => {
+        // Sign-out: the session it is about to delete ended because its device logged out.
+        if (ctx.path === '/sign-out') {
+          const token = await ctx.getSignedCookie(
+            ctx.context.authCookies.sessionToken.name,
+            ctx.context.secret,
+          );
+          if (token) announceSessionEnd(token, 'signed_out');
+          return;
+        }
         if (!PATHS_WITH_PASSWORD.has(ctx.path)) return;
         const body: Record<string, unknown> = ctx.body ?? {};
 
@@ -271,6 +312,14 @@ export function createAuth(database: AuthDatabase) {
       },
     },
   });
+  self.auth = auth;
+  return auth;
+}
+
+/** The part of better-auth's internal adapter the session hook uses. */
+interface SessionStore {
+  listSessions(userId: string): Promise<{ token: string; expiresAt: Date }[]>;
+  deleteSession(token: string): Promise<void>;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

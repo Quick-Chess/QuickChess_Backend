@@ -237,10 +237,16 @@ be reached, the connection closes with `1011` and the page tries again). A WebSo
 renews the session: a socket can't deliver the renewed cookie. The session is followed while the
 connection stays open (GitHub issue #2):
 
-- **Signed out on this device** (`POST /auth/logout`, or better-auth's `sign-out`): the session
-  is deleted, and better-auth's session hook closes that session's connections at once with
-  `4409` (reason `Signed out`). The user's other devices have their own sessions and stay
-  connected. (Later "log out everywhere", a password change or a ban end sessions the same way.)
+- **Signed out** (`POST /auth/logout`, or better-auth's `sign-out`): the session is deleted,
+  and better-auth's session hook closes its connections at once with `4409` (reason
+  `Signed out`).
+- **Signed in on another device** (one device per account, PR #163): a sign-in or sign-up ends
+  the account's other sessions, and their connections close at once with `4409` (reason
+  `Signed in on another device`), also mid-game. The page shows that and its sign-in; the new
+  device opens the running game and plays on. If the old device reconnects, it gets the same
+  close (not `4401`). Any other ended session (later a ban) closes with `Session ended`.
+- **Only those end a connection whose game is waiting or in play:** after it opens, the session
+  is not checked again until the game ends.
 - **Expired:** when the session's end time passes, the heartbeat (every 10 seconds) reads the
   session again. Use renews it (the page's HTTP calls do), so it is usually still good: the
   connection simply continues. If it really ended, the connection closes with `4409` (reason

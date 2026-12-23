@@ -1033,14 +1033,9 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
   }
 
   /** A player signed in on two devices (two sessions), and a game of theirs. */
-  async function signInTwice() {
-    const player = await createTestPlayer();
-    const second = await createSessionFor(player.playerId);
-    return {
-      player,
-      devices: [player.cookie, second.cookie] as const,
-      gameId: await createGame(player, 'white'),
-    };
+  /** A player in a game, and their sign-in on another device (which ends the first session). */
+  async function signInElsewhere(player: TestPlayer) {
+    return (await createSessionFor(player.playerId)).cookie;
   }
 
   it('messages are handled after the end time too: only the heartbeat checks the session', async () => {
@@ -1207,28 +1202,71 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     }
   });
 
-  it("sign-out closes that session's connections with 4409 at once; other devices and players stay", async () => {
-    const { devices, gameId } = await signInTwice();
-    const [device1, device2] = devices;
-    const device1Tabs = [await connect(gameId, device1), await connect(gameId, device1)];
-    const device2Tab = await connect(gameId, device2);
-    for (const tab of [...device1Tabs, device2Tab]) {
+  it("sign-out closes that session's connections with 4409 at once; other players stay", async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const tabs = [await connect(gameId, alice.cookie), await connect(gameId, alice.cookie)];
+    for (const tab of tabs) {
       expect((await tab.next()).type).toBe('authenticated');
       expect((await tab.next()).type).toBe('game_state');
     }
     const { client: bob } = await connectToOwnGame();
 
     const start = Date.now();
-    await request(server).post('/auth/logout').set('Cookie', device1).expect(204);
+    await request(server).post('/auth/logout').set('Cookie', alice.cookie).expect(204);
 
-    for (const tab of device1Tabs) {
+    for (const tab of tabs) {
       expect(await tab.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
     }
     expect(Date.now() - start).toBeLessThan(1_000);
-    expect(device2Tab.ws.readyState).toBe(WebSocket.OPEN);
-    device2Tab.send(junk);
-    expect(await device2Tab.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
     expect(bob.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('a sign-in on another device closes the old one mid-game; the new device plays on', async () => {
+    const { gameId, white: oldDevice, black, alice } = await playingPair();
+    oldDevice.send({ type: 'move', from: 'e2', to: 'e4' });
+    expect(await oldDevice.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
+    expect(await black.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
+
+    const newCookie = await signInElsewhere(alice);
+
+    expect(await oldDevice.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Signed in on another device',
+    });
+    // One session left: the new device's.
+    expect(storedSessions().filter((row) => row.userId === alice.playerId)).toHaveLength(1);
+    expect(black.ws.readyState).toBe(WebSocket.OPEN);
+
+    // The new device opens the running game and plays on.
+    const newDevice = await enterGame({ ...alice, cookie: newCookie }, gameId);
+    black.send({ type: 'move', from: 'e7', to: 'e5' });
+    await readUntil(
+      newDevice,
+      (m) =>
+        m.type === 'game_state' &&
+        (m as unknown as { game: { turn: string } }).game.turn === 'white',
+    );
+    newDevice.send({ type: 'move', from: 'g1', to: 'f3' });
+    await readUntil(
+      newDevice,
+      (m) =>
+        m.type === 'game_state' &&
+        (m as unknown as { game: { turn: string } }).game.turn === 'black',
+    );
+  });
+
+  it('the old device reconnecting after a sign-in elsewhere → closed with "Signed in on another device"', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    await signInElsewhere(alice);
+
+    const again = await connect(gameId, alice.cookie);
+
+    expect(await again.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Signed in on another device',
+    });
   });
 
   it("better-auth's own sign-out closes them the same way", async () => {
@@ -1239,28 +1277,32 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     expect(await client.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
   });
 
-  it("deleting all of a user's sessions at once closes every device's connections", async () => {
-    // e.g. a future "sign out everywhere": better-auth runs the hook for each deleted session.
-    const { player, devices, gameId } = await signInTwice();
-    const tabs = [await connect(gameId, devices[0]), await connect(gameId, devices[1])];
+  it("deleting all of a user's sessions at once (sign out everywhere) closes every connection", async () => {
+    // better-auth runs the hook for each deleted session.
+    const player = await createTestPlayer();
+    const gameId = await createGame(player, 'white');
+    const tabs = [await connect(gameId, player.cookie), await connect(gameId, player.cookie)];
     for (const tab of tabs) expect((await tab.next()).type).toBe('authenticated');
     const context = await testAuth.$context;
 
     await context.internalAdapter.deleteUserSessions(player.playerId);
 
-    for (const tab of tabs) expect((await tab.closed).code).toBe(CLOSE_CODES.TOKEN_EXPIRED);
+    for (const tab of tabs) {
+      expect(await tab.closed).toEqual({
+        code: CLOSE_CODES.TOKEN_EXPIRED,
+        reason: 'Session ended',
+      });
+    }
   });
 
-  it('after sign-out: that device reconnects → 4401; the other device connects as before', async () => {
-    const { devices, gameId } = await signInTwice();
-    const [device1, device2] = devices;
+  it('after sign-out: that device reconnects → 4401', async () => {
+    const player = await createTestPlayer();
+    const gameId = await createGame(player, 'white');
 
-    await request(server).post('/auth/logout').set('Cookie', device1).expect(204);
+    await request(server).post('/auth/logout').set('Cookie', player.cookie).expect(204);
 
-    const again = await connect(gameId, device1);
+    const again = await connect(gameId, player.cookie);
     expect(await again.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
-    const other = await connect(gameId, device2);
-    expect((await other.next()).type).toBe('authenticated');
   });
 
   it('sign-out without a session cookie closes nobody', async () => {

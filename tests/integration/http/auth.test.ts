@@ -152,11 +152,21 @@ describe('POST /auth/login (temporary wrapper)', () => {
     expect(sessionCookie(res)).toContain('qc.session_token=');
   });
 
-  it('each login is its own session (one per device)', async () => {
-    await login({ login: 'alice_1', password: alice.password });
-    await login({ login: 'alice@example.com', password: alice.password });
+  it('one device per account: each login ends the earlier session, which is then told why', async () => {
+    const first = await login({ login: 'alice_1', password: alice.password });
+    const second = await login({ login: 'alice@example.com', password: alice.password });
 
-    expect(storedSessions()).toHaveLength(3); // sign-up + two logins
+    expect(storedSessions()).toHaveLength(1); // the sign-up's and the first login's are gone
+    // The first device (its session cookie; its 5-minute cache cookie aside, see auth.ts SESSION).
+    const old = await request(app)
+      .get('/me')
+      .set('Cookie', tokenOnly(sessionCookie(first)));
+    expect(old.status).toBe(401);
+    expect(old.body.error).toMatchObject({
+      code: 'SIGNED_IN_ELSEWHERE',
+      message: 'Signed in on another device',
+    });
+    expect((await request(app).get('/me').set('Cookie', sessionCookie(second))).status).toBe(200);
   });
 
   it('wrong password, unknown username and unknown email get the same 401', async () => {
@@ -254,12 +264,9 @@ describe('POST /auth/refresh (temporary wrapper)', () => {
 });
 
 describe('POST /auth/logout (temporary wrapper)', () => {
-  it("ends this device's session and removes its cookies; another device stays signed in", async () => {
+  it("ends the account's session (its only one: one device per account) and removes its cookies", async () => {
     const device1 = await createTestPlayer('alice');
-    // The second device: another session of the same user.
-    const context = await testAuth.$context;
-    const second = await context.internalAdapter.createSession(device1.playerId);
-    expect(storedSessions()).toHaveLength(2);
+    expect(storedSessions()).toHaveLength(1);
 
     const res = await request(app).post('/auth/logout').set('Cookie', device1.cookie);
 
@@ -270,7 +277,7 @@ describe('POST /auth/logout (temporary wrapper)', () => {
         expect.stringMatching(/^qc\.session_data=/),
       ]),
     );
-    expect(storedSessions().map((session) => session.id)).toEqual([second.id]);
+    expect(storedSessions()).toEqual([]);
     const after = await request(app).get('/me').set('Cookie', device1.cookie);
     expect(after.status).toBe(401);
     expect(after.body.error.code).toBe('MISSING_TOKEN');
