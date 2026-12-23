@@ -117,27 +117,62 @@ describe('sign-up', () => {
       expect(response.body).toEqual({
         code: 'VALIDATION_ERROR',
         message: 'This username is reserved',
+        details: [{ path: 'username', message: 'This username is reserved' }],
       });
       expect(await count('users')).toBe(0);
     },
   );
 
   it('the /auth/signup rules apply: an email as username, a short password, a bad email', async () => {
-    const cases: [object, string][] = [
-      [{ ...dan, username: 'dan@x.com' }, 'Username cannot be an email address'],
-      [{ ...dan, password: 'short' }, 'Password must be at least 8 characters'],
-      [{ ...dan, email: 'dan@1' }, 'Must be a valid email'],
+    const cases: [object, string, string][] = [
+      [{ ...dan, username: 'dan@x.com' }, 'username', 'Username cannot be an email address'],
+      [{ ...dan, password: 'short' }, 'password', 'Password must be at least 8 characters'],
+      [{ ...dan, email: 'dan@1' }, 'email', 'Must be a valid email'],
       [
         { ...dan, username: 'dan k' },
+        'username',
         'Username may contain letters, numbers and special characters, but no spaces',
       ],
     ];
-    for (const [body, message] of cases) {
+    for (const [body, path, message] of cases) {
       const response = await signUp(body);
       expect(response.status).toBe(400);
-      expect(response.body).toEqual({ code: 'VALIDATION_ERROR', message });
+      // details: the field, so the sign-up page shows the message under it (GitHub issue #172).
+      expect(response.body).toEqual({
+        code: 'VALIDATION_ERROR',
+        message,
+        details: [{ path, message }],
+      });
     }
     expect(await count('users')).toBe(0);
+  });
+
+  it('several problems → one detail per field; the message is the first one (GitHub issue #172)', async () => {
+    const response = await signUp({ username: 'admin', email: 'dan@1', password: 'short' });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'This username is reserved',
+      details: [
+        { path: 'username', message: 'This username is reserved' },
+        { path: 'email', message: 'Must be a valid email' },
+        { path: 'password', message: 'Password must be at least 8 characters' },
+      ],
+    });
+    expect(await count('users')).toBe(0);
+  });
+
+  it('a missing body → a VALIDATION_ERROR on each required field', async () => {
+    const response = await signUp({});
+
+    expect(response.status).toBe(400);
+    expect(response.body.code).toBe('VALIDATION_ERROR');
+    expect(response.body.details.map((issue: { path: string }) => issue.path)).toEqual([
+      'username',
+      'email',
+      'password',
+    ]);
   });
 
   it('displayUsername is always the username and no image is stored, whatever is sent', async () => {

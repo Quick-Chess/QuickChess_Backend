@@ -342,7 +342,12 @@ describe('/api/auth (better-auth): no session token or ids in the answers', () =
       .send({ ...bob, username: 'admin' });
 
     expect(res.status).toBe(400);
-    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(res.body).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: 'This username is reserved',
+      // The field, as /auth/signup gives it (GitHub issue #172).
+      details: [{ path: 'username', message: 'This username is reserved' }],
+    });
     expect(authStore.user).toHaveLength(0);
   });
 
