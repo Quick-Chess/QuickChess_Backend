@@ -301,6 +301,9 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
   });
 
   it('a move that loses the race with the bot’s clock is not played, and is no failure', async () => {
+    // The answer comes after the bot's 10 ms are gone (in time trouble there is no pace wait).
+    engine = new FakeEngine({ delayMs: 50 });
+    useEngine(engine);
     const player = newPlayer();
     const game = createBotGame(player, 'white', LEVEL_1, null);
     makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
