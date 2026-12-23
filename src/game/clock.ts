@@ -20,12 +20,15 @@ import type {
 import { buildBotView } from './bot.js';
 
 /**
- * Takebacks (or hints, #142) were used: the game is "Assisted", saved and replayable but not
- * counted in the stats. One rule for the game view, the saved game and the stats (#94).
+ * Takebacks (#94) or hints (#142) were used: the game is "Assisted", saved and replayable but
+ * not counted in the stats. One rule for the game view, the saved game and the stats.
  */
-export function isAssisted(game: Pick<Game, 'takebacks'>): boolean {
-  return game.takebacks > 0;
+export function isAssisted(game: Pick<Game, 'takebacks' | 'hintsUsed'>): boolean {
+  return game.takebacks > 0 || game.hintsUsed > 0;
 }
+
+/** Hints per bot game (#142). Using any marks the game Assisted. */
+export const HINTS_PER_GAME = 3;
 
 export function getOppositeColor(color: Color): Color {
   return color === 'white' ? 'black' : 'white';
@@ -123,6 +126,8 @@ export function buildGameView(game: Game, now: number): GameView {
     rematchOf: game.rematchOf,
     bot: buildBotView(game.bot),
     takebacks: game.takebacks,
+    hintsUsed: game.hintsUsed,
+    hintsLeft: game.bot ? Math.max(0, HINTS_PER_GAME - game.hintsUsed) : null,
     assisted: isAssisted(game),
     createdAt: game.createdAt,
     startedAt: game.startedAt,

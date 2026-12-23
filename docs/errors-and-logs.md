@@ -90,7 +90,15 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
 `NO_REMATCH_OFFER` and `NOT_ALLOWED_IN_BOT_GAME` (409: a rematch message in a game against the
 computer, #61), and for takebacks (#94): `NOT_A_BOT_GAME` (409, a game between people),
 `TAKEBACK_NOT_AVAILABLE` (409, no move of the player's to take back) and `TAKEBACK_TOO_SOON` (429,
-one a second). See [WebSocket](websocket.md) for those and the close codes.
+one a second), and for hints (#142): `HINT_LIMIT_REACHED` (409, all 3 used) and
+`HINT_NOT_AVAILABLE` (409, with `details: { retryable }`: not the player's move, one already
+searching, the position changed, or the engine was busy, failed or is off). A WebSocket `error`
+carries `details` when the error has them. See [WebSocket](websocket.md) for those and the close
+codes.
+
+Hint logs (`service: bot-hints`, #142): `hint served` (info: `gameId`, `ply`, `hintsUsed`,
+`searchMs`, `waitedMs`), `hint dropped: the game moved on` (info) and `hint failed` (warn:
+`code`, `message`). `getHintCounts()` (requested, served, dropped, failed) is for monitoring (#95).
 
 A connection whose session ends closes with `4409` (`TOKEN_EXPIRED` in `protocol.ts`) and an
 `info` log: `websocket closed: signed out` at once on sign-out, `websocket closed: signed in on

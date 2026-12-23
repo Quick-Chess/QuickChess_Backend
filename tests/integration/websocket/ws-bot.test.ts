@@ -2,7 +2,8 @@
  * A bot game over a real WebSocket (GitHub issue #60): the player connects, plays, and receives
  * the bot's moves as ordinary game_state messages, until the bot mates them (the scenario of the
  * end-to-end test in QuickChess_E2E#14, with BOT_FAKE_LINE's script). And the bot-game rules
- * (#61) as a browser sees them: a draw answer as a normal game_state, no rematch messages.
+ * (#61) as a browser sees them: a draw answer as a normal game_state, no rematch messages. And
+ * hints (#142): request_hint → the new count in game_state, then 'hint' to that connection only.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { once } from 'node:events';
@@ -16,10 +17,17 @@ import {
   resolveBotStrength,
   setEngine,
 } from '../../../src/engine/index.js';
+import { EngineBusyError, type Engine } from '../../../src/engine/types.js';
+import { startBotHints } from '../../../src/services/bot-hints.service.js';
 import { startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import { clearGames, createBotGame } from '../../../src/services/games.service.js';
+import {
+  clearGames,
+  createBotGame,
+  createGame,
+  joinGame,
+} from '../../../src/services/games.service.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
   attachWebSocketServer,
@@ -44,6 +52,7 @@ let server: Server;
 let wsServer: WebSocketServerHandle;
 let baseUrl: string;
 let stopBotPlayer: () => void;
+let stopBotHints: () => void;
 const clients: WebSocket[] = [];
 
 beforeAll(async () => {
@@ -66,9 +75,11 @@ beforeEach(() => {
   clearUsers();
   setEngine(new FakeEngine(fakeLineScript(['e7e5', 'd8h4'])));
   stopBotPlayer = startBotPlayer();
+  stopBotHints = startBotHints();
 });
 
 afterEach(() => {
+  stopBotHints();
   stopBotPlayer();
   setEngine(undefined);
   setBotGamesEnabled(undefined);
@@ -287,5 +298,138 @@ describe('a bot game over the WebSocket', () => {
       losses: 1,
       draws: 0,
     });
+  });
+});
+
+describe('hints over the WebSocket (#142)', () => {
+  const level1 = () =>
+    resolveBotStrength({ level: 1 }, { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 });
+  const isError = (code: string) => (m: Message) => m.type === 'error' && m.code === code;
+
+  /** Alice (White) in a bot game, connected, on her first move. */
+  async function botGame() {
+    const alice = await createTestPlayer();
+    const { gameId } = createBotGame(alice, 'white', level1(), null);
+    const client = await connect(gameId, alice.cookie);
+    await client.waitFor((m) => m.type === 'game_state');
+    return { alice, gameId, client };
+  }
+
+  it("request_hint: the new count in game_state, then 'hint' to that connection only", async () => {
+    const { alice, gameId, client } = await botGame();
+    const otherTab = await connect(gameId, alice.cookie); // the same player in a second tab
+    await otherTab.waitFor((m) => m.type === 'game_state');
+
+    client.send({ type: 'request_hint' });
+
+    const hint = await client.waitFor((m) => m.type === 'hint');
+    expect(hint).toEqual({
+      type: 'hint',
+      from: expect.stringMatching(/^[a-h][1-8]$/),
+      to: expect.stringMatching(/^[a-h][1-8]$/),
+      hintsLeft: 2,
+    });
+    // The count reached every tab, and came before the hint.
+    const counted = (m: Message) =>
+      m.type === 'game_state' && (m.game as { hintsUsed: number }).hintsUsed === 1;
+    const state = await client.waitFor(counted);
+    expect(client.received.indexOf(state)).toBeLessThan(client.received.indexOf(hint));
+    expect(state.game).toMatchObject({ hintsUsed: 1, hintsLeft: 2, assisted: true });
+    await otherTab.waitFor(counted);
+    expect(otherTab.received.some((m) => m.type === 'hint')).toBe(false);
+
+    // The hint is a legal move: play it, the game goes on.
+    client.send({ type: 'move', from: hint.from, to: hint.to });
+    await client.waitFor(stateWith((game) => game.moves.length === 2));
+  });
+
+  it('3 hints, then HINT_LIMIT_REACHED', async () => {
+    const { client } = await botGame();
+    const hintsLeft: unknown[] = [];
+    for (let i = 0; i < 3; i++) {
+      const mark = client.received.length;
+      client.send({ type: 'request_hint' });
+      const hint = await client.waitFor(
+        (m) => client.received.indexOf(m) >= mark && m.type === 'hint',
+      );
+      hintsLeft.push(hint.hintsLeft);
+    }
+    expect(hintsLeft).toEqual([2, 1, 0]);
+
+    client.send({ type: 'request_hint' });
+    expect(await client.waitFor(isError('HINT_LIMIT_REACHED'))).toMatchObject({
+      message: 'You have used all 3 hints in this game',
+    });
+  });
+
+  it("on the bot's move: HINT_NOT_AVAILABLE, not retryable", async () => {
+    setEngine(new FakeEngine({ delayMs: 1_000 })); // the bot thinks a while
+    const { client } = await botGame();
+    client.send({ type: 'move', from: 'e2', to: 'e4' });
+    await client.waitFor(stateWith((game) => game.turn === 'black'));
+
+    client.send({ type: 'request_hint' });
+
+    expect(await client.waitFor(isError('HINT_NOT_AVAILABLE'))).toMatchObject({
+      details: { retryable: false },
+    });
+  });
+
+  it('in a game between people: NOT_A_BOT_GAME', async () => {
+    const alice = await createTestPlayer();
+    const bob = await createTestPlayer();
+    const game = createGame(alice, 'white');
+    joinGame(game.gameId, bob);
+    const client = await connect(game.gameId, alice.cookie);
+    const first = await client.waitFor((m) => m.type === 'game_state');
+    expect(first.game).toMatchObject({ hintsUsed: 0, hintsLeft: null });
+
+    client.send({ type: 'request_hint' });
+
+    expect(await client.waitFor(isError('NOT_A_BOT_GAME'))).toBeDefined();
+  });
+
+  it('a takeback while the hint is searching: the hint is dropped and not counted', async () => {
+    const { client } = await botGame();
+    client.send({ type: 'move', from: 'a2', to: 'a3' });
+    await client.waitFor(stateWith((game) => game.moves.length === 2));
+    setEngine(new FakeEngine({ delayMs: 2_000 })); // the hint takes a while
+
+    client.send({ type: 'request_hint' });
+    await new Promise((resolve) => setTimeout(resolve, 50)); // searching now
+    client.send({ type: 'takeback' });
+
+    expect(await client.waitFor(isError('HINT_NOT_AVAILABLE'))).toMatchObject({
+      details: { retryable: true },
+    });
+    const takenBack = await client.waitFor(
+      (m) => m.type === 'game_state' && (m.game as { takebacks: number }).takebacks === 1,
+    );
+    expect(takenBack.game).toMatchObject({ hintsUsed: 0, hintsLeft: 3 });
+    expect(client.received.some((m) => m.type === 'hint')).toBe(false);
+  });
+
+  it('a full engine queue: HINT_NOT_AVAILABLE (retryable), and no hint is used', async () => {
+    const { client } = await botGame();
+    const busy: Engine = {
+      ...new FakeEngine(),
+      bestMove: () => Promise.reject(new EngineBusyError()),
+      evaluate: () => Promise.reject(new EngineBusyError()),
+      status: () => ({ state: 'ready', kind: 'fake', size: 1, busy: 1, queued: 0 }) as never,
+      warmUp: () => Promise.resolve({ name: 'busy' }),
+      stop: () => Promise.resolve(),
+    };
+    setEngine(busy);
+
+    client.send({ type: 'request_hint' });
+
+    expect(await client.waitFor(isError('HINT_NOT_AVAILABLE'))).toMatchObject({
+      details: { retryable: true },
+    });
+    // A later state still says 3 left: send a move to get one.
+    setEngine(new FakeEngine());
+    client.send({ type: 'move', from: 'e2', to: 'e4' });
+    const next = await client.waitFor(stateWith((game) => game.moves.length >= 1));
+    expect(next.game).toMatchObject({ hintsUsed: 0, hintsLeft: 3, assisted: false });
   });
 });

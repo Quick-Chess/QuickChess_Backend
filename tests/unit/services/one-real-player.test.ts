@@ -109,6 +109,8 @@ describe('saving', () => {
       black,
       bot,
       takebacks: 0,
+      hintsUsed: 0,
+      hintPlies: [],
       timeControl: { initialMs: 600_000, incrementMs: 0 },
       clock: { whiteMs: 1, blackMs: 1, running: null },
       fen: '4k3/8/8/8/8/8/8/4K3 w - - 0 1',

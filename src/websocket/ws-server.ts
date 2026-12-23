@@ -53,6 +53,7 @@ import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameUpdated, onGameRemoved, onGameUpdated } from '../services/game-events.js';
 import * as gamesService from '../services/games.service.js';
+import { requestHint } from '../services/bot-hints.service.js';
 import {
   NOT_SIGNED_IN,
   SIGNED_IN_ELSEWHERE,
@@ -359,24 +360,51 @@ export function attachWebSocketServer(
       return;
     }
 
+    if (message.data.type === 'request_hint') {
+      void answerHint(connection, player);
+      return;
+    }
     try {
       runGameAction(player.playerId, connection.gameId, message.data);
     } catch (error) {
-      if (error instanceof AppError && error.isOperational) {
-        send(connection, { type: 'error', code: error.code, message: error.message });
-      } else {
-        logger.error('unhandled websocket error', {
-          ...getConnectionLogFields(connection),
-          err: error,
-          type: message.data.type,
-        });
-        send(connection, {
-          type: 'error',
-          code: 'INTERNAL_ERROR',
-          message: 'Internal server error',
-        });
+      sendActionError(connection, error, message.data.type);
+    }
+  }
+
+  /**
+   * A hint (bot games, #142) is searched by the engine, so it is answered later: 'hint' to this
+   * connection only (the new count reached both players in 'game_state' just before), or an
+   * 'error' (HINT_LIMIT_REACHED, HINT_NOT_AVAILABLE with details.retryable, …).
+   */
+  async function answerHint(connection: Connection, player: Player): Promise<void> {
+    try {
+      const hint = await requestHint(connection.gameId, player.playerId);
+      if (connection.socket.readyState === WebSocket.OPEN)
+        send(connection, { type: 'hint', ...hint });
+    } catch (error) {
+      if (connection.socket.readyState === WebSocket.OPEN) {
+        sendActionError(connection, error, 'request_hint');
       }
     }
+  }
+
+  /** A refused action as an 'error' for this connection; a bug is logged and answered INTERNAL_ERROR. */
+  function sendActionError(connection: Connection, error: unknown, type: ClientMessage['type']) {
+    if (error instanceof AppError && error.isOperational) {
+      send(connection, {
+        type: 'error',
+        code: error.code,
+        message: error.message,
+        ...(error.details !== undefined && { details: error.details }),
+      });
+      return;
+    }
+    logger.error('unhandled websocket error', {
+      ...getConnectionLogFields(connection),
+      err: error,
+      type,
+    });
+    send(connection, { type: 'error', code: 'INTERNAL_ERROR', message: 'Internal server error' });
   }
 
   /**
@@ -592,6 +620,8 @@ export function attachWebSocketServer(
       case 'takeback':
         gamesService.takeback(gameId, playerId);
         return;
+      case 'request_hint':
+        return; // asynchronous: answerHint
     }
   }
 

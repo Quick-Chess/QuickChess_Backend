@@ -25,6 +25,9 @@
  *   { type: 'takeback' }             bot games only (#94): on your turn, take back the bot's last
  *                                    move and yours before it; while the bot thinks, take back
  *                                    your last move. Clocks aren't restored.
+ *   { type: 'request_hint' }         bot games only (#142): on your turn, the engine's best move
+ *                                    for you, answered with 'hint' to this connection. 3 per
+ *                                    game; any use marks the game Assisted (not counted).
  *
  * Leaving the game page during an active game (closing it, switching to another tab or app)
  * closes the connection; being away for 1 minute loses (see DISCONNECT_TIMEOUT_MS). Before
@@ -36,6 +39,9 @@
  *                                              is the time left at the moment of sending
  *   { type: 'opponent_presence', connected }   whether the opponent has the game open; sent when
  *                                              you connect and whenever it changes
+ *   { type: 'hint', from, to, promotion?, hintsLeft }
+ *                                              your hint (#142), after the 'game_state' with
+ *                                              the new count; only to the connection that asked
  *   { type: 'error', code, message, details? } something you sent was refused
  *
  * A connection that can't be used closes with a code from CLOSE_CODES instead of an 'error'
@@ -54,7 +60,7 @@
  * and open connections per player (one more → closed with 4429).
  */
 import { z } from 'zod';
-import type { Color, GameView, PlayerView } from '../game/types.js';
+import type { Color, GameView, PlayerView, PromotionPiece } from '../game/types.js';
 
 /** A square name: file a–h, rank 1–8, e.g. "e4". */
 const square = z.string().regex(/^[a-h][1-8]$/, 'Must be a square like "e4"');
@@ -74,6 +80,7 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('accept_rematch') }),
   z.object({ type: z.literal('decline_rematch') }),
   z.object({ type: z.literal('takeback') }),
+  z.object({ type: z.literal('request_hint') }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessage>;
@@ -82,6 +89,7 @@ export type ServerMessage =
   | { type: 'authenticated'; player: PlayerView }
   | { type: 'game_state'; game: GameView; yourColor: Color }
   | { type: 'opponent_presence'; connected: boolean }
+  | { type: 'hint'; from: string; to: string; promotion?: PromotionPiece; hintsLeft: number }
   | { type: 'error'; code: string; message: string; details?: unknown };
 
 /**

@@ -100,8 +100,8 @@ export function saveFinishedGame(game: Game): void {
     engineVersion: bot?.engine ?? null,
     botCharacterId: null, // characters arrive with #141
     takebackCount: game.takebacks,
-    hintsUsed: 0, // hints arrive with #142
-    hintPlies: [],
+    hintsUsed: game.hintsUsed,
+    hintPlies: [...game.hintPlies],
     assisted: isAssisted(game),
     createdAt: game.createdAt,
     startedAt,
@@ -202,6 +202,7 @@ export async function getPastGame(player: Player, gameId: string): Promise<PastG
     takebacks: row.takebackCount,
     assisted: row.assisted,
     hintsUsed: row.hintsUsed,
+    hintPlies: row.hintPlies,
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     endedAt: row.endedAt,

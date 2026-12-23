@@ -53,6 +53,7 @@ describe('parseEnv', () => {
       BOT_ENGINE_HASH_MB: 16,
       BOT_QUEUE_TIMEOUT_MS: 3000,
       BOT_MAX_MOVETIME_MS: 1500,
+      BOT_HINT_MOVETIME_MS: 300,
       BOT_GAMES_ENABLED: false,
       MAX_BOT_GAMES: 3,
       BOT_ABANDON_TIMEOUT_MS: 300_000,
@@ -150,6 +151,7 @@ describe('parseEnv', () => {
         BOT_ENGINE_HASH_MB: '64',
         BOT_QUEUE_TIMEOUT_MS: '5000',
         BOT_MAX_MOVETIME_MS: '2000',
+        BOT_HINT_MOVETIME_MS: '500',
       });
       expect(env).toMatchObject({
         STOCKFISH_PATH: '/usr/local/bin/stockfish',
@@ -157,6 +159,7 @@ describe('parseEnv', () => {
         BOT_ENGINE_HASH_MB: 64,
         BOT_QUEUE_TIMEOUT_MS: 5000,
         BOT_MAX_MOVETIME_MS: 2000,
+        BOT_HINT_MOVETIME_MS: 500,
       });
     });
 
@@ -169,6 +172,8 @@ describe('parseEnv', () => {
       ['BOT_QUEUE_TIMEOUT_MS', '99'],
       ['BOT_MAX_MOVETIME_MS', '20000'],
       ['BOT_MAX_MOVETIME_MS', 'fast'],
+      ['BOT_HINT_MOVETIME_MS', '10'],
+      ['BOT_HINT_MOVETIME_MS', '6000'],
       ['BOT_ABANDON_TIMEOUT_MS', '999'],
       ['BOT_GAMES_ENABLED', 'yes'],
       ['MAX_BOT_GAMES', '0'],
