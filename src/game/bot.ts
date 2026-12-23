@@ -51,6 +51,24 @@ export function botMoveToken(game: Pick<Game, 'moves' | 'takebacks'>): string {
   return `${game.moves.length}:${game.takebacks}`;
 }
 
+/**
+ * A game needs one real player (GitHub issue #166): never computer against computer.
+ *   - at most one seat is the computer (BOT_PLAYER_ID);
+ *   - with `bot` set, it is the seat `bot.color` names, and the other seat holds a real player;
+ *   - without `bot`, no seat is the computer (a game between two people; one seat may still be
+ *     empty while it waits).
+ * True by construction today; checked where games start and are saved, so a change that broke it
+ * fails loudly instead of playing and saving such a game.
+ */
+export function hasOneRealPlayer(game: Pick<Game, 'white' | 'black' | 'bot'>): boolean {
+  const whiteIsBot = isBotPlayerId(game.white?.playerId);
+  const blackIsBot = isBotPlayerId(game.black?.playerId);
+  if (!game.bot) return !whiteIsBot && !blackIsBot;
+  const human = game.bot.color === 'white' ? game.black : game.white;
+  const botSeatIsBot = game.bot.color === 'white' ? whiteIsBot : blackIsBot;
+  return botSeatIsBot && human !== null && !isBotPlayerId(human.playerId);
+}
+
 /** Is it the bot's turn in an active bot game? */
 export function isBotTurn(game: Game): boolean {
   return game.bot !== null && game.status === 'active' && game.turn === game.bot.color;

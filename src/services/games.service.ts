@@ -24,7 +24,7 @@ import {
   buildGameView,
   buildPlayerView,
 } from '../game/clock.js';
-import { botPlayer, buildBotView } from '../game/bot.js';
+import { botPlayer, buildBotView, hasOneRealPlayer, isBotPlayerId } from '../game/bot.js';
 import { generateGameId } from '../game/game-id.js';
 import type { BotStrength } from '../engine/strength.js';
 import {
@@ -47,6 +47,7 @@ import {
   BadRequestError,
   ConflictError,
   ForbiddenError,
+  InternalError,
   NotFoundError,
   ServiceUnavailableError,
   TooManyRequestsError,
@@ -91,6 +92,7 @@ function generateUniqueGameId(): string {
  * startRematch). The slot is free once the game leaves memory.
  */
 export function createGame(creator: Player, colorChoice: ColorChoice): Game {
+  requireRealPlayer(creator);
   requireLiveGameSlot();
   return addWaitingGame(creator, colorChoice);
 }
@@ -111,6 +113,7 @@ export function createBotGame(
   strength: BotStrength,
   engine: string | null,
 ): Game {
+  requireRealPlayer(player);
   requireBotGameSlot(player.playerId);
   const game = addWaitingGame(player, colorChoice);
   const botColor: Color = game.white ? 'black' : 'white';
@@ -293,6 +296,7 @@ export function joinGame(gameId: string, player: Player): Game {
   const now = Date.now();
   const game = getGame(gameId);
 
+  requireRealPlayer(player);
   if (getColorOf(game, player.playerId)) return game;
 
   if (game.status !== 'waiting') {
@@ -313,10 +317,32 @@ export function joinGame(gameId: string, player: Player): Game {
 }
 
 /**
+ * A game needs one real player (#166): the computer's player id never comes from a session, so a
+ * player with it here is a bug. Checked before anything changes. 500 INTERNAL_ERROR.
+ */
+function requireRealPlayer(player: Player): void {
+  if (isBotPlayerId(player.playerId)) {
+    throw new InternalError("The computer cannot take a player's seat (one real player, #166)");
+  }
+}
+
+/**
+ * The last safety net when a game starts (join, rematch, bot game): see hasOneRealPlayer. Such a
+ * game must not exist, so it is removed from memory (it is still waiting) before the error.
+ */
+function requireOneRealPlayer(game: Game): void {
+  if (hasOneRealPlayer(game)) return;
+  logger.error('a game without one real player was refused', { gameId: game.gameId });
+  removeWaitingGame(game);
+  throw new InternalError('A game needs one real player (#166)');
+}
+
+/**
  * Both seats are taken: the game becomes 'active' and White has FIRST_MOVE_TIMEOUT_MS for the
  * opening move. (Joining, and a rematch.)
  */
 function startGame(game: Game, now: number): void {
+  requireOneRealPlayer(game);
   game.status = 'active';
   game.startedAt = new Date(now);
   game.firstMoveDeadline = now + FIRST_MOVE_TIMEOUT_MS;

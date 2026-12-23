@@ -2216,6 +2216,23 @@ Step 71 (#130) put better-auth next to the old login; this step moves every play
 - **One "assisted" rule** (`isAssisted`, shared with hints in #142): in the game view, the saved game and the stats. The saved game keeps only the final line, plus `takeback_count`.
 - **One takeback a second per game** (`429 TAKEBACK_TOO_SOON`) on top of the message limiter, so a stuck key can't unwind a whole game in one go.
 
+## Step 83 — A game needs one real player (GitHub issue #166, epic #16)
+
+- **Never computer against computer.** One rule, `hasOneRealPlayer` (`game/bot.ts`): at most one
+  seat is the computer; with `bot` set, it is the seat `bot.color` names and the other seat is a
+  real player; without `bot`, no seat is the computer. It was true by construction already (one
+  `bot` per game, the other seat the logged-in player); now it is checked, so a later change
+  (characters, #141) that broke it fails loudly instead of playing and saving such a game.
+- **Where:** creating, starting a bot game and joining refuse the computer's id before anything
+  changes; `startGame` checks the rule as the last safety net (join, rematch, bot game) and
+  removes the game it refuses; `saveFinishedGame` never writes a game that breaks it. Each is a
+  bug, so `500 INTERNAL_ERROR` and an `error` log, never a player-facing code.
+- **No database rule** (agreed): no migration and no CHECK constraint. _Alternative:_ a CHECK that
+  the bot's seat holds no user id (stricter, but it needs a migration of the shared test
+  database, and it can't say the other seat is a real player, because account deletion sets
+  that id to null).
+- The frontend refuses such games too (Quick-Chess/QuickChess_Frontend#58).
+
 ## Step 84 — Admins on better-auth, and the admin API (GitHub issues #133 and #8, epic #138)
 
 The last login outside better-auth goes: `admin_users`, the `qc_admin` JWT cookie (`jose`, `JWT_SECRET`, `lib/auth/tokens.ts`, `admin-cookie.ts`), `POST /admin/login|logout`, `npm run admin:create` and the static page in `public/admin/`. Admins are now accounts in `users`, through better-auth's admin plugin.

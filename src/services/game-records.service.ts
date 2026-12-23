@@ -10,7 +10,7 @@
  * its win/loss record.
  */
 import { findPgError, PG_UNIQUE_VIOLATION } from '../db/errors.js';
-import { isBotPlayerId } from '../game/bot.js';
+import { hasOneRealPlayer, isBotPlayerId } from '../game/bot.js';
 import { isAssisted } from '../game/clock.js';
 import { generateGameId } from '../game/game-id.js';
 import type { GameRow, NewGameRow, NewMoveRow } from '../db/schema/index.js';
@@ -70,6 +70,11 @@ async function insertFinishedGameOnce(
 export function saveFinishedGame(game: Game): void {
   const { white, black, result, startedAt, endedAt } = game;
   if (!white || !black || !result || !startedAt || !endedAt) return; // not a finished game
+  if (!hasOneRealPlayer(game)) {
+    // Never computer against computer (#166): such a game is a bug and is not saved.
+    recordsLogger.error('a game without one real player was not saved', { gameId: game.gameId });
+    return;
+  }
 
   const { bot } = game;
   const row: NewGameRow = {
