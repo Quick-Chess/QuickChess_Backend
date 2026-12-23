@@ -12,7 +12,8 @@ const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
 // Letters, numbers and special characters; no spaces. (! to ~ = every visible ASCII character)
 const USERNAME = /^[!-~]+$/;
 
-const isEmail = (value: string) => EMAIL.test(value);
+/** Whether a (trimmed, lowercase) value is an email address; a username never is. */
+export const isEmail = (value: string) => EMAIL.test(value);
 
 /**
  * Usernames players can't choose (GitHub issue #130): names that look official or like the

@@ -69,15 +69,33 @@ describe('readPlayerSession', () => {
     expect(await readPlayerSession({ cookie: alice.cookie }, { fresh: true })).toBeUndefined();
   });
 
-  it('a session used after 1 day is renewed: a later expiry and a new cookie to send', async () => {
+  it('an HTTP read after 1 day renews the session: a later expiry and a new cookie to send', async () => {
     const alice = await createTestPlayer('alice');
-    const first = await readPlayerSession({ cookie: alice.cookie }, { fresh: true });
+    const first = await readPlayerSession({ cookie: alice.cookie });
     jest.useFakeTimers({ now: Date.now() + DAY_MS + 1_000 });
 
-    const later = await readPlayerSession({ cookie: alice.cookie }, { fresh: true });
+    const later = await readPlayerSession({ cookie: alice.cookie });
 
     expect(later!.expiresAt).toBeGreaterThan(first!.expiresAt);
     expect(later!.setCookies.some((cookie) => cookie.startsWith('qc.session_token='))).toBe(true);
+  });
+
+  // PR #163 review: a socket can't deliver the renewed cookie; renewing there would leave the
+  // browser's cookie to run out early, and stop the next HTTP request from renewing.
+  it('a WebSocket read (fresh) after 1 day never renews; the next HTTP read still does', async () => {
+    const alice = await createTestPlayer('alice');
+    const expiresAt = storedSessions()[0]!.expiresAt.getTime();
+    jest.useFakeTimers({ now: Date.now() + DAY_MS + 1_000 });
+
+    const socketRead = await readPlayerSession({ cookie: alice.cookie }, { fresh: true });
+
+    expect(socketRead!.expiresAt).toBe(expiresAt);
+    expect(socketRead!.setCookies.some((c) => c.startsWith('qc.session_token='))).toBe(false);
+    expect(storedSessions()[0]!.expiresAt.getTime()).toBe(expiresAt);
+
+    const httpRead = await readPlayerSession({ cookie: alice.cookie });
+    expect(httpRead!.expiresAt).toBeGreaterThan(expiresAt);
+    expect(httpRead!.setCookies.some((c) => c.startsWith('qc.session_token='))).toBe(true);
   });
 });
 

@@ -54,7 +54,8 @@ without the session token, the session id and the user id (`session.token`, `ses
 sessions; the Android app's page runs there too. Bodies are JSON (sign-up and email
 sign-in also take form bodies), at most 100 kB (`413 PAYLOAD_TOO_LARGE`). Every route that takes a
 password refuses one over 72 bytes. `POST /api/auth/update-user` is switched off (404): players
-can't rename themselves. Its errors have their own shape: see
+can't rename themselves. `GET /api/auth/list-sessions` and `POST /api/auth/change-password` are
+switched off too (404): they answer with session tokens in the body, and nothing uses them yet. Its errors have their own shape: see
 [Errors and logs](errors-and-logs.md).
 
 **Sessions (who is calling)**
@@ -78,12 +79,15 @@ The website and the **Android app** use the cookies below (see
 - **Sign-out** deletes that device's session row; other devices stay signed in. Only that
   session's WebSocket connections close (`4409`). Because of the 5-minute `qc.session_data`
   copy, a copied cookie pair can still pass HTTP checks for up to 5 minutes after sign-out; the
-  WebSocket always reads the database.
+  WebSocket always reads the database. Only HTTP requests renew a session (a WebSocket can't
+  deliver the new cookie).
 - **The temporary `/auth/*` routes** (until the frontend moves to `/api/auth`, GitHub issue
   #161) keep their old bodies and error codes: `POST /auth/signup` `{ username, email, password }`
   → `201 { user }` (`409 USERNAME_TAKEN` / `EMAIL_TAKEN`); `POST /auth/login`
-  `{ login, password }`, login = username or email → `200 { user }` (`401 INVALID_CREDENTIALS`);
-  `POST /auth/logout` → `204`; `POST /auth/refresh` → always `401 MISSING_TOKEN`, so an old page
+  `{ login, password }`, login = username or email (an email address signs in by email; a
+  username may contain `@` without being one) → `200 { user }` (`401 INVALID_CREDENTIALS`, for
+  every refusal); `POST /auth/logout` → `204` (the cookies are removed even if ending the
+  session fails); `POST /auth/refresh` → always `401 MISSING_TOKEN`, so an old page
   that tries to renew goes to its login screen.
 - **Players in a game** are `{ name }` (the username). Account ids are never sent to browsers:
   the server tells a page which side it plays with `yourColor`.

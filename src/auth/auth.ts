@@ -127,7 +127,11 @@ export function createAuth(database: AuthDatabase) {
     // Routes QuickChess doesn't use, answered with 404 before any of their code runs.
     // /update-user: players can't rename themselves; it would accept a reserved username, a
     // made-up displayUsername or image. Turned back on, with its rules, by a rename feature.
-    disabledPaths: ['/update-user'],
+    // /list-sessions and /change-password answer with session tokens in the body (every device's
+    // token; the new session's token), which page JavaScript could read, and nothing in the app
+    // uses them yet. Turned back on with the features that need them, their tokens removed
+    // like sign-in's (the hook below). (PR #163 review)
+    disabledPaths: ['/update-user', '/list-sessions', '/change-password'],
 
     database,
     advanced: {

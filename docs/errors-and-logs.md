@@ -68,7 +68,10 @@ used, so there is nothing to renew and every "no session" is `MISSING_TOKEN`.
 **The temporary `/auth/*` wrappers (#131, removed in #161)** answer in the standard shape with
 the codes above (`VALIDATION_ERROR`, `INVALID_CREDENTIALS`, `USERNAME_TAKEN`, `EMAIL_TAKEN`,
 `MISSING_TOKEN` for `/auth/refresh`), mapped from better-auth's in
-`controllers/auth.controller.ts`, so the frontend on `main` reads them unchanged.
+`controllers/auth.controller.ts`, so the frontend on `main` reads them unchanged. On login every
+refusal from better-auth (any 4xx, e.g. its own `USERNAME_TOO_SHORT`) is `401
+INVALID_CREDENTIALS`. If ending the session fails on logout, the cookies are still removed
+(`204`) and `logout failed: cookies removed, the session stays until it expires` is logged.
 
 **better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
 `{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`); the frontend reads them
@@ -92,6 +95,14 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
 `DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED`,
 `NO_REMATCH_OFFER` and `NOT_ALLOWED_IN_BOT_GAME` (409: a rematch message in a game against the
 computer, #61). See [WebSocket](websocket.md) for those and the close codes.
+
+A connection whose session ends closes with `4409` (`TOKEN_EXPIRED` in `protocol.ts`) and an
+`info` log: `websocket closed: signed out` at once on sign-out, or `websocket closed: session
+expired` when it ran out. A player in a game may finish it: a session that runs out while its
+game is waiting or being played is read again only when the game finishes (PR #163 review), so
+that log then comes right after the game. `websocket session check failed` is an `error` when
+the check on connect fails (the connection closes with `1011`, the server goes on) and a
+`warn` when a later check fails (the connection stays; the next heartbeat tries again).
 
 ## Logs
 

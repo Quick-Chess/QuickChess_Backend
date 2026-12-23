@@ -23,7 +23,7 @@ import { ConflictError, UnauthorizedError } from '../lib/errors/index.js';
 import { setRequestPlayer } from '../lib/request-context/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { NOT_SIGNED_IN, type PublicUser } from '../services/players.service.js';
-import { loginSchema, playerSignupSchema } from '../validators/auth.validators.js';
+import { isEmail, loginSchema, playerSignupSchema } from '../validators/auth.validators.js';
 
 const logger = rootLogger.child({ service: 'auth' });
 
@@ -85,16 +85,29 @@ async function explainFailedSignup(error: unknown, username: string, email: stri
 export const login: RequestHandler = async (req, res) => {
   const { login: name, password } = loginSchema.parse(req.body);
   const headers = fromNodeHeaders(req.headers);
-  // A username can't look like an email (auth.validators.ts), so "@" decides.
-  const { headers: responseHeaders, response } = await callBetterAuth(() =>
-    name.includes('@')
+  // A username can't be an email address (auth.validators.ts), so the same email check decides.
+  // Not "contains @": usernames like "a@b" are allowed and must sign in by username.
+  const signIn = () =>
+    isEmail(name)
       ? getAuth().api.signInEmail({ body: { email: name, password }, headers, returnHeaders: true })
       : getAuth().api.signInUsername({
           body: { username: name, password },
           headers,
           returnHeaders: true,
-        }),
-  );
+        });
+  let result: Awaited<ReturnType<typeof signIn>>;
+  try {
+    result = await signIn();
+  } catch (error) {
+    // Any refusal (4xx) is a wrong login, as before #131: a wrong password, an unknown user,
+    // and also a login better-auth's own rules refuse before looking (USERNAME_TOO_SHORT,
+    // INVALID_EMAIL…), which the old login answered with 401 too. A 5xx stays a 500.
+    if (error instanceof APIError && error.statusCode >= 400 && error.statusCode < 500) {
+      throw createInvalidCredentialsError();
+    }
+    throw error;
+  }
+  const { headers: responseHeaders, response } = result;
   if (!response) throw createInvalidCredentialsError();
   startSession(res, responseHeaders, response.user, 'user logged in');
   res.json({ user: buildPublicUser(response.user) });
@@ -108,15 +121,55 @@ export const refresh: RequestHandler = () => {
 /**
  * POST /auth/logout → 204: better-auth deletes the session (its WebSocket connections close,
  * auth.ts) and removes the cookies. Without a session there is nothing to end: still 204.
+ *
+ * If deleting the session fails (e.g. the database can't be reached), the cookies are still
+ * removed and the error logged: otherwise the 5-minute cache cookie would keep the browser
+ * signed in, and the session cookie would work again once the database is back. The session
+ * row then stays until it expires. (PR #163 review)
  */
 export const logout: RequestHandler = async (req, res) => {
-  const { headers } = await getAuth().api.signOut({
-    headers: fromNodeHeaders(req.headers),
-    returnHeaders: true,
-  });
-  res.append('Set-Cookie', headers.getSetCookie());
+  try {
+    const { headers } = await getAuth().api.signOut({
+      headers: fromNodeHeaders(req.headers),
+      returnHeaders: true,
+    });
+    res.append('Set-Cookie', headers.getSetCookie());
+  } catch (error) {
+    await expireSessionCookies(res);
+    logger.error('logout failed: cookies removed, the session stays until it expires', {
+      err: error,
+    });
+  }
   res.status(204).end();
 };
+
+/** Expire better-auth's session cookie and cache cookie, with the attributes it set them with. */
+async function expireSessionCookies(res: Response): Promise<void> {
+  const { authCookies } = await getAuth().$context;
+  for (const { name, attributes } of [authCookies.sessionToken, authCookies.sessionData]) {
+    res.clearCookie(name, {
+      path: attributes.path ?? '/',
+      domain: attributes.domain,
+      secure: attributes.secure,
+      httpOnly: attributes.httpOnly,
+      sameSite: readSameSite(attributes.sameSite),
+    });
+  }
+}
+
+/** better-auth's SameSite value in Express's spelling. */
+function readSameSite(value: string | undefined): 'lax' | 'strict' | 'none' | undefined {
+  switch (value?.toLowerCase()) {
+    case 'lax':
+      return 'lax';
+    case 'strict':
+      return 'strict';
+    case 'none':
+      return 'none';
+    default:
+      return undefined;
+  }
+}
 
 /** The new session's cookies, and from now on every log entry of this request names the user. */
 function startSession(res: Response, headers: Headers, user: SignedInUser, message: string): void {
@@ -133,8 +186,9 @@ const createInvalidCredentialsError = () =>
   new UnauthorizedError('Invalid login or password', { code: 'INVALID_CREDENTIALS' });
 
 /**
- * better-auth's errors as the old codes, which the frontend on main and the end-to-end setup
- * read. Anything else is unexpected and goes on to the error handler (500).
+ * better-auth's sign-up errors as the old codes, which the frontend on main and the end-to-end
+ * setup read. Anything else is unexpected and goes on to the error handler (500). (Login maps
+ * its errors itself: every refusal is INVALID_CREDENTIALS.)
  */
 const BETTER_AUTH_ERRORS: Record<string, () => Error> = {
   USERNAME_IS_ALREADY_TAKEN: () =>
@@ -142,8 +196,6 @@ const BETTER_AUTH_ERRORS: Record<string, () => Error> = {
   USER_ALREADY_EXISTS: () => new ConflictError('Email already registered', { code: 'EMAIL_TAKEN' }),
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: () =>
     new ConflictError('Email already registered', { code: 'EMAIL_TAKEN' }),
-  INVALID_USERNAME_OR_PASSWORD: createInvalidCredentialsError,
-  INVALID_EMAIL_OR_PASSWORD: createInvalidCredentialsError,
 };
 
 async function callBetterAuth<T>(call: () => Promise<T>): Promise<T> {

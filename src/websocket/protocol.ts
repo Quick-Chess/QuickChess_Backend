@@ -86,6 +86,11 @@ export const CLOSE_CODES = {
   /** Server is stopping (standard code: "going away"). */
   SERVER_SHUTDOWN: 1001,
   /**
+   * The server couldn't check the session (e.g. the database can't be reached) (standard code:
+   * "internal error"). Reconnect a moment later. (PR #163 review)
+   */
+  SERVER_ERROR: 1011,
+  /**
    * The game left server memory: rematch window over, rematch started (connect to
    * game.rematch.nextGameId), cancelled, or removed. Sent after the last 'game_state'.
    * Don't reconnect to this game.
@@ -99,7 +104,9 @@ export const CLOSE_CODES = {
   GAME_NOT_FOUND: 4404,
   /**
    * The session this connection was opened with ended while connected (GitHub issues #2, #131):
-   * signed out on this device (reason "Signed out") or expired (reason "Session expired").
+   * signed out on this device (reason "Signed out", at once) or expired (reason "Session
+   * expired"; while the connection's game is waiting or being played, only once it finishes:
+   * a player in a game may finish it).
    * Check over HTTP whether the browser is still signed in; if not, sign in again. (Until
    * frontend #123 the page calls POST /auth/refresh, which answers 401: then it shows sign-in.)
    */

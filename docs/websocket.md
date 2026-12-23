@@ -205,6 +205,7 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 | `4409` | The connection's session ended while connected (signed out, expired): check over HTTP, sign in |
 | `4429` | Too many messages, or too many connections: don't retry                                        |
 | `1001` | Server shutting down (reconnect when it is back)                                               |
+| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later    |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
@@ -230,9 +231,11 @@ below them.
 ## Session expiry and sign-out
 
 The session is better-auth's (GitHub issue #131): the cookie `qc.session_token`, 7 days, renewed
-by use. It is read from the database when the connection opens (never from the 5-minute cookie
-cache, so a session that just ended elsewhere is refused), and followed while the connection
-stays open (GitHub issue #2):
+by use over HTTP. It is read from the database when the connection opens (never from the
+5-minute cookie cache, so a session that just ended elsewhere is refused; if the database can't
+be reached, the connection closes with `1011` and the page tries again). A WebSocket read never
+renews the session: a socket can't deliver the renewed cookie. The session is followed while the
+connection stays open (GitHub issue #2):
 
 - **Signed out on this device** (`POST /auth/logout`, or better-auth's `sign-out`): the session
   is deleted, and better-auth's session hook closes that session's connections at once with
@@ -242,6 +245,11 @@ stays open (GitHub issue #2):
   session again. Use renews it (the page's HTTP calls do), so it is usually still good: the
   connection simply continues. If it really ended, the connection closes with `4409` (reason
   `Session expired`).
+- **A player in a game may finish it** (PR #163 review): while the connection's game is waiting
+  or being played, running out of time doesn't close it (also not when an HTTP call finds the
+  session gone meanwhile). When the game finishes, after its result, the session is read again
+  and the connection closes with `4409` (`Session expired`) if it is gone. Signing out still
+  closes it at once, and a new connection always needs a valid session (`4401`).
 
 After a `4409` the page asks over HTTP whether it is still signed in; if not, it shows sign-in.
 (Until frontend #123 it calls `POST /auth/refresh`, which always answers `401`: the same result.)

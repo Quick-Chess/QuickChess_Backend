@@ -41,10 +41,13 @@ jest.unstable_mockModule('../../../src/services/games.service.js', () => service
 // The session check, which a test can hold open (`authGate`) to act while it is still running.
 const players = await import('../../../src/services/players.service.js');
 let authGate: Promise<void> | undefined;
+// Set to make the next session checks fail, as when the database can't be reached.
+let sessionCheckError: Error | undefined;
 jest.unstable_mockModule('../../../src/services/players.service.js', () => ({
   ...players,
   readPlayerSession: async (...args: Parameters<typeof players.readPlayerSession>) => {
     if (authGate) await authGate;
+    if (sessionCheckError) throw sessionCheckError;
     return players.readPlayerSession(...args);
   },
 }));
@@ -89,6 +92,7 @@ afterEach(async () => {
   await once(server, 'close');
   for (const name of ACTIONS) delete replaced[name];
   authGate = undefined;
+  sessionCheckError = undefined;
 });
 
 /** Connects; `messages` collects everything the server sends. */
@@ -174,7 +178,7 @@ describe('messages', () => {
       await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
       const release = holdSessionChecks();
       const client = await connect(gameId, alice);
-      return { client, release, gameId };
+      return { client, release, gameId, alice };
     }
 
     it('a move is held, then made after the state: no error, the next state has it', async () => {
@@ -236,6 +240,34 @@ describe('messages', () => {
       for (let i = 0; i < 100 && resigns < 10; i++) await new Promise((r) => setTimeout(r, 10));
       expect(resigns).toBe(10);
       expect(client.messages.filter((m) => m.type === 'error')).toHaveLength(1);
+    });
+
+    // PR #163 review: the check is a database read and can fail. Unhandled, that stopped the
+    // whole server (server.ts) and every game on it.
+    it('a failed session check closes only that connection (1011) and drops what it held', async () => {
+      const unhandled = jest.fn();
+      process.on('unhandledRejection', unhandled);
+      try {
+        const { client, release, gameId, alice } = await connectWhileChecking();
+        client.ws.send(JSON.stringify({ type: 'resign' }));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        sessionCheckError = new Error('database unreachable');
+
+        release();
+
+        expect(await client.closed).toEqual({ code: 1011 });
+        expect(gamesService.resign).not.toHaveBeenCalled();
+        expect(client.messages).toEqual([]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(unhandled).not.toHaveBeenCalled();
+
+        // The server goes on: the next connection is accepted once the database answers.
+        sessionCheckError = undefined;
+        const again = await connect(gameId, alice);
+        await again.waitFor('game_state');
+      } finally {
+        process.off('unhandledRejection', unhandled);
+      }
     });
 
     it('a refused connection drops what it held: nothing runs', async () => {

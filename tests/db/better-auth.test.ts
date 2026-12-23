@@ -242,9 +242,8 @@ describe('passwords over 72 bytes (bcrypt would ignore the rest)', () => {
       cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
     });
 
+    // (/change-password takes passwords too; it is switched off, see below.)
     it.each([
-      ['/change-password', { currentPassword: 'password123', newPassword: hindi }],
-      ['/change-password', { currentPassword: hindi, newPassword: 'password456' }],
       ['/reset-password', { token: 'any', newPassword: hindi }],
       ['/verify-password', { password: hindi }],
     ])('%s %j → 400 PASSWORD_TOO_LONG, nothing changed', async (path, body) => {
@@ -257,20 +256,19 @@ describe('passwords over 72 bytes (bcrypt would ignore the rest)', () => {
       expect(await database.query('select password from accounts')).toEqual(before);
     });
 
-    it('a new password within the limit is accepted (the check doesn’t block the route)', async () => {
+    it('a password within the limit is accepted (the check doesn’t block the route)', async () => {
       const response = await request(app)
-        .post('/api/auth/change-password')
+        .post('/api/auth/verify-password')
         .set('Cookie', cookie)
-        .send({ currentPassword: 'password123', newPassword: 'password456' });
+        .send({ password: 'password123' });
 
       expect(response.status).toBe(200);
-      expect((await signInWithUsername('dan-1', 'password456')).status).toBe(200);
     });
   });
 });
 
-describe('/update-user is switched off (no rename feature)', () => {
-  it('→ 404, even signed in with a reserved username; nothing changes', async () => {
+describe('switched-off routes', () => {
+  it('/update-user (no rename feature) → 404, even signed in with a reserved username; nothing changes', async () => {
     await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
     const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
 
@@ -282,6 +280,41 @@ describe('/update-user is switched off (no rename feature)', () => {
     expect(response.status).toBe(404);
     const [user] = await database.query<Record<string, unknown>>('select * from users');
     expect(user).toMatchObject({ username: 'dan-1', display_username: null, image: null });
+  });
+
+  // Both answer with session tokens in the body (PR #163 review); the app doesn't use them yet.
+  it('/list-sessions → 404: no session tokens in an answer', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+    await signInWithUsername('dan-1', 'password123'); // a second device
+
+    const response = await request(app).get('/api/auth/list-sessions').set('Cookie', cookie);
+
+    expect(response.status).toBe(404);
+    const [{ token }] = (await database.query<{ token: string }>('select token from sessions')) as [
+      { token: string },
+    ];
+    expect(response.text).not.toContain(token);
+  });
+
+  it('/change-password → 404: the password and the other sessions stay', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+    await signInWithUsername('dan-1', 'password123'); // a second device
+
+    const response = await request(app)
+      .post('/api/auth/change-password')
+      .set('Cookie', cookie)
+      .send({
+        currentPassword: 'password123',
+        newPassword: 'password456',
+        revokeOtherSessions: true,
+      });
+
+    expect(response.status).toBe(404);
+    expect(response.body).not.toHaveProperty('token');
+    expect((await signInWithUsername('dan-1', 'password123')).status).toBe(200);
+    expect(await count('sessions')).toBe(3);
   });
 });
 

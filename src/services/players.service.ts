@@ -41,9 +41,13 @@ export interface PlayerSession {
 
 export interface ReadSessionOptions {
   /**
-   * Read the database, not the 5-minute cookie cache (auth.ts SESSION): for the WebSocket, whose
-   * connections live long and can't receive cookies. A session ended elsewhere is then refused
-   * at once.
+   * For the WebSocket, whose connections live long and can't receive cookies:
+   * - read the database, not the 5-minute cookie cache (auth.ts SESSION), so a session ended
+   *   elsewhere is refused at once;
+   * - never renew the session. A renewal sets a new 7-day cookie, which a socket can't deliver;
+   *   the row would then look recently renewed, so the next HTTP request wouldn't renew it
+   *   either, and the browser's cookie would run out while the session is still valid. Only
+   *   HTTP requests, which can set the cookie, renew sessions. (PR #163 review)
    */
   fresh?: boolean;
 }
@@ -55,7 +59,7 @@ export async function readPlayerSession(
 ): Promise<PlayerSession | undefined> {
   const { headers: responseHeaders, response } = await getAuth().api.getSession({
     headers: fromNodeHeaders(headers),
-    query: fresh ? { disableCookieCache: true } : {},
+    query: fresh ? { disableCookieCache: true, disableRefresh: true } : {},
     returnHeaders: true,
   });
   if (!response) return undefined;

@@ -192,6 +192,49 @@ describe('POST /auth/login (temporary wrapper)', () => {
 
     expect(res.status).toBe(400);
   });
+
+  // PR #163 review: a username may contain "@" without being an email address.
+  it('a username with "@" (not an email address) signs in by username', async () => {
+    await signup({ username: 'dan@1', email: 'dan@example.com', password: alice.password });
+
+    const res = await login({ login: 'dan@1', password: alice.password });
+
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({ username: 'dan@1', email: 'dan@example.com' });
+  });
+
+  // PR #163 review: better-auth refuses some logins before looking them up, with its own codes.
+  it.each([
+    ['too short a username (USERNAME_TOO_SHORT)', 'ab'],
+    ['too long a username (USERNAME_TOO_LONG)', 'a'.repeat(31)],
+  ])('%s → 401 INVALID_CREDENTIALS, not 500', async (_case, value) => {
+    const res = await login({ login: value, password: alice.password });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('any other refusal from better-auth (4xx, e.g. INVALID_EMAIL) → 401 INVALID_CREDENTIALS', async () => {
+    jest
+      .spyOn(getAuth().api, 'signInEmail')
+      .mockRejectedValue(new APIError('BAD_REQUEST', { code: 'INVALID_EMAIL', message: 'x' }));
+
+    const res = await login({ login: 'alice@example.com', password: alice.password });
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+  });
+
+  it('a server error from better-auth (5xx) stays a 500', async () => {
+    jest
+      .spyOn(getAuth().api, 'signInUsername')
+      .mockRejectedValue(new APIError('INTERNAL_SERVER_ERROR', { message: 'inner' }));
+
+    const res = await login({ login: 'alice_1', password: alice.password });
+
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(res.body)).not.toContain('inner');
+  });
 });
 
 describe('POST /auth/refresh (temporary wrapper)', () => {
@@ -239,6 +282,23 @@ describe('POST /auth/logout (temporary wrapper)', () => {
     expect((await request(app).post('/auth/logout')).status).toBe(204);
     expect((await request(app).post('/auth/logout').set('Cookie', player.cookie)).status).toBe(204);
     expect((await request(app).post('/auth/logout').set('Cookie', player.cookie)).status).toBe(204);
+  });
+
+  // PR #163 review: e.g. the database can't be reached. Without this the cache cookie would keep
+  // the browser signed in for 5 minutes, and the session cookie would work again later.
+  it('when ending the session fails: still 204, and both cookies are expired', async () => {
+    const player = await createTestPlayer();
+    jest.spyOn(getAuth().api, 'signOut').mockRejectedValue(new Error('database unreachable'));
+
+    const res = await request(app).post('/auth/logout').set('Cookie', player.cookie);
+
+    expect(res.status).toBe(204);
+    const expired = setCookies(res).filter((cookie) => /Expires=Thu, 01 Jan 1970/.test(cookie));
+    expect(expired).toEqual([
+      expect.stringMatching(/^qc\.session_token=;.*Path=\/.*HttpOnly.*Secure.*SameSite=Lax/),
+      expect.stringMatching(/^qc\.session_data=;.*Path=\/.*HttpOnly.*Secure.*SameSite=Lax/),
+    ]);
+    expect(storedSessions()).toHaveLength(1); // the row stays until it expires
   });
 });
 

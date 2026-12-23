@@ -27,7 +27,14 @@
  *        its session ends: signed out (at once, through better-auth's session hook), or expired
  *        (the heartbeat reads it again once its end time has passed, since use renews it)
  *        → closed with TOKEN_EXPIRED; the browser finds out over HTTP that it must sign in
- *        again. The user's other sessions (other devices) keep their connections.
+ *        again. The user's other sessions (other devices) keep their connections. A session
+ *        that runs out while its game is waiting or being played is read again only when the
+ *        game finishes: a player in a game may finish it. Sign-out still closes at once.
+ *        the session check on connect fails (e.g. the database) → closed with SERVER_ERROR;
+ *        the server and its other connections go on
+ *
+ * WebSocket session reads never renew the session (a socket can't deliver the new cookie);
+ * only HTTP requests do (players.service.ts).
  *
  * Reconnecting (page refresh, lost network) is the same as connecting the first time; the
  * browser receives the full current state. Clocks keep running while a player is disconnected.
@@ -49,6 +56,7 @@ import {
   NOT_SIGNED_IN,
   getPlayerLogFields,
   readPlayerSession,
+  type PlayerSession,
 } from '../services/players.service.js';
 import { onSessionEnded } from '../services/session-events.js';
 import { buildPlayerView } from '../game/clock.js';
@@ -215,8 +223,8 @@ export function attachWebSocketServer(
         connection.socket.terminate();
         continue;
       }
-      const { session } = connection;
-      if (session && !session.checking && now >= session.expiresAt) {
+      // Not while its game is open: a player in a game may finish it (checked when it ends).
+      if (isSessionPastItsEnd(connection, now) && !isInOpenGame(connection)) {
         void checkSessionAgain(connection);
       }
       connection.isAlive = false;
@@ -237,7 +245,15 @@ export function attachWebSocketServer(
     // A game that just finished while a player was already gone (e.g. lost by disconnecting):
     // no rematch is possible, so the window ends now. (After the state above, so the pages
     // first see the result, then "rematch closed".)
-    if (game.status === 'finished') endRematchWindowIfPlayerLeft(game.gameId);
+    if (game.status === 'finished') {
+      endRematchWindowIfPlayerLeft(game.gameId);
+      // Sessions that ran out during the game (kept so it could be finished): read them again
+      // now, after the result above, and close the connections whose session is really gone.
+      const now = Date.now();
+      for (const connection of room) {
+        if (isSessionPastItsEnd(connection, now)) void checkSessionAgain(connection);
+      }
+    }
   });
 
   // ── A game left server memory: its connections have nothing left to do ────
@@ -264,6 +280,9 @@ export function attachWebSocketServer(
   function closeConnectionsOfSession(sessionId: string, expired: boolean): void {
     for (const connection of connections.values()) {
       if (connection.session?.id !== sessionId) continue;
+      // Ran out (not signed out) during a game: the player may finish it. When the game ends,
+      // the session is read again and the connection closes then (onGameUpdated).
+      if (expired && isInOpenGame(connection)) continue;
       logger.info(
         expired ? 'websocket closed: session expired' : 'websocket closed: signed out',
         getConnectionLogFields(connection),
@@ -362,7 +381,23 @@ export function attachWebSocketServer(
    * must be refused.
    */
   async function connectToGame(connection: Connection, cookie: string): Promise<void> {
-    const session = await readPlayerSession({ cookie }, { fresh: true });
+    let session: PlayerSession | undefined;
+    try {
+      session = await readPlayerSession({ cookie }, { fresh: true });
+    } catch (error) {
+      // E.g. the database can't be reached. Started with `void`: an error here would be an
+      // unhandled rejection, which stops the server (server.ts) and every game on it. Only this
+      // connection ends, with what it held; the page reconnects. (PR #163 review)
+      logger.error('websocket session check failed', {
+        ...getConnectionLogFields(connection),
+        err: error,
+      });
+      connection.heldMessages = [];
+      if (connection.socket.readyState === WebSocket.OPEN) {
+        connection.socket.close(CLOSE_CODES.SERVER_ERROR, 'Try again');
+      }
+      return;
+    }
     // Closed during the check (the browser left, or too many messages): nothing to do.
     if (connection.socket.readyState !== WebSocket.OPEN) return;
     if (!session) {
@@ -456,6 +491,22 @@ export function attachWebSocketServer(
     } finally {
       current.checking = false;
     }
+  }
+
+  /** The connection's session has passed its end time, and isn't being read again already. */
+  function isSessionPastItsEnd(connection: Connection, now: number): boolean {
+    const { session } = connection;
+    return session !== undefined && !session.checking && now >= session.expiresAt;
+  }
+
+  /**
+   * Whether the connection's game is waiting for its opponent or being played. A session that
+   * runs out meanwhile doesn't close the connection: a player in a game may finish it. Sign-out
+   * still closes it at once. (PR #163 review)
+   */
+  function isInOpenGame(connection: Connection): boolean {
+    const status = gamesService.findGame(connection.gameId)?.status;
+    return status === 'waiting' || status === 'active';
   }
 
   /** Open, authenticated connections of this player (one per game tab). */
