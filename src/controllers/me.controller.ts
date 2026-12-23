@@ -7,7 +7,7 @@ import { getPlayer } from '../middlewares/require-player.js';
 import * as authService from '../services/auth.service.js';
 import * as gameRecordsService from '../services/game-records.service.js';
 import * as gamesService from '../services/games.service.js';
-import { gameIdSchema, pastGamesSchema } from '../validators/games.validators.js';
+import { gameIdSchema, pastGamesSchema, statsSchema } from '../validators/games.validators.js';
 
 /**
  * GET /me (logged in) → 200 { user: { username, email, createdAt } }
@@ -26,21 +26,23 @@ export const listMyCurrentGames: RequestHandler = (_req, res) => {
 };
 
 /**
- * GET /me/stats (logged in)
- * → 200 { played, wins, losses, draws } over the account's saved games
+ * GET /me/stats?opponent=human|bot (logged in; default human)
+ * → 200 { played, wins, losses, draws } over the account's saved games against people or the
+ * computer (#62). Aborted and assisted games don't count. 400 VALIDATION_ERROR for another value.
  */
-export const getMyStats: RequestHandler = async (_req, res) => {
-  res.json(await gameRecordsService.getPlayerStats(getPlayer(res)));
+export const getMyStats: RequestHandler = async (req, res) => {
+  const { opponent } = statsSchema.parse(req.query);
+  res.json(await gameRecordsService.getPlayerStats(getPlayer(res), opponent));
 };
 
 /**
- * GET /me/past-games?result=all|win|loss|draw&page=1 (logged in)
+ * GET /me/past-games?result=all|win|loss|draw&opponent=all|human|bot&page=1 (logged in)
  * → 200 { games, page, pageSize, total, totalPages }, newest first.
  * 400 VALIDATION_ERROR for an unknown `result` or a bad `page`.
  */
 export const listPastGames: RequestHandler = async (req, res) => {
-  const { result, page } = pastGamesSchema.parse(req.query);
-  res.json(await gameRecordsService.listPastGames(getPlayer(res), { result, page }));
+  const { result, opponent, page } = pastGamesSchema.parse(req.query);
+  res.json(await gameRecordsService.listPastGames(getPlayer(res), { result, opponent, page }));
 };
 
 /**

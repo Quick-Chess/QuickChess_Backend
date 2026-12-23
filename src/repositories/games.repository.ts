@@ -5,7 +5,7 @@
  * replace it with an in-memory one (setGamesRepository, see tests/support/memory-repositories.ts),
  * so they run without a database.
  */
-import { and, asc, desc, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '../db/client.js';
 import { PG_FOREIGN_KEY_VIOLATION, findPgError } from '../db/errors.js';
 import {
@@ -18,8 +18,14 @@ import {
 } from '../db/schema/index.js';
 import type { PlayerStats } from '../game/types.js';
 
-/** Which games to list, from the account's side. */
+/** Which games to list, from the account's side. 'draw' leaves out aborted games (no result). */
 export type ResultFilter = 'all' | 'win' | 'loss' | 'draw';
+
+/** Games against people, against the computer, or both (#62). */
+export type OpponentFilter = 'all' | 'human' | 'bot';
+
+/** The record is kept against people or against the computer, never mixed (#62). */
+export type StatsOpponent = Exclude<OpponentFilter, 'all'>;
 
 /** Where finished games are stored. */
 export interface GamesRepository {
@@ -34,7 +40,7 @@ export interface GamesRepository {
    */
   listSavedGamesOf(
     userId: string,
-    options: { result: ResultFilter; limit: number; offset: number },
+    options: { result: ResultFilter; opponent: OpponentFilter; limit: number; offset: number },
   ): Promise<{ rows: GameRow[]; total: number }>;
   /**
    * One saved game the account played, with its moves in order (none if no move was played).
@@ -45,8 +51,11 @@ export interface GamesRepository {
     userId: string,
     gameId: string,
   ): Promise<{ game: GameRow; moves: MoveRow[] } | undefined>;
-  /** Wins, losses and draws over the account's saved games. */
-  getStatsOf(userId: string): Promise<PlayerStats>;
+  /**
+   * Wins, losses and draws over the account's saved games against people or the computer.
+   * Aborted games (no result) and assisted ones (takebacks or hints, #94/#142) don't count.
+   */
+  getStatsOf(userId: string, opponent: StatsOpponent): Promise<PlayerStats>;
 }
 
 // ── Postgres ─────────────────────────────────────────────────────────────────
@@ -81,7 +90,19 @@ function buildResultCondition(userId: string, result: ResultFilter): SQL | undef
     case 'loss':
       return sql`${games.winner} <> ${myColor}`; // a draw (null) is neither equal nor unequal
     case 'draw':
-      return isNull(games.winner);
+      return and(isNull(games.winner), ne(games.endReason, 'aborted'));
+  }
+}
+
+/** The SQL condition for an opponent filter: a bot game has a bot_color (undefined = all). */
+function buildOpponentCondition(opponent: OpponentFilter): SQL | undefined {
+  switch (opponent) {
+    case 'all':
+      return undefined;
+    case 'human':
+      return isNull(games.botColor);
+    case 'bot':
+      return isNotNull(games.botColor);
   }
 }
 
@@ -105,8 +126,12 @@ export const postgresGamesRepository: GamesRepository = {
   },
 
   // Two queries (the page, the count), run together.
-  async listSavedGamesOf(userId, { result, limit, offset }) {
-    const where = and(buildPlayedByCondition(userId), buildResultCondition(userId, result));
+  async listSavedGamesOf(userId, { result, opponent, limit, offset }) {
+    const where = and(
+      buildPlayedByCondition(userId),
+      buildResultCondition(userId, result),
+      buildOpponentCondition(opponent),
+    );
     const [rows, [counted]] = await Promise.all([
       getDb()
         .select()
@@ -138,7 +163,7 @@ export const postgresGamesRepository: GamesRepository = {
   },
 
   // One query, counted by Postgres.
-  async getStatsOf(userId) {
+  async getStatsOf(userId, opponent) {
     const myColor = buildColorOfUser(userId);
     const [counts] = await getDb()
       .select({
@@ -147,7 +172,14 @@ export const postgresGamesRepository: GamesRepository = {
         draws: sql<number>`(count(*) filter (where ${games.winner} is null))::int`,
       })
       .from(games)
-      .where(buildPlayedByCondition(userId));
+      .where(
+        and(
+          buildPlayedByCondition(userId),
+          buildOpponentCondition(opponent),
+          ne(games.endReason, 'aborted'),
+          eq(games.assisted, false),
+        ),
+      );
     const { played, wins, draws } = counts ?? { played: 0, wins: 0, draws: 0 };
     return { played, wins, losses: played - wins - draws, draws };
   },

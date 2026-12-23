@@ -147,6 +147,18 @@ describe('FakeEngine', () => {
   });
 });
 
+describe('FakeEngine.warmUp (#62)', () => {
+  it('reports Stockfish 17’s Elo range, so custom strengths work; refuses after stop()', async () => {
+    const engine = new FakeEngine();
+    await expect(engine.warmUp()).resolves.toEqual({
+      name: 'Fake engine',
+      elo: { min: 1320, max: 3190 },
+    });
+    await engine.stop();
+    await expect(engine.warmUp()).rejects.toThrow('shutting down');
+  });
+});
+
 describe('fakeLineScript (BOT_FAKE_LINE, #60)', () => {
   const engine = new FakeEngine(fakeLineScript(['e7e5', 'd8h4']));
   const play = (moves: string[]) =>

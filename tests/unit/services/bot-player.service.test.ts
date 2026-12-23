@@ -181,7 +181,13 @@ describe('the bot plays its side', () => {
     const replay = await getPastGame(player, game.gameId);
     expect(replay).toMatchObject({ bot, takebacks: 0, outcome: 'loss' });
     expect(replay.moves.map(toUci)).toEqual(['f2f3', 'e7e5', 'g2g4', 'd8h4']);
-    expect(await getPlayerStats(player)).toEqual({ played: 1, wins: 0, losses: 1, draws: 0 });
+    expect(await getPlayerStats(player, 'bot')).toEqual({
+      played: 1,
+      wins: 0,
+      losses: 1,
+      draws: 0,
+    });
+    expect(await getPlayerStats(player)).toEqual({ played: 0, wins: 0, losses: 0, draws: 0 }); // against people
   });
 });
 
@@ -264,6 +270,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
       },
       evaluate: async () => ({}),
       status: () => engine.status(),
+      warmUp: () => engine.warmUp(),
       stop: async () => {},
     };
     useEngine(illegal);
@@ -292,6 +299,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
       bestMove: () => Promise.reject(new Error('boom')),
       evaluate: async () => ({}),
       status: () => engine.status(),
+      warmUp: () => engine.warmUp(),
       stop: async () => {},
     });
     const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
@@ -348,6 +356,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
       },
       evaluate: (...args) => crashing.evaluate(...args),
       status: () => crashing.status(),
+      warmUp: () => engine.warmUp(),
       stop: () => crashing.stop(),
     };
     useEngine(failTwice);
