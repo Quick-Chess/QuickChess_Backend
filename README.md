@@ -9,12 +9,13 @@
 
 This repository is the **game server**. It handles accounts, validates every move, runs the clocks, decides how games end, and saves finished games. The web app lives in [QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend).
 
-|                       | URL                                                                                                                                  |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| 🎮 **Play**           | https://chess.quadtekk.in                                                                                                            |
-| 🔌 **API**            | https://chess-api.quadtekk.in                                                                                                        |
-| ❤️ **Health check**   | https://chess-api.quadtekk.in/health                                                                                                 |
-| 🗂️ **Issues & board** | [Issues](https://github.com/Quick-Chess/QuickChess_Backend/issues) · [Project board](https://github.com/orgs/Quick-Chess/projects/3) |
+|                       | URL                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🎮 **Play**           | https://chess.quadtekk.in                                                                                                                                                                   |
+| 🔌 **API**            | https://chess-api.quadtekk.in                                                                                                                                                               |
+| ❤️ **Health check**   | https://chess-api.quadtekk.in/health                                                                                                                                                        |
+| 🧪 **Test reports**   | [Backend](https://quick-chess.github.io/QuickChess_Backend/) · [Frontend](https://quick-chess.github.io/QuickChess_Frontend/) · [End-to-end](https://quick-chess.github.io/QuickChess_E2E/) |
+| 🗂️ **Issues & board** | [Issues](https://github.com/Quick-Chess/QuickChess_Backend/issues) · [Project board](https://github.com/orgs/Quick-Chess/projects/3)                                                        |
 
 ---
 
