@@ -5,13 +5,12 @@
  * issue #86): the browser connects to /ws/games/<gameId> (ws://localhost:3000/ws/games/<gameId>).
  *
  * Life of a connection:
- *   1. browser connects; the connection request carries the session cookies and an Origin
+ *   1. browser connects; the connection request carries the session cookie and an Origin
  *      header. A page from a site that isn't allowed is refused (HTTP 403), and a URL that isn't
  *      /ws/games/<well-formed game id> too (HTTP 404); no connection either way.
  *   2. the server checks, in order:
- *        the cookies   (no cookie or a bad token → closed with AUTH_FAILED; access token
- *                       expired but a refresh token sent → closed with TOKEN_EXPIRED: renew
- *                       over HTTP, then connect again)
+ *        the session   (better-auth's, read from the database: none, expired or ended → closed
+ *                       with AUTH_FAILED; sign in again)
  *        the game      (not in memory → closed with GAME_NOT_FOUND)
  *        the seat      (not one of its players → closed with NOT_A_PLAYER)
  *        the limit     (too many connections → closed with TOO_MANY_REQUESTS)
@@ -23,9 +22,10 @@
  *        the game leaves server memory (rematch window over, rematch started, cancelled,
  *        removed) → closed with GAME_ENDED, after the last 'game_state'. After a rematch the
  *        browser connects to game.rematch.nextGameId
- *        the access token runs out (checked on each message and by the heartbeat), or the user
- *        logs out → closed with TOKEN_EXPIRED: renew over HTTP, then connect again. After a
- *        logout only the other devices can renew; the browser that logged out goes to login.
+ *        its session ends: signed out (at once, through better-auth's session hook), or expired
+ *        (the heartbeat reads it again once its end time has passed, since use renews it)
+ *        → closed with TOKEN_EXPIRED; the browser finds out over HTTP that it must sign in
+ *        again. The user's other sessions (other devices) keep their connections.
  *
  * Reconnecting (page refresh, lost network) is the same as connecting the first time; the
  * browser receives the full current state. Clocks keep running while a player is disconnected.
@@ -39,15 +39,14 @@ import { GAME_ID_PATTERN } from '../game/game-id.js';
 import { readAppClientFromUserAgent } from '../lib/auth/app-client.js';
 import { findRequiredUpgrade } from '../lib/auth/app-version.js';
 import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
-import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameUpdated, onGameRemoved, onGameUpdated } from '../services/game-events.js';
 import * as gamesService from '../services/games.service.js';
 import {
-  SESSION_PROBLEM_MESSAGES,
-  authenticatePlayer,
+  NOT_SIGNED_IN,
   getPlayerLogFields,
+  readPlayerSession,
 } from '../services/players.service.js';
 import { onSessionEnded } from '../services/session-events.js';
 import { buildPlayerView } from '../game/clock.js';
@@ -189,14 +188,15 @@ export function attachWebSocketServer(
       return;
     }
 
-    void connectToGame(connection, readSessionTokens(req.headers.cookie));
+    void connectToGame(connection, req.headers.cookie ?? '');
   });
 
   // ── Heartbeat ──────────────────────────────────────────────────────────────
   // A browser that loses its network (laptop closed, Wi-Fi gone) does not say goodbye; its
   // connection would look open forever. Every interval we ping each connection; one that did
   // not answer the PREVIOUS ping is dead and gets terminated (which triggers 'close' above).
-  // A connection whose access token ran out is closed too, even if it sends nothing.
+  // A connection whose session's end time has passed has its session read again: closed if it
+  // really ended, kept (with the new end time) if use renewed it meanwhile.
   const heartbeat = setInterval(() => {
     const now = Date.now();
     for (const connection of connections.values()) {
@@ -204,9 +204,9 @@ export function attachWebSocketServer(
         connection.socket.terminate();
         continue;
       }
-      if (hasSessionExpired(connection, now)) {
-        closeExpiredSession(connection);
-        continue;
+      const { session } = connection;
+      if (session && !session.checking && now >= session.expiresAt) {
+        void checkSessionAgain(connection);
       }
       connection.isAlive = false;
       connection.socket.ping();
@@ -238,22 +238,29 @@ export function attachWebSocketServer(
     }
   });
 
-  // ── Logout: the user's open connections must renew their session ──────────
-  const stopListeningToSessions = onSessionEnded((userId) => {
-    closeConnectionsOf(userId);
+  // ── A session ended (signed out, later also ended elsewhere): its connections close ──
+  const stopListeningToSessions = onSessionEnded(({ sessionId, expired }) => {
+    closeConnectionsOfSession(sessionId, expired);
   });
 
   /**
-   * Close every open connection of this user with TOKEN_EXPIRED. Each one tries to renew its
-   * session: tabs of the browser that logged out can't (its cookies and login are gone) and go
-   * to the login page; the user's other devices renew and reconnect. Logout ends one device's
-   * login, so it must not log the other devices out.
+   * Close every connection opened with this session, with TOKEN_EXPIRED: the browser then
+   * learns over HTTP that it must sign in again. The user's other sessions (other devices) keep
+   * their connections: signing out on one device must not sign the others out. `expired`: the
+   * session had run out (better-auth deletes it when it reads it, e.g. checkSessionAgain), not
+   * signed out.
    */
-  function closeConnectionsOf(userId: string): void {
+  function closeConnectionsOfSession(sessionId: string, expired: boolean): void {
     for (const connection of connections.values()) {
-      if (connection.player?.playerId !== userId) continue;
-      logger.info('websocket closed: logged out', getConnectionLogFields(connection));
-      connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, 'Logged out');
+      if (connection.session?.id !== sessionId) continue;
+      logger.info(
+        expired ? 'websocket closed: session expired' : 'websocket closed: signed out',
+        getConnectionLogFields(connection),
+      );
+      connection.socket.close(
+        CLOSE_CODES.TOKEN_EXPIRED,
+        expired ? 'Session expired' : 'Signed out',
+      );
     }
   }
 
@@ -272,19 +279,6 @@ export function attachWebSocketServer(
         code: 'NOT_AUTHENTICATED',
         message: "Wait for 'authenticated' before sending messages",
       });
-      return;
-    }
-
-    // The access token ran out while connected: renew it over HTTP, then connect again.
-    // The error first, so the page knows this message was not handled (e.g. drops a move it
-    // shows as sent); frames arrive in order, so it comes before the close.
-    if (hasSessionExpired(connection, Date.now())) {
-      send(connection, {
-        type: 'error',
-        code: 'TOKEN_EXPIRED',
-        message: SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED,
-      });
-      closeExpiredSession(connection);
       return;
     }
 
@@ -342,18 +336,17 @@ export function attachWebSocketServer(
   }
 
   /**
-   * Check the session cookies, the game and the seat; then put the connection in the game's room
-   * and send the current state. With an expired access token the browser must renew it first
-   * (over HTTP: only that can hand out new cookies).
+   * Check the session, the game and the seat; then put the connection in the game's room and
+   * send the current state. The session is read from the database, not the 5-minute cookie
+   * cache: a connection lives long, and one opened with a session that just ended elsewhere
+   * must be refused.
    */
-  async function connectToGame(connection: Connection, cookies: SessionTokens): Promise<void> {
-    const session = await authenticatePlayer(cookies);
+  async function connectToGame(connection: Connection, cookie: string): Promise<void> {
+    const session = await readPlayerSession({ cookie }, { fresh: true });
     // Closed during the check (the browser left, or too many messages): nothing to do.
     if (connection.socket.readyState !== WebSocket.OPEN) return;
-    if ('problem' in session) {
-      const closeCode =
-        session.problem === 'TOKEN_EXPIRED' ? CLOSE_CODES.TOKEN_EXPIRED : CLOSE_CODES.AUTH_FAILED;
-      connection.socket.close(closeCode, SESSION_PROBLEM_MESSAGES[session.problem]);
+    if (!session) {
+      connection.socket.close(CLOSE_CODES.AUTH_FAILED, NOT_SIGNED_IN.message);
       return;
     }
 
@@ -372,7 +365,12 @@ export function attachWebSocketServer(
     }
 
     connection.player = session.player;
-    connection.sessionExpiresAt = session.sessionExpiresAt;
+    connection.session = {
+      id: session.sessionId,
+      expiresAt: session.expiresAt,
+      cookie,
+      checking: false,
+    };
     send(connection, { type: 'authenticated', player: buildPlayerView(session.player) });
 
     const alreadySent = enterRoom(connection);
@@ -401,14 +399,34 @@ export function attachWebSocketServer(
     }
   }
 
-  /** The access token this connection was opened with has run out (GitHub issue #2). */
-  function hasSessionExpired(connection: Connection, now: number): boolean {
-    return connection.sessionExpiresAt !== undefined && now >= connection.sessionExpiresAt;
-  }
-
-  function closeExpiredSession(connection: Connection): void {
-    logger.info('websocket closed: access expired', getConnectionLogFields(connection));
-    connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, SESSION_PROBLEM_MESSAGES.TOKEN_EXPIRED);
+  /**
+   * The session's end time has passed (GitHub issues #2, #131): read it again. Use renews a
+   * session (a page's HTTP calls), so it may still be good, with a later end time; otherwise
+   * the connection closes with TOKEN_EXPIRED. A session that ended early (sign-out) has
+   * already closed its connections through the session hook.
+   */
+  async function checkSessionAgain(connection: Connection): Promise<void> {
+    const current = connection.session;
+    if (!current) return;
+    current.checking = true;
+    try {
+      const session = await readPlayerSession({ cookie: current.cookie }, { fresh: true });
+      if (connection.socket.readyState !== WebSocket.OPEN) return;
+      if (session?.sessionId === current.id) {
+        current.expiresAt = session.expiresAt;
+        return;
+      }
+      logger.info('websocket closed: session expired', getConnectionLogFields(connection));
+      connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, 'Session expired');
+    } catch (error) {
+      // E.g. the database can't be reached: the connection stays, the next heartbeat tries again.
+      logger.warn('websocket session check failed', {
+        ...getConnectionLogFields(connection),
+        err: error,
+      });
+    } finally {
+      current.checking = false;
+    }
   }
 
   /** Open, authenticated connections of this player (one per game tab). */

@@ -19,8 +19,6 @@ const REQUIRED = {
   CORS_ORIGINS: 'http://localhost:5173',
   DATABASE_URL: 'postgresql://user@localhost/db',
   JWT_SECRET: 'a-secret-of-at-least-thirty-two-characters',
-  ACCESS_TOKEN_TTL: '15m',
-  REFRESH_TOKEN_TTL: '7d',
   BETTER_AUTH_SECRET: 'another-secret-of-at-least-32-characters',
   BETTER_AUTH_URL: 'http://localhost:3000',
 };
@@ -73,6 +71,13 @@ describe('parseEnv', () => {
     expect('APP_ORIGINS' in env).toBe(false);
   });
 
+  it('leftover ACCESS_TOKEN_TTL / REFRESH_TOKEN_TTL (removed in GitHub issue #131) are ignored, even invalid', () => {
+    // The production .env and the end-to-end workflow may still set them.
+    const env = parseEnv({ ...VALID, ACCESS_TOKEN_TTL: '15', REFRESH_TOKEN_TTL: 'soon' });
+    expect('ACCESS_TOKEN_TTL' in env).toBe(false);
+    expect('REFRESH_TOKEN_TTL' in env).toBe(false);
+  });
+
   it.each(Object.keys(REQUIRED))('%s missing or blank → refuses to start, naming it', (key) => {
     expect(parseError({ ...VALID, [key]: undefined })).toContain(key);
     expect(parseError({ ...VALID, [key]: '   ' })).toContain(key);
@@ -99,11 +104,11 @@ describe('parseEnv', () => {
   });
 
   it('reports every invalid variable at once', () => {
-    const message = parseError({ ...VALID, PORT: 'abc', ACCESS_TOKEN_TTL: '15' });
+    const message = parseError({ ...VALID, PORT: 'abc', JWT_SECRET: 'short' });
 
     expect(message).toContain('Invalid environment configuration');
     expect(message).toContain('PORT');
-    expect(message).toContain('ACCESS_TOKEN_TTL');
+    expect(message).toContain('JWT_SECRET');
   });
 
   it('refuses a JWT_SECRET shorter than 32 characters', () => {

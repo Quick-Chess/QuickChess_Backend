@@ -1,30 +1,41 @@
 /**
- * better-auth at /api/auth (GitHub issue #130) against a real Postgres (PGlite, every migration
- * applied), through the whole app (createApp): the mount and its body limit, the CSRF check and
- * trusted origins, the schema it writes, bcrypt, today's username rules, reserved names, the
- * 72-byte limit on every route that takes a password, and /update-user switched off (PR #140
- * review).
+ * better-auth at /api/auth (GitHub issues #130, #131) against a real Postgres (PGlite, every
+ * migration applied), through the whole app (createApp): the mount and its body limit, the CSRF
+ * check and trusted origins, the schema it writes, bcrypt, today's username rules, reserved names,
+ * the 72-byte limit on every route that takes a password, /update-user switched off (PR #140
+ * review), and since #131 the sessions on the real tables: the /auth wrappers, renewal, the
+ * sign-out hook and the answers without the token or ids.
  *
- * The app's own instance has sign-up off until the switch-over (#131); these tests build one with
- * it on, and one with it off.
+ * The app's own configuration (createAuth) on the Drizzle adapter, installed with setAuth for this
+ * file (the other tests use the in-memory adapter).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import supertest from 'supertest';
 import type { Express } from 'express';
 import { createApp } from '../../src/app.js';
-import { createAuth } from '../../src/auth/auth.js';
+import { createAuth, createDrizzleAuthDatabase, setAuth } from '../../src/auth/auth.js';
 import { hashPassword } from '../../src/lib/auth/password.js';
+import { type EndedSession, onSessionEnded } from '../../src/services/session-events.js';
+import { DAY_MS, moveClockBy } from '../support/clock.js';
 import { request } from '../support/request.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
 let database: TestDatabase;
 let app: Express;
-let appWithoutSignUp: Express;
 
 beforeAll(async () => {
   database = await useTestDatabase();
-  app = createApp({ auth: createAuth(database.db, { signUpEnabled: true }) });
-  appWithoutSignUp = createApp({ auth: createAuth(database.db, { signUpEnabled: false }) });
+  setAuth(createAuth(createDrizzleAuthDatabase(database.db)));
+  app = createApp();
 }, 60_000);
 beforeEach(async () => {
   await database.empty();
@@ -33,8 +44,7 @@ afterAll(async () => {
   await database.close();
 });
 
-const signUp = (body: object, target = app) =>
-  request(target).post('/api/auth/sign-up/email').send(body);
+const signUp = (body: object) => request(app).post('/api/auth/sign-up/email').send(body);
 const signInWithUsername = (username: string, password: string) =>
   request(app).post('/api/auth/sign-in/username').send({ username, password });
 const signInWithEmail = (email: string, password: string) =>
@@ -45,7 +55,7 @@ const dan = { username: 'dan-1', email: 'dan@example.com', password: 'password12
 /** The session cookie a response sets ("name=value"), or undefined. */
 function readSessionCookie(response: { headers: Record<string, unknown> }): string | undefined {
   const cookies = (response.headers['set-cookie'] as string[] | undefined) ?? [];
-  return cookies.find((cookie) => cookie.startsWith('better-auth.session_token='))?.split(';')[0];
+  return cookies.find((cookie) => cookie.startsWith('qc.session_token='))?.split(';')[0];
 }
 
 /** A user with a bcrypt password, written the way better-auth stores one. */
@@ -64,7 +74,7 @@ async function insertPasswordUser(username: string, email: string, password: str
 const count = async (table: string) =>
   (await database.query<{ n: number }>(`select count(*)::int as n from ${table}`))[0]!.n;
 
-describe('sign-up (on only in this test instance until #131)', () => {
+describe('sign-up', () => {
   it('creates the user, its password account (bcrypt) and a session; sets the cookie', async () => {
     const response = await signUp({
       username: '  Dan-1 ',
@@ -95,14 +105,6 @@ describe('sign-up (on only in this test instance until #131)', () => {
     ]);
     expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/); // bcrypt, 12 rounds
     expect(await count('sessions')).toBe(1);
-  });
-
-  it('off (the app’s setting until #131) → 400 EMAIL_PASSWORD_SIGN_UP_DISABLED, nothing written', async () => {
-    const response = await signUp(dan, appWithoutSignUp);
-
-    expect(response.status).toBe(400);
-    expect(response.body).toMatchObject({ code: 'EMAIL_PASSWORD_SIGN_UP_DISABLED' });
-    expect(await count('users')).toBe(0);
   });
 
   it.each(['guest_123', 'Admin', 'the_quickchess_team', 'api'])(
@@ -335,5 +337,120 @@ describe('the mount in app.ts', () => {
 
     expect(response.status).toBe(401); // parsed and checked; a missing body would be 400
     expect(response.body.error).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+  });
+});
+
+describe('sessions on the real tables (GitHub issue #131)', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('/auth/signup and /auth/login (the temporary wrappers) write the same rows as /api/auth', async () => {
+    const signedUp = await request(app).post('/auth/signup').send(dan);
+    expect(signedUp.status).toBe(201);
+    const loggedIn = await request(app)
+      .post('/auth/login')
+      .send({ login: 'DAN@example.com', password: dan.password });
+    expect(loggedIn.status).toBe(200);
+
+    const [user] = await database.query<Record<string, unknown>>('select * from users');
+    expect(user).toMatchObject({ username: 'dan-1', name: 'dan-1', password_hash: null });
+    const accounts = await database.query<Record<string, unknown>>('select * from accounts');
+    expect(accounts).toEqual([expect.objectContaining({ provider_id: 'credential' })]);
+    expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/);
+    expect(await count('sessions')).toBe(2); // one per sign-in
+    expect(await count('refresh_tokens')).toBe(0); // the old login's table is no longer written
+  });
+
+  it('a taken username or email through the wrapper → the old 409 codes', async () => {
+    await request(app).post('/auth/signup').send(dan).expect(201);
+
+    const sameName = await request(app)
+      .post('/auth/signup')
+      .send({ ...dan, username: 'DAN-1', email: 'other@example.com' });
+    const sameEmail = await request(app)
+      .post('/auth/signup')
+      .send({ ...dan, username: 'other', email: 'Dan@Example.com' });
+
+    expect(sameName.status).toBe(409);
+    expect(sameName.body.error.code).toBe('USERNAME_TAKEN');
+    expect(sameEmail.status).toBe(409);
+    expect(sameEmail.body.error.code).toBe('EMAIL_TAKEN');
+  });
+
+  it('sign-in and get-session answers carry no token and no ids', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const signIn = await signInWithUsername('dan-1', 'password123');
+    const cookie = readSessionCookie(signIn)!;
+    const [{ id: userId }] = (await database.query<{ id: string }>('select id from users')) as [
+      { id: string },
+    ];
+    const [{ id: sessionId, token }] = (await database.query<{ id: string; token: string }>(
+      'select id, token from sessions',
+    )) as [{ id: string; token: string }];
+
+    const session = await request(app).get('/api/auth/get-session').set('Cookie', cookie);
+
+    for (const body of [signIn.body, session.body]) {
+      const text = JSON.stringify(body);
+      expect(text).not.toContain(token);
+      expect(text).not.toContain(userId);
+      expect(text).not.toContain(sessionId);
+    }
+    expect(session.body.user).toMatchObject({ username: 'dan-1' });
+  });
+
+  it('a session used after a day moves its expiry in the table; after 7 unused days it is refused', async () => {
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+    const expiry = async () =>
+      (await database.query<{ expires_at: Date }>('select expires_at from sessions'))[0]!
+        .expires_at;
+    const first = await expiry();
+
+    moveClockBy(DAY_MS + 1_000);
+    await request(app).get('/me').set('Cookie', cookie).expect(200);
+    expect((await expiry()).getTime()).toBeGreaterThan(first.getTime());
+
+    moveClockBy(7 * DAY_MS + 1_000);
+    const expired = await request(app).get('/me').set('Cookie', cookie);
+    expect(expired.status).toBe(401);
+    expect(expired.body.error.code).toBe('MISSING_TOKEN');
+  });
+
+  it('signing out deletes the row and announces that session ended (its sockets close)', async () => {
+    const ended: EndedSession[] = [];
+    const stop = onSessionEnded((session) => ended.push(session));
+    try {
+      await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+      const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+      const [row] = await database.query<{ id: string; user_id: string }>(
+        'select id, user_id from sessions',
+      );
+
+      await request(app).post('/auth/logout').set('Cookie', cookie).expect(204);
+
+      expect(await count('sessions')).toBe(0);
+      expect(ended).toEqual([{ userId: row!.user_id, sessionId: row!.id, expired: false }]);
+    } finally {
+      stop();
+    }
+  });
+
+  it('an expired session found on a read is deleted and announced as expired', async () => {
+    const ended: EndedSession[] = [];
+    const stop = onSessionEnded((session) => ended.push(session));
+    try {
+      await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+      const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
+
+      moveClockBy(7 * DAY_MS + 1_000);
+      await request(app).get('/me').set('Cookie', cookie).expect(401);
+
+      expect(await count('sessions')).toBe(0);
+      expect(ended).toEqual([expect.objectContaining({ expired: true })]);
+    } finally {
+      stop();
+    }
   });
 });

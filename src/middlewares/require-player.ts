@@ -1,42 +1,42 @@
 /**
- * Protects a route: only a logged-in user may call it.
+ * Protects a route: only a signed-in user may call it.
  *
  *   router.post('/games', requirePlayer, createGame);
  *
- * Who is calling comes from the session cookies (lib/auth/session-cookies.ts), for the website
- * and the Android app alike.
+ * Who is calling comes from the better-auth session cookie (services/players.service.ts), for the
+ * website and the Android app alike (GitHub issue #131).
  *
  * The player is stored in `res.locals` (Express's per-request storage object); controllers read
- * it with getPlayer(res).
+ * it with getPlayer(res), and GET /me the account with getSessionUser(res).
  *
- *   valid access token     → go on (no database call)
- *   access token expired   → 401 TOKEN_EXPIRED: renew it (POST /auth/refresh), repeat the request
- *   none                   → 401: log in
+ *   a valid session   → go on (most requests: no database read, the 5-minute cookie cache)
+ *   none, or ended    → 401 MISSING_TOKEN: sign in again
  */
 import type { RequestHandler, Response } from 'express';
 import type { Player } from '../game/types.js';
 import { readClientKind } from '../lib/auth/app-client.js';
-import { readSessionTokens } from '../lib/auth/session-cookies.js';
 import { InternalError, UnauthorizedError } from '../lib/errors/index.js';
 import { setRequestPlayer } from '../lib/request-context/index.js';
 import {
-  SESSION_PROBLEM_MESSAGES,
-  authenticatePlayer,
+  NOT_SIGNED_IN,
   getPlayerLogFields,
+  readPlayerSession,
+  type PublicUser,
 } from '../services/players.service.js';
 import { recordPlayerSeen } from '../services/insights/live-metrics.js';
 
 export const requirePlayer: RequestHandler = async (req, res, next) => {
-  const session = await authenticatePlayer(readSessionTokens(req.headers.cookie));
-  if ('problem' in session) {
-    throw new UnauthorizedError(SESSION_PROBLEM_MESSAGES[session.problem], {
-      code: session.problem,
-    });
+  const session = await readPlayerSession(req.headers);
+  if (!session) {
+    throw new UnauthorizedError(NOT_SIGNED_IN.message, { code: NOT_SIGNED_IN.code });
   }
+
+  // A renewed session comes with a new cookie: the browser keeps it, also on a 4xx answer.
+  if (session.setCookies.length > 0) res.append('Set-Cookie', session.setCookies);
 
   const { player } = session;
   res.locals.player = player;
-  res.locals.sessionExpiresAt = session.sessionExpiresAt;
+  res.locals.sessionUser = session.user;
   setRequestPlayer(getPlayerLogFields(player)); // the logs of this request now say who it was
   recordPlayerSeen(player.playerId, readClientKind(req.headers)); // "online now" (#106)
   next();
@@ -50,11 +50,9 @@ export function getPlayer(res: Response): Player {
   return player;
 }
 
-/** When the caller's access token runs out (ms since 1970). Routes with requirePlayer only. */
-export function getSessionExpiresAt(res: Response): number {
-  const expiresAt = res.locals.sessionExpiresAt as number | undefined;
-  if (expiresAt === undefined) {
-    throw new InternalError('getSessionExpiresAt() called on a route without requirePlayer');
-  }
-  return expiresAt;
+/** The signed-in account, as the browser sees it. Routes with requirePlayer only. */
+export function getSessionUser(res: Response): PublicUser {
+  const user = res.locals.sessionUser as PublicUser | undefined;
+  if (!user) throw new InternalError('getSessionUser() called on a route without requirePlayer');
+  return user;
 }

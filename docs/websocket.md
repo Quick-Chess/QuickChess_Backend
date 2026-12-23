@@ -10,8 +10,8 @@ JSON object with a `type`.
    request. The server checks the session, that the game exists, and that you play in it, then
    sends `{ "type": "authenticated", "player" }`, the current `game_state` and
    `opponent_presence`, with no message from you. Otherwise it closes the connection: `4401` (no
-   cookie, or a bad one), `4409` (access token expired: renew, then connect again), `4404` (no
-   such game), `4403` (not your game). Wait for `authenticated` before sending anything.
+   session, or it expired or ended: sign in again), `4404` (no such game), `4403` (not your
+   game). Wait for `authenticated` before sending anything.
    **The Android app** connects like the website, with its cookie
    ([api.md](api.md#the-android-app)). Its version comes from the upgrade request's User-Agent
    (`QuickChessAndroid/<version>`, #145): an app older than `MIN_ANDROID_VERSION` is closed with
@@ -25,9 +25,8 @@ JSON object with a `type`.
 4. When the game leaves server memory (rematch window over, rematch started, cancelled, removed),
    the server sends the last `game_state`, then closes the connection with `4000`. After a
    rematch, connect to `game.rematch.nextGameId`.
-5. When the access token runs out (15 minutes) or the user logs out, the server closes the
-   connection with `4409`: renew, then connect again (see
-   [Session expiry and logout](#session-expiry-and-logout)).
+5. When the session ends (signed out on this device, or expired), the server closes the
+   connection with `4409` (see [Session expiry and sign-out](#session-expiry-and-sign-out)).
 
 | Direction        | Message                                    | Meaning                                        |
 | ---------------- | ------------------------------------------ | ---------------------------------------------- |
@@ -195,15 +194,15 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                                                          |
-| ------ | ----------------------------------------------------------------------------------------------- |
-| `4000` | The game left server memory (after its last `game_state`): don't reconnect to it                |
-| `4401` | No session cookie, or its token is unknown or expired                                           |
-| `4403` | The game exists, but you don't play in it: don't retry                                          |
-| `4404` | No such game (never existed, or already removed): don't retry                                   |
-| `4409` | Access token expired, or the user logged out: `POST /auth/refresh`, connect again (401: log in) |
-| `4429` | Too many messages, or too many connections: don't retry                                         |
-| `1001` | Server shutting down (reconnect when it is back)                                                |
+| Code   | Reason                                                                                         |
+| ------ | ---------------------------------------------------------------------------------------------- |
+| `4000` | The game left server memory (after its last `game_state`): don't reconnect to it               |
+| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                  |
+| `4403` | The game exists, but you don't play in it: don't retry                                         |
+| `4404` | No such game (never existed, or already removed): don't retry                                  |
+| `4409` | The connection's session ended while connected (signed out, expired): check over HTTP, sign in |
+| `4429` | Too many messages, or too many connections: don't retry                                        |
+| `1001` | Server shutting down (reconnect when it is back)                                               |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
@@ -226,36 +225,35 @@ below them.
 - **Per IP:** not yet. Behind nginx every connection looks like it comes from nginx itself, so
   this waits for the real client IP (GitHub issue #6).
 
-## Session expiry and logout
+## Session expiry and sign-out
 
-The session cookie is checked when the connection opens, and again while it stays open
-(GitHub issue #2):
+The session is better-auth's (GitHub issue #131): the cookie `qc.session_token`, 7 days, renewed
+by use. It is read from the database when the connection opens (never from the 5-minute cookie
+cache, so a session that just ended elsewhere is refused), and followed while the connection
+stays open (GitHub issue #2):
 
-- **The access token runs out** (15 minutes, `ACCESS_TOKEN_TTL`): the next message is not
-  handled; it gets `{ type: "error", code: "TOKEN_EXPIRED" }` (so the page can drop a move it
-  already shows), then the connection is closed with `4409` (reason `Access expired`). A
-  connection that sends nothing is closed by the heartbeat, within 10 seconds of the token
-  running out. The 15 minutes count from when the token was issued (login or the last renewal),
-  not from when the connection opened: a connection opened with a 14-minute-old token is closed
-  after about a minute.
-- **The user logs out** (`POST /auth/logout`): every open connection of that user is closed with
-  `4409` (reason `Logged out`) within a moment. Each one tries `POST /auth/refresh`: tabs of the
-  browser that logged out get `401` (their login is gone) and go to the login page; the user's
-  other devices are still logged in, renew, and reconnect.
+- **Signed out on this device** (`POST /auth/logout`, or better-auth's `sign-out`): the session
+  is deleted, and better-auth's session hook closes that session's connections at once with
+  `4409` (reason `Signed out`). The user's other devices have their own sessions and stay
+  connected. (Later "log out everywhere", a password change or a ban end sessions the same way.)
+- **Expired:** when the session's end time passes, the heartbeat (every 10 seconds) reads the
+  session again. Use renews it (the page's HTTP calls do), so it is usually still good: the
+  connection simply continues. If it really ended, the connection closes with `4409` (reason
+  `Session expired`).
 
-After a renewal the browser connects again to the same game. In a game this is a short
-reconnect about every 15 minutes: the opponent briefly sees `opponent_presence: false`, then
-`true`; the 1-minute disconnect rule easily covers it.
+After a `4409` the page asks over HTTP whether it is still signed in; if not, it shows sign-in.
+(Until frontend #123 it calls `POST /auth/refresh`, which always answers `401`: the same result.)
+Messages are not checked one by one any more: there is no `TOKEN_EXPIRED` error message.
 
 **Try it in a browser:** start the server, open `http://localhost:3000/health`, press F12 →
 Console, and paste (with an account you signed up):
 
 ```js
-await fetch('/auth/login', {
+await fetch('/api/auth/sign-in/username', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ login: 'alice', password: '…' }),
-}); // sets the session cookies
+  body: JSON.stringify({ username: 'alice', password: '…' }),
+}); // sets the session cookie
 const game = await (
   await fetch('/games', {
     method: 'POST',
@@ -271,7 +269,7 @@ console.log('game id:', game.gameId);
 ```
 
 Then, in a **private window or another browser** (the cookie is shared by all tabs of one
-browser), join that game id with another account (`POST /auth/login`, then `POST /games/<id>/join`):
+browser), join that game id with another account (sign in the same way, then `POST /games/<id>/join`):
 the first window logs a new `game_state` with `status: "active"`. Then play from the first
 window (it is white):
 

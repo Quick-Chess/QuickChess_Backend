@@ -26,6 +26,7 @@ describe('login', () => {
     const res = await supertest(app).post('/auth/signup').set('Origin', TEST_ORIGIN).send(alice);
     expect(res.status).toBe(201);
     expect(res.body.tokens).toBeUndefined();
+    expect(res.body.token).toBeUndefined();
     expect(res.headers['set-cookie']).toBeDefined();
   });
 });
@@ -89,10 +90,10 @@ describe('CSRF and CORS', () => {
 // The Android app's token login is gone (GitHub issue #157): the pieces an old app sends are
 // ignored, and only the session cookies count.
 describe('the old token login is removed', () => {
-  it('a bearer token alone is not a session (401 MISSING_TOKEN)', async () => {
+  it('a bearer token alone is not a session, not even the session token (401 MISSING_TOKEN)', async () => {
     const player = await createTestPlayer();
-    const accessToken = player.cookie.replace('qc_access=', '');
-    const res = await supertest(app).get('/me').set('Authorization', `Bearer ${accessToken}`);
+    const sessionToken = player.cookie.replace('qc.session_token=', '');
+    const res = await supertest(app).get('/me').set('Authorization', `Bearer ${sessionToken}`);
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('MISSING_TOKEN');
   });
@@ -141,17 +142,14 @@ describe('the old token login is removed', () => {
     expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
   });
 
-  it('refresh and logout read the cookie only; a refresh token in the body is ignored', async () => {
-    const signup = await supertest(app).post('/auth/signup').set('Origin', TEST_ORIGIN).send(alice);
-    const cookies = ([] as string[]).concat(signup.headers['set-cookie'] ?? []);
-    const refreshCookie = cookies.find((c) => c.startsWith('qc_refresh='))?.split(';')[0] ?? '';
-    expect(refreshCookie).not.toBe('');
-    const refreshToken = refreshCookie.replace('qc_refresh=', '');
+  it('logout reads the cookie only; a token in the body ends nothing (GitHub issue #131)', async () => {
+    const player = await createTestPlayer();
+    const sessionToken = player.cookie.replace('qc.session_token=', '');
 
     const refresh = await supertest(app)
       .post('/auth/refresh')
       .set('Origin', TEST_ORIGIN)
-      .send({ refreshToken });
+      .send({ refreshToken: sessionToken });
     expect(refresh.status).toBe(401);
     expect(refresh.body.error.code).toBe('MISSING_TOKEN');
 
@@ -159,14 +157,11 @@ describe('the old token login is removed', () => {
     const logout = await supertest(app)
       .post('/auth/logout')
       .set('Origin', TEST_ORIGIN)
-      .send({ refreshToken });
+      .send({ refreshToken: sessionToken, token: sessionToken });
     expect(logout.status).toBe(204);
 
-    // …so the cookie still renews it.
-    const renewed = await supertest(app)
-      .post('/auth/refresh')
-      .set('Origin', TEST_ORIGIN)
-      .set('Cookie', refreshCookie);
-    expect(renewed.status).toBe(204);
+    // …so the cookie still works.
+    const me = await supertest(app).get('/me').set('Cookie', player.cookie);
+    expect(me.status).toBe(200);
   });
 });

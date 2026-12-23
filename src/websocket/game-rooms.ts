@@ -19,15 +19,27 @@ export interface Connection {
   gameId: string;
   /** Set once the session cookie and the seat have been checked ('authenticated' was sent). */
   player?: Player;
-  /**
-   * Set with `player`: when the access token runs out (ms since 1970). After that the
-   * connection is closed with TOKEN_EXPIRED (GitHub issue #2).
-   */
-  sessionExpiresAt?: number;
+  /** Set with `player`: the better-auth session it was opened with (GitHub issue #131). */
+  session?: ConnectionSession;
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */
   isAlive: boolean;
   /** How many messages this connection may still send (GitHub issue #1). */
   rateLimiter: MessageRateLimiter;
+}
+
+/** The session behind a connection. */
+export interface ConnectionSession {
+  /** better-auth's session id: the connection closes when that session ends. */
+  id: string;
+  /**
+   * When the session ends unless it is used (ms since 1970). Sessions are renewed by use, so
+   * after this time the session is read again before the connection is closed (ws-server.ts).
+   */
+  expiresAt: number;
+  /** The connection request's Cookie header, to read the session again. Kept in memory only. */
+  cookie: string;
+  /** A second read is under way (at most one at a time). */
+  checking: boolean;
 }
 
 export class GameRooms {

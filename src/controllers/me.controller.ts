@@ -3,18 +3,18 @@
  * Validate the input, call the service, send the response.
  */
 import type { RequestHandler } from 'express';
-import { getPlayer } from '../middlewares/require-player.js';
-import * as authService from '../services/auth.service.js';
+import { getPlayer, getSessionUser } from '../middlewares/require-player.js';
 import * as gameRecordsService from '../services/game-records.service.js';
 import * as gamesService from '../services/games.service.js';
 import { gameIdSchema, pastGamesSchema } from '../validators/games.validators.js';
 
 /**
  * GET /me (logged in) → 200 { user: { username, email, createdAt } }
- * The browser calls it on page load to find out whether it is still logged in (401 → no).
+ * The browser calls it on page load to find out whether it is still logged in (401 → no). The
+ * account comes with the session (GitHub issue #131), so no extra read.
  */
-export const getMe: RequestHandler = async (_req, res) => {
-  res.json({ user: await authService.getUser(getPlayer(res).playerId) });
+export const getMe: RequestHandler = (_req, res) => {
+  res.json({ user: getSessionUser(res) });
 };
 
 /**

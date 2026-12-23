@@ -1,5 +1,5 @@
 /**
- * More small paths (#120): refreshing without a cookie, a garbage refresh token, creating an
+ * More small paths (#120): refreshing (always 401 since #131), creating an
  * admin, forgetting players not seen for a week, the database's foreign keys, and the database
  * client's own checks.
  */
@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { createApp } from '../../src/app.js';
 import { checkDatabaseConnection } from '../../src/db/client.js';
-import { games, moves, refreshTokens, users } from '../../src/db/schema/index.js';
+import { accounts, games, moves, sessions, users } from '../../src/db/schema/index.js';
 import { checkLoginPassword } from '../../src/lib/auth/password.js';
 import { createAdmin } from '../../src/services/admin-auth.service.js';
 import {
@@ -16,7 +16,6 @@ import {
   readPlayerActivity,
   recordPlayerSeen,
 } from '../../src/services/insights/live-metrics.js';
-import { renewTokens } from '../../src/services/refresh-tokens.service.js';
 import { clearAdmins, memoryAdminUsersRepository } from '../support/memory-repositories.js';
 import { request } from '../support/request.js';
 
@@ -30,13 +29,6 @@ describe('auth', () => {
     const res = await request(createApp()).post('/auth/refresh');
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('MISSING_TOKEN');
-  });
-
-  it('a refresh token that is not one of ours → 401 INVALID_TOKEN', async () => {
-    await expect(renewTokens('not-a-token')).rejects.toMatchObject({
-      statusCode: 401,
-      code: 'INVALID_TOKEN',
-    });
   });
 
   it('creating an admin stores a password hash, never the password', async () => {
@@ -77,13 +69,16 @@ describe('the database schema', () => {
       return `${ref.columns.map((c) => c.name).join()} → ${to}.${ref.foreignColumns.map((c) => c.name).join()} (${fk.onDelete})`;
     });
 
-  it('a deleted account keeps its games (unlinked) and loses its logins', () => {
+  it('a deleted account keeps its games (unlinked) and loses its sessions and passwords', () => {
     expect(links(games).sort()).toEqual([
       'blackUserId → users.id (set null)',
       'rematchOf → games.id (set null)',
       'whiteUserId → users.id (set null)',
     ]);
-    expect(links(refreshTokens)).toEqual(['userId → users.id (cascade)']);
+    // better-auth's tables (GitHub issue #131): its session hook fires for these deletions only
+    // when better-auth deletes them itself, so a deleted user's sockets are not closed by SQL.
+    expect(links(sessions)).toEqual(['userId → users.id (cascade)']);
+    expect(links(accounts)).toEqual(['userId → users.id (cascade)']);
   });
 
   it('a deleted game takes its moves with it; accounts link to nothing', () => {

@@ -1,48 +1,75 @@
 /**
- * Players: the logged-in user behind a request or WebSocket connection.
+ * Players: the signed-in user behind a request or WebSocket connection (GitHub issue #131).
  *
- * The access token in the session cookie says who it is, so no database call is needed.
- * One rule for both HTTP (middlewares/require-player.ts) and the WebSocket (ws-server.ts).
+ * The session cookie (qc.session_token) is a better-auth session (src/auth/auth.ts). One rule for
+ * both HTTP (middlewares/require-player.ts) and the WebSocket (ws-server.ts):
+ *   a valid session   → the player, the session's id and when it ends
+ *   anything else     → undefined: 401 MISSING_TOKEN / close 4401, sign in again
+ * There is no "renew and try again" any more: better-auth renews a session by itself while it is
+ * used (SESSION in auth.ts), so a session that is gone is gone.
  */
+import type { IncomingHttpHeaders } from 'node:http';
+import { fromNodeHeaders } from 'better-auth/node';
+import { getAuth } from '../auth/auth.js';
 import type { Player } from '../game/types.js';
-import type { SessionTokens } from '../lib/auth/session-cookies.js';
-import { readAccessToken } from '../lib/auth/tokens.js';
 import type { PlayerLogFields } from '../lib/request-context/index.js';
 
-/** Why there is no player. The values are the HTTP error codes. */
-export type SessionProblem = 'MISSING_TOKEN' | 'TOKEN_EXPIRED' | 'INVALID_TOKEN';
+/** The 401 code and message (HTTP) and the close reason (WebSocket) without a session. */
+export const NOT_SIGNED_IN = { code: 'MISSING_TOKEN', message: 'Not logged in' } as const;
 
-/** The 401 message (HTTP) and the close reason (WebSocket) for each problem. */
-export const SESSION_PROBLEM_MESSAGES: Record<SessionProblem, string> = {
-  MISSING_TOKEN: 'Not logged in',
-  TOKEN_EXPIRED: 'Access expired',
-  INVALID_TOKEN: 'Unknown or expired session',
-};
+/** A user as the browser sees it: no id. */
+export interface PublicUser {
+  username: string;
+  email: string;
+  createdAt: Date;
+}
 
-/**
- * The player these session tokens belong to, or why there is none:
- *   no session cookie                             → MISSING_TOKEN: log in
- *   no valid access token, but a refresh token    → TOKEN_EXPIRED: renew (POST /auth/refresh),
- *                                                   then try again
- *   anything else                                 → INVALID_TOKEN: log in
- *
- * sessionExpiresAt: when the access token runs out (ms since 1970). The WebSocket uses it to
- * close a connection that stays open longer than that (GitHub issue #2).
- */
-export async function authenticatePlayer(
-  tokens: SessionTokens,
-): Promise<{ player: Player; sessionExpiresAt: number } | { problem: SessionProblem }> {
-  if (!tokens.access && !tokens.refresh) return { problem: 'MISSING_TOKEN' };
+export interface PlayerSession {
+  player: Player;
+  /** For GET /me. */
+  user: PublicUser;
+  /** better-auth's session id: its WebSocket connections close when it ends. */
+  sessionId: string;
+  /** When the session ends unless it is used again (ms since 1970). */
+  expiresAt: number;
+  /**
+   * Cookies to send back (Set-Cookie): a renewed session or a refreshed cache. HTTP forwards
+   * them, or the browser's cookie would run out 7 days after sign-in however often it is used.
+   */
+  setCookies: string[];
+}
 
-  const tokenUser = tokens.access && (await readAccessToken(tokens.access));
-  if (tokenUser) {
-    return {
-      player: { playerId: tokenUser.userId, name: tokenUser.username },
-      sessionExpiresAt: tokenUser.expiresAt,
-    };
-  }
+export interface ReadSessionOptions {
+  /**
+   * Read the database, not the 5-minute cookie cache (auth.ts SESSION): for the WebSocket, whose
+   * connections live long and can't receive cookies. A session ended elsewhere is then refused
+   * at once.
+   */
+  fresh?: boolean;
+}
 
-  return { problem: tokens.refresh ? 'TOKEN_EXPIRED' : 'INVALID_TOKEN' };
+/** The session the request's cookies belong to, or undefined (none, expired or ended). */
+export async function readPlayerSession(
+  headers: IncomingHttpHeaders,
+  { fresh = false }: ReadSessionOptions = {},
+): Promise<PlayerSession | undefined> {
+  const { headers: responseHeaders, response } = await getAuth().api.getSession({
+    headers: fromNodeHeaders(headers),
+    query: fresh ? { disableCookieCache: true } : {},
+    returnHeaders: true,
+  });
+  if (!response) return undefined;
+
+  const { session, user } = response;
+  // Every account has a username (sign-up requires one, auth.ts); `name` is the same value.
+  const name = user.username ?? user.name;
+  return {
+    player: { playerId: user.id, name },
+    user: { username: name, email: user.email, createdAt: user.createdAt },
+    sessionId: session.id,
+    expiresAt: session.expiresAt.getTime(),
+    setCookies: responseHeaders.getSetCookie(),
+  };
 }
 
 /** Who this player is, for log entries. */

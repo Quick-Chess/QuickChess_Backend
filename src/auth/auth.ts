@@ -1,21 +1,23 @@
 /**
- * better-auth: the sign-in system replacing this project's own (GitHub epic #138). This is its
- * single instance; app.ts serves it under /api/auth (e.g. POST /api/auth/sign-in/username).
- *
- * Foundation only (GitHub issue #130): it runs next to the old /auth routes, which the app still
- * uses. Nothing switches over until #131, which also turns sign-up on; until then nobody can
- * create an account here that the current app couldn't log into.
+ * better-auth: the sign-in system of QuickChess (GitHub epic #138). Every login and session is
+ * one of its sessions (GitHub issue #131), for the website and the Android app alike (the app's
+ * page runs on the website's address, frontend #136). app.ts serves it under /api/auth (e.g.
+ * POST /api/auth/sign-in/username); requirePlayer and the WebSocket read its sessions
+ * (services/players.service.ts). The old /auth/* URLs are thin wrappers around it until the
+ * frontend has moved to /api/auth (controllers/auth.controller.ts, removed in #161).
  *
  *   users / accounts / sessions / verifications   its tables (src/db/schema/)
  *   passwords                                     bcrypt, as before (lib/auth/password.ts)
  *   usernames                                     the username plugin, with today's rules, plus
  *                                                 reserved names at sign-up (auth.validators.ts)
+ *   the session                                   the httpOnly cookie qc.session_token: 7 days,
+ *                                                 renewed by use (see SESSION below)
  *
  * Every setting is passed in explicitly: better-auth would otherwise read BETTER_AUTH_* from
  * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
  * this project reads settings only through config/env.ts and behaves the same everywhere.
  */
-import { betterAuth } from 'better-auth';
+import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { username } from 'better-auth/plugins';
@@ -24,6 +26,7 @@ import { getDb, type Database } from '../db/client.js';
 import { accounts, sessions, users, verifications } from '../db/schema/index.js';
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
 import { logger } from '../lib/logger/index.js';
+import { emitSessionEnded } from '../services/session-events.js';
 import {
   fitsPasswordLimit,
   hasUsernameFormat,
@@ -45,17 +48,74 @@ const PATHS_WITH_PASSWORD = new Set([
 ]);
 const PASSWORD_FIELDS = ['password', 'newPassword', 'currentPassword'] as const;
 
-const normalizeUsername = (value: string) => value.trim().toLowerCase();
+/**
+ * better-auth's routes that answer `{ token, user }`: the session token in the body as well as in
+ * the cookie (for clients without cookies). QuickChess only uses the httpOnly cookie, so the token
+ * is taken out of the body: page JavaScript (an XSS bug) can't read it there either (#131). For
+ * browsers the user's id is taken out too.
+ */
+const PATHS_ANSWERING_WITH_TOKEN = new Set([
+  '/sign-up/email',
+  '/sign-in/email',
+  '/sign-in/username',
+]);
 
-export interface AuthSettings {
-  /**
-   * Whether players can sign up here. Off in the app until the switch-over (#131); the tests
-   * build their own instance with it on.
-   */
-  signUpEnabled: boolean;
+/** The session fields get-session doesn't send to browsers: the token and the ids. */
+const SESSION_FIELDS_NOT_SENT = ['token', 'id', 'userId'];
+
+type FieldMap = Record<string, unknown>;
+
+const isFieldMap = (value: unknown): value is FieldMap =>
+  typeof value === 'object' && value !== null;
+
+/** get-session's answer when there is a session (null otherwise). */
+function isSessionAnswer(value: unknown): value is { session: FieldMap; user: FieldMap } {
+  return isFieldMap(value) && isFieldMap(value.session) && isFieldMap(value.user);
 }
 
-export function createAuth(db: Database, settings: AuthSettings) {
+/** A copy without the named fields (the original is left alone: better-auth may still use it). */
+function omitFields(source: FieldMap, fields: readonly string[]): FieldMap {
+  return Object.fromEntries(Object.entries(source).filter(([key]) => !fields.includes(key)));
+}
+
+const normalizeUsername = (value: string) => value.trim().toLowerCase();
+
+const DAY_SECONDS = 24 * 60 * 60;
+
+/**
+ * How long a session lasts (GitHub issue #131). Constants rather than settings: they are the same
+ * everywhere, and the tests move the clock instead of shortening them.
+ *   expiresIn   7 days after it was last renewed
+ *   updateAge   renewed (another 7 days, and a new cookie) on the first use after 1 day, so a
+ *               player who comes back within a week stays signed in
+ *   cookieCache the session is also kept for 5 minutes in a second signed cookie
+ *               (qc.session_data), so most requests need no database read. The price: a session
+ *               ended elsewhere (signed out on another device, later a ban) still passes HTTP
+ *               checks for up to 5 minutes. The WebSocket never uses it (players.service.ts) and
+ *               its sockets close at once (the session hook below).
+ */
+export const SESSION = {
+  expiresIn: 7 * DAY_SECONDS,
+  updateAge: DAY_SECONDS,
+  cookieCache: { enabled: true, maxAge: 5 * 60 },
+} as const;
+
+/** Where better-auth keeps its users and sessions: Postgres, or memory in the tests. */
+export type AuthDatabase = BetterAuthOptions['database'];
+
+/** The Postgres tables (src/db/schema/), for createAuth. */
+export function createDrizzleAuthDatabase(db: Database): AuthDatabase {
+  return drizzleAdapter(db, {
+    provider: 'pg',
+    // Its models (user, session, …) are these tables: usePlural maps "user" to `users`.
+    schema: { users, sessions, accounts, verifications },
+    usePlural: true,
+    // A sign-up writes the user and its password account together, or neither.
+    transaction: true,
+  });
+}
+
+export function createAuth(database: AuthDatabase) {
   return betterAuth({
     appName: 'QuickChess',
     baseURL: env.BETTER_AUTH_URL,
@@ -69,14 +129,7 @@ export function createAuth(db: Database, settings: AuthSettings) {
     // made-up displayUsername or image. Turned back on, with its rules, by a rename feature.
     disabledPaths: ['/update-user'],
 
-    database: drizzleAdapter(db, {
-      provider: 'pg',
-      // Its models (user, session, …) are these tables: usePlural maps "user" to `users`.
-      schema: { users, sessions, accounts, verifications },
-      usePlural: true,
-      // A sign-up writes the user and its password account together, or neither.
-      transaction: true,
-    }),
+    database,
     advanced: {
       // Ids stay UUIDs, like every user id so far (games.white_user_id refers to them).
       database: { generateId: 'uuid' },
@@ -84,11 +137,39 @@ export function createAuth(db: Database, settings: AuthSettings) {
       // Its default turns it off when NODE_ENV is "test", which would let the tests pass
       // without it.
       disableOriginCheck: false,
+      // Cookies: qc.session_token (and qc.session_data, the cache). The same flags as the old
+      // login's cookie: httpOnly (page JavaScript can't read it), SameSite=Lax (other sites'
+      // requests don't carry it; check-origin.ts covers the rest), Secure (https only; browsers
+      // also accept it on http://localhost). useSecureCookies stays off only because it would
+      // rename them __Secure-qc.…, which some browsers refuse on http://localhost (local
+      // development, the end-to-end tests); Secure itself is always set.
+      cookiePrefix: 'qc',
+      useSecureCookies: false,
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', secure: true, path: '/' },
+    },
+    session: SESSION,
+
+    // A session that ends (sign-out now; later "log out everywhere", a password change, a ban)
+    // closes its WebSocket connections at once (services/session-events.ts → ws-server.ts).
+    // better-auth runs this for every deleted session row, one by one also when it deletes
+    // several at once.
+    databaseHooks: {
+      session: {
+        delete: {
+          after: async (session) => {
+            emitSessionEnded({
+              userId: session.userId,
+              sessionId: session.id,
+              // better-auth also deletes a session it finds expired when reading it.
+              expired: session.expiresAt.getTime() <= Date.now(),
+            });
+          },
+        },
+      },
     },
 
     emailAndPassword: {
       enabled: true,
-      disableSignUp: !settings.signUpEnabled,
       minPasswordLength: 8,
       // Characters; the real limit is 72 bytes, checked in the hook below.
       maxPasswordLength: 72,
@@ -147,6 +228,30 @@ export function createAuth(db: Database, settings: AuthSettings) {
           delete body.image;
         }
       }),
+      // Runs after every better-auth route. Changes the answer in place, so the cookies it set
+      // (Set-Cookie headers) are untouched.
+      after: createAuthMiddleware(async (ctx) => {
+        const returned: unknown = ctx.context.returned;
+        if (PATHS_ANSWERING_WITH_TOKEN.has(ctx.path)) {
+          if (returned && typeof returned === 'object') Reflect.deleteProperty(returned, 'token');
+          // Browsers also get the user without its id (no ids to the frontend). The /auth
+          // wrappers call these routes through auth.api (no ctx.request) and need the id.
+          if (ctx.request && isFieldMap(returned) && isFieldMap(returned.user)) {
+            return ctx.json({ ...returned, user: omitFields(returned.user, ['id']) });
+          }
+          return;
+        }
+        // GET /api/auth/get-session answers { session, user } with the session token, the
+        // session id and the user id: browsers get it without them (no ids to the frontend).
+        // Only for HTTP requests (ctx.request): the server's own auth.api.getSession calls
+        // (players.service.ts) need the ids and have no request.
+        if (ctx.path === '/get-session' && ctx.request && isSessionAnswer(returned)) {
+          return ctx.json({
+            session: omitFields(returned.session, SESSION_FIELDS_NOT_SENT),
+            user: omitFields(returned.user, ['id']),
+          });
+        }
+      }),
     },
 
     // Its own limiter is off until GitHub issue #5 (it needs the real client address behind
@@ -166,5 +271,20 @@ export function createAuth(db: Database, settings: AuthSettings) {
 
 export type Auth = ReturnType<typeof createAuth>;
 
-/** The app's instance: sign-up off until the switch-over (GitHub issue #131). */
-export const auth: Auth = createAuth(getDb(), { signUpEnabled: false });
+// ── The active instance ──────────────────────────────────────────────────────
+
+let instance: Auth | undefined;
+
+/** The app's instance, on Postgres (created on first use). */
+export function getAuth(): Auth {
+  instance ??= createAuth(createDrizzleAuthDatabase(getDb()));
+  return instance;
+}
+
+/**
+ * Replace the instance, like the repositories' setXRepository: the tests use one on memory
+ * (tests/support/test-auth.ts) or on PGlite (tests/db/).
+ */
+export function setAuth(replacement: Auth): void {
+  instance = replacement;
+}

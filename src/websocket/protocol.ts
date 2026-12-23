@@ -40,9 +40,9 @@
  * server memory (rematch window over, rematch started, cancelled, removed) the connection is
  * closed with GAME_ENDED, after the last 'game_state'.
  *
- * The session is checked again while connected: when the access token runs out or the user logs
- * out, the connection is closed with TOKEN_EXPIRED (GitHub issue #2). A message that arrives
- * after the token ran out is not handled: it gets an error TOKEN_EXPIRED, then the close.
+ * The session is followed while connected (GitHub issues #2, #131): when it ends (signed out:
+ * at once; expired: within one heartbeat, about 10 seconds) the connection is closed with
+ * TOKEN_EXPIRED. Signing out on one device leaves the other devices' connections open.
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
@@ -91,16 +91,17 @@ export const CLOSE_CODES = {
    * Don't reconnect to this game.
    */
   GAME_ENDED: 4000,
-  /** No session cookie, or its token is unknown or expired. */
+  /** No session cookie, or its session is unknown, expired or ended: sign in again. */
   AUTH_FAILED: 4401,
   /** The game exists, but you are not one of its players. Don't reconnect. */
   NOT_A_PLAYER: 4403,
   /** No such game in server memory (never existed, or already removed). Don't reconnect. */
   GAME_NOT_FOUND: 4404,
   /**
-   * Renew the session (POST /auth/refresh), then connect again. Sent when connecting with an
-   * expired access token, when it runs out while connected (reason "Access expired"), and when
-   * the user logs out (reason "Logged out"; GitHub issue #2). If the renewal fails: log in.
+   * The session this connection was opened with ended while connected (GitHub issues #2, #131):
+   * signed out on this device (reason "Signed out") or expired (reason "Session expired").
+   * Check over HTTP whether the browser is still signed in; if not, sign in again. (Until
+   * frontend #123 the page calls POST /auth/refresh, which answers 401: then it shows sign-in.)
    */
   TOKEN_EXPIRED: 4409,
   /**

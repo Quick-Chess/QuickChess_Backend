@@ -1,6 +1,7 @@
 /**
- * The admin's session cookie. Separate from the players' cookies (session-cookies.ts), so the
- * same browser can be logged in to the game and to the dashboard.
+ * The admin's session cookie. Separate from the players' better-auth cookie (src/auth/auth.ts),
+ * so the same browser can be logged in to the game and to the dashboard. Until admins move to
+ * better-auth too (GitHub issue #133).
  *
  * Path=/admin: sent only with dashboard requests. SameSite=Strict: never sent from other sites.
  */

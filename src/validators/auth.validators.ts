@@ -1,5 +1,6 @@
 /**
- * Input rules for /auth and for better-auth's sign-up (src/auth/auth.ts, GitHub issue #130).
+ * Input rules for sign-up and sign-in: better-auth's (src/auth/auth.ts, GitHub issue #130) and
+ * the temporary /auth wrappers (controllers/auth.controller.ts, #131).
  * Values are trimmed and lowercased first, so "Prakash" and "prakash" are the same account.
  */
 import { z } from 'zod';

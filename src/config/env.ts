@@ -35,12 +35,6 @@ dotenv.config({ path: '.env', quiet: true });
 
 // ── 2. Schema ────────────────────────────────────────────────────────────────
 
-// A duration such as 15m or 7d.
-const ttl = z
-  .string()
-  .trim()
-  .regex(/^\d+[smhd]$/, 'Must be a number followed by s, m, h or d, e.g. 7d');
-
 // One web page origin: scheme + host (+ port), nothing else, e.g. https://chess.example.com.
 const origin = z
   .string()
@@ -157,15 +151,13 @@ const envSchema = z.object({
   // Any other Postgres database (Neon in production): accounts, finished games, logs.
   DATABASE_URL: z.string().trim().min(1).optional(),
 
-  // Secret used to sign access and refresh tokens (JWTs). Random, at least 32 characters.
+  // Secret used to sign the admin dashboard's login token (a JWT, lib/auth/tokens.ts). Random,
+  // at least 32 characters. Players' sessions are better-auth's (GitHub issue #131); this goes
+  // when admins move to better-auth too (#133, #137).
   JWT_SECRET: z.string().min(32, 'Must be at least 32 characters'),
-  // How long each token is valid: number + s/m/h/d. The refresh token's time starts again on
-  // every renewal, so this is how long a user can stay away without being logged out.
-  ACCESS_TOKEN_TTL: ttl,
-  REFRESH_TOKEN_TTL: ttl,
 
-  // better-auth (GitHub issue #130, src/auth/auth.ts). Its secret signs its cookies and tokens:
-  // random, at least 32 characters, different from JWT_SECRET.
+  // better-auth (GitHub issues #130, #131, src/auth/auth.ts): every player's session. Its secret
+  // signs its cookies: random, at least 32 characters, different from JWT_SECRET.
   BETTER_AUTH_SECRET: z.string().min(32, 'Must be at least 32 characters'),
   // This backend's public address, which better-auth builds its own links with, e.g.
   // https://chess-api.example.com (production) or http://localhost:3000 (your machine).

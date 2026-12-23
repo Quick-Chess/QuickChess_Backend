@@ -45,10 +45,8 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                    |
 | 400    | `INVALID_JSON`         | Body is not valid JSON                                                       |
 | 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                         |
-| 401    | `MISSING_TOKEN`        | No session cookie (not logged in)                                            |
-| 401    | `INVALID_TOKEN`        | Token unknown, expired or fake                                               |
-| 401    | `TOKEN_EXPIRED`        | Access token expired: `POST /auth/refresh`, then try again                   |
-| 401    | `INVALID_CREDENTIALS`  | Login: wrong username/email or password                                      |
+| 401    | `MISSING_TOKEN`        | No session, or it expired or ended: sign in again (#131)                     |
+| 401    | `INVALID_CREDENTIALS`  | `/auth/login`: wrong username/email or password                              |
 | 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                             |
 | 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)              |
 | 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                               |
@@ -64,13 +62,20 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                               |
 | 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                |
 
+`TOKEN_EXPIRED` and `INVALID_TOKEN` are gone since #131: better-auth renews a session while it is
+used, so there is nothing to renew and every "no session" is `MISSING_TOKEN`.
+
+**The temporary `/auth/*` wrappers (#131, removed in #161)** answer in the standard shape with
+the codes above (`VALIDATION_ERROR`, `INVALID_CREDENTIALS`, `USERNAME_TAKEN`, `EMAIL_TAKEN`,
+`MISSING_TOKEN` for `/auth/refresh`), mapped from better-auth's in
+`controllers/auth.controller.ts`, so the frontend on `main` reads them unchanged.
+
 **better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
-`{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`). Unused by the app until the
-switch-over (#131), which decides how the frontend reads them. Its own codes include
-`INVALID_USERNAME_OR_PASSWORD` / `INVALID_EMAIL_OR_PASSWORD` (401),
-`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422), `USERNAME_IS_ALREADY_TAKEN`, `PASSWORD_TOO_SHORT` and
-`EMAIL_PASSWORD_SIGN_UP_DISABLED` (400), `INVALID_ORIGIN` (403, a cookie request from a page
-other than the website). A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
+`{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`); the frontend reads them
+from FE #123 on. Its own codes include `INVALID_USERNAME_OR_PASSWORD` /
+`INVALID_EMAIL_OR_PASSWORD` (401), `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422),
+`USERNAME_IS_ALREADY_TAKEN` and `PASSWORD_TOO_SHORT` (400), `INVALID_ORIGIN` (403, a cookie
+request from a page other than the website). A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
 shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.ts`:
 
 | Status | Code                | When                                                                                                                                                       |

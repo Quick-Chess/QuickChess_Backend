@@ -43,9 +43,9 @@ const players = await import('../../../src/services/players.service.js');
 let authGate: Promise<void> | undefined;
 jest.unstable_mockModule('../../../src/services/players.service.js', () => ({
   ...players,
-  authenticatePlayer: async (...args: Parameters<typeof players.authenticatePlayer>) => {
+  readPlayerSession: async (...args: Parameters<typeof players.readPlayerSession>) => {
     if (authGate) await authGate;
-    return players.authenticatePlayer(...args);
+    return players.readPlayerSession(...args);
   },
 }));
 /** Holds every session check until the returned function is called. */

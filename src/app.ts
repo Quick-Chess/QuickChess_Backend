@@ -8,7 +8,7 @@ import { toNodeHandler } from 'better-auth/node';
 import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
-import { auth as defaultAuth, type Auth } from './auth/auth.js';
+import { getAuth } from './auth/auth.js';
 import { isAllowedOrigin } from './lib/auth/allowed-origins.js';
 import { checkAppVersion } from './middlewares/check-app-version.js';
 import { checkOrigin } from './middlewares/check-origin.js';
@@ -24,14 +24,9 @@ const BODY_LIMIT = '100kb';
 export interface CreateAppOptions {
   /** Tests pass their own routes. */
   router?: Router;
-  /** Tests pass a better-auth instance on their own database (tests/db/). */
-  auth?: Auth;
 }
 
-export function createApp({
-  router = defaultRouter,
-  auth = defaultAuth,
-}: CreateAppOptions = {}): Express {
+export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Express {
   const app = express();
 
   // 1. Request ID + async context — first, so everything below can log with reqId.
@@ -72,13 +67,14 @@ export function createApp({
   //     CSRF check like every route. It sets no size limit of its own, so its bodies are parsed
   //     here first with the same 100 kB limit as everywhere (bigger → 413 PAYLOAD_TOO_LARGE),
   //     and it reads the parsed body. Only JSON and form bodies: the only kinds it accepts.
-  //     better-auth then answers every request under /api/auth, its own errors included.
+  //     better-auth then answers every request under /api/auth, its own errors included. The
+  //     instance is the active one (getAuth: Postgres, or the tests' own).
   app.use(
     '/api/auth',
     express.json({ limit: BODY_LIMIT }),
     express.urlencoded({ limit: BODY_LIMIT }),
   );
-  app.all('/api/auth/*splat', toNodeHandler(auth));
+  app.all('/api/auth/*splat', toNodeHandler(getAuth()));
 
   // 6. JSON bodies only, at most 100 kB.
   app.use(express.json({ limit: BODY_LIMIT }));
