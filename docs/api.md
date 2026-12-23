@@ -54,7 +54,8 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 
 Every session is a better-auth session since GitHub issue #131. Its routes are better-auth's own
 ([docs](https://better-auth.com/docs)): `POST /api/auth/sign-up/email`
-`{ username, email, password }` (reserved usernames refused), `POST /api/auth/sign-in/username`
+`{ username, email, password }` (reserved usernames refused; a bad field → `400 VALIDATION_ERROR`
+with `details: [{ path, message }]`, one per problem, as on `/auth/signup`), `POST /api/auth/sign-in/username`
 `{ username, password }`, `POST /api/auth/sign-in/email` `{ email, password }`,
 `GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are bcrypt. Sign-up and
 sign-in answer `{ user }` (sign-in also `redirect: false`) and set the cookie; better-auth's
