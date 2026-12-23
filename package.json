@@ -27,7 +27,8 @@
     "db:studio": "drizzle-kit studio",
     "db:cleanup-test": "tsx src/scripts/db-cleanup-test.ts",
     "db:delete-pre-better-auth-data": "tsx src/scripts/delete-pre-better-auth-data.ts",
-    "admin:create": "tsx src/scripts/create-admin.ts"
+    "admin:create": "tsx src/scripts/create-admin.ts",
+    "test:engine": "node --experimental-vm-modules --disable-warning=ExperimentalWarning node_modules/jest/bin/jest.js tests/engine"
   },
   "license": "MIT",
   "devDependencies": {
