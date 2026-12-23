@@ -21,7 +21,6 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `GET /games/:id`         | —                  | `200 game`                                         |
 | `POST /games/:id/join`   | a user             | `200 { ...game, yourColor }`                       |
 | `DELETE /games/:id`      | the game's creator | `204` — cancel before anyone joined                |
-| `POST /ws-tickets`       | a user             | `201 { ticket, expiresAt }` (apps, see below)      |
 
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
@@ -49,7 +48,7 @@ The new sign-in system runs next to `/auth`, which the app still uses until the 
 bcrypt, as on `/auth`; usernames follow the same rules. `POST /api/auth/sign-up/email` is **off**
 (`400 EMAIL_PASSWORD_SIGN_UP_DISABLED`) until #131; it will take `{ username, email, password }`
 and refuse reserved usernames. Only the website's origin (`CORS_ORIGINS`) may use its cookie
-sessions; the apps' come with the bearer plugin (#132). Bodies are JSON (sign-up and email
+sessions; the Android app's page runs there too. Bodies are JSON (sign-up and email
 sign-in also take form bodies), at most 100 kB (`413 PAYLOAD_TOO_LARGE`). Every route that takes a
 password refuses one over 72 bytes. `POST /api/auth/update-user` is switched off (404): players
 can't rename themselves. Its errors have their own shape: see
@@ -57,8 +56,8 @@ can't rename themselves. Its errors have their own shape: see
 
 **Sessions (who is calling)**
 
-The website uses the cookies below. The **mobile apps** use tokens instead: see
-[Apps: token login](#apps-token-login).
+The website and the **Android app** use the cookies below (see
+[The Android app](#the-android-app)).
 
 - **The tokens are in httpOnly cookies**, set by sign-up and login, removed by
   `POST /auth/logout`: `qc_access` and `qc_refresh`. Page JavaScript can't read them, so an
@@ -146,34 +145,17 @@ The website uses the cookies below. The **mobile apps** use tokens instead: see
   closed, page left; counted from creation until their page connects). Its link then gives
   `404 GAME_NOT_FOUND`. A cleanup every 4 hours also removes any game still waiting after 4 hours.
 
-## Apps: token login
+## The Android app
 
-GitHub issue #99. The Android app bundles the web build and runs it on `https://localhost`, a
-different site from the API, where the API's cookies are never sent. So apps log in with tokens:
+Frontend epic #135. The app bundles the web build and serves it as `https://chess.quadtekk.in`,
+the website's own address, so the API's cookies are first-party there too: it signs in, calls
+the API and opens WebSockets exactly like the website. There is no app-only route, header or
+token. (Until GitHub issue #157 the app ran on `https://localhost` with its own token login,
+#99; apps before 1.0.12 can't reach the API any more and must be updated.)
 
-- **Every app request** carries `X-QuickChess-Client: android/<version>` (for example
-  `android/1.4.2`, or `android/1.4.2-debug`). A value that isn't a known app and version →
-  `400 BAD_CLIENT`. Websites never send it.
-- **`POST /auth/signup` and `POST /auth/login`** answer as usual, plus
-  `tokens: { accessToken, refreshToken, accessTokenExpiresAt }`, and set **no** cookie. The app
-  keeps the tokens in the phone's secure storage.
-- **Every protected request:** `Authorization: Bearer <accessToken>`. An expired token →
-  `401 TOKEN_EXPIRED`; a fake one → `401 INVALID_TOKEN`; a malformed header →
-  `400 BAD_AUTHORIZATION`; a cookie **and** a bearer token on one request →
-  `400 MULTIPLE_CREDENTIALS`.
-- **`POST /auth/refresh`** with `{ refreshToken }` → `200 { tokens }`. The refresh token rotates
-  like the cookie: the old one stops working at once.
-- **`POST /auth/logout`** with `{ refreshToken }` → `204`; the app deletes its tokens.
-- **WebSocket:** a browser can't put a header on a WebSocket request, and a token in a URL ends
-  up in logs, so the app first asks for a **ticket**: `POST /ws-tickets { gameId }` (bearer
-  token) → `201 { ticket, expiresAt }`, then connects to `/ws/games/<gameId>?ticket=<ticket>`
-  within 30 seconds. A ticket is random (128 bits), for one player and one game, works once,
-  and lives only in server memory. `403 NOT_A_PLAYER` / `404 GAME_NOT_FOUND` as usual; more
-  than 20 unused tickets, or 30 requests a minute, → `429 RATE_LIMITED`.
-- **CORS and CSRF:** the app origins (`APP_ORIGINS`, default `https://localhost`) may call the
-  API **without credentials** (no cookies). A POST/DELETE with the client header and no session
-  cookie skips the origin check: CSRF needs the browser's cookies, and a custom header from
-  another site must pass CORS first. With a cookie, the normal check applies.
+The native app ends its User-Agent with `QuickChessAndroid/<version>` (GitHub issue #145), on
+HTTP requests and WebSocket upgrades alike. It only gives the version, for the minimum version
+below and Insights.
 
 ## Apps: minimum version
 
@@ -181,22 +163,14 @@ GitHub issue #100. A breaking API change must never leave installed apps silentl
 the server can refuse apps older than `MIN_ANDROID_VERSION` (the native `versionName`, for
 example `1.4.0`; not set = every version is served):
 
-- **Every app request** (`X-QuickChess-Client: android/<version>`) below the minimum →
-  `426 UPGRADE_REQUIRED` with `details: { minVersion, downloadUrl }`, before anything else
-  (also on login). The app shows an "Update the app" screen with the link. Versions are compared
-  number by number: `1.10.0` is newer than `1.9.0`; a suffix like `-debug` is ignored.
-- **WebSockets:** apps add `&client=android/<version>` to the URL (a socket request can't carry
-  custom headers); below the minimum the connection closes with **`4426`**, reason = the
-  minimum. A `client` value that isn't an app and version → HTTP 400 before the upgrade.
+- **Every app request** below the minimum → `426 UPGRADE_REQUIRED` with
+  `details: { minVersion, downloadUrl }`, before anything else (also on login). The app shows an
+  "Update the app" screen with the link. Versions are compared number by number: `1.10.0` is
+  newer than `1.9.0`; a suffix like `-debug` is ignored.
+- **WebSockets:** below the minimum the connection closes with **`4426`**, reason = the minimum.
 - **`GET /app/version`** (public, never 426): `{ android: { minVersion, latestUrl } }`
   (`minVersion` is `null` when not set), so the app can check before logging in.
-- **The cookie-based app** (GitHub issue #145, frontend epic #135): its page runs on
-  `https://chess.quadtekk.in` and signs in with the website's cookies, so it sends no
-  `X-QuickChess-Client` header. The native app ends its User-Agent with
-  `QuickChessAndroid/<version>` instead, on HTTP requests and WebSocket upgrades alike; the
-  same 426 / 4426 apply. The header wins when both are present (today's token-based apps). The
-  User-Agent only gives the version: such a request is a normal cookie request, never a token one.
-- **Websites** (neither) are never affected. `/health` is never 426.
+- **Websites** (no app User-Agent) are never affected. `/health` is never 426.
 
 ## Insights
 
@@ -238,6 +212,6 @@ max-age=10`):
     `p95Ms`, `serverErrorRate`. Steps without a snapshot are left out.
   - `gamesByHour`: `{ from, counts }`, games started per hour over the last 28 days, for the
     busiest-hours heatmap.
-- **Clients:** the Android app is known by `X-QuickChess-Client` or its `QuickChessAndroid/<version>`
-  User-Agent (#145); the Home Screen app sends
+- **Clients:** the Android app is known by its `QuickChessAndroid/<version>` User-Agent (#145);
+  the Home Screen app sends
   `X-QuickChess-Surface: home-screen` on every request; anything else counts as the website.

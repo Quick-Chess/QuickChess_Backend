@@ -14,7 +14,6 @@ import { gamesRoutes } from './games.routes.js';
 import { healthRoutes } from './health.routes.js';
 import { insightsRoutes } from './insights.routes.js';
 import { meRoutes } from './me.routes.js';
-import { wsTicketsRoutes } from './ws-tickets.routes.js';
 
 export const router: Router = Router();
 
@@ -24,5 +23,4 @@ router.use('/auth', authRoutes);
 router.use('/games', gamesRoutes);
 router.use('/me', meRoutes);
 router.use('/insights', insightsRoutes); // how QuickChess is doing (logged-in players)
-router.use('/ws-tickets', wsTicketsRoutes); // the apps' WebSocket tickets
 router.use('/admin', adminRoutes); // the admin dashboard

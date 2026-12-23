@@ -1,8 +1,7 @@
 /**
  * Apps older than the minimum version get 426 UPGRADE_REQUIRED { minVersion, downloadUrl } on
  * every request (GitHub issue #100), before anything else happens. The version comes from the
- * X-QuickChess-Client header (token-based apps) or the User-Agent (the cookie-based app, #145).
- * Websites (neither) are never affected.
+ * app's User-Agent (#145). Websites (no app User-Agent) are never affected.
  *
  * Not checked: GET /app/version (the app asks it what the minimum is) and /health.
  */

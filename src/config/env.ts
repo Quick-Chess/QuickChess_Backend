@@ -124,20 +124,6 @@ const envSchema = z.object({
     )
     .pipe(z.array(origin).min(1)),
 
-  // The origins of the mobile apps (GitHub issue #99): the bundled Android app's page runs on
-  // https://localhost. They may call the API with tokens (Authorization: Bearer) and open
-  // WebSockets with a ticket, but never with cookies. Comma-separated.
-  APP_ORIGINS: z
-    .string()
-    .default('https://localhost')
-    .transform((value) =>
-      value
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean),
-    )
-    .pipe(z.array(origin)),
-
   // The oldest Android app version (its versionName, e.g. 1.4.0) the API still serves (GitHub
   // issue #100). Older apps get 426 UPGRADE_REQUIRED and are asked to update. Not set: every
   // version is served. Raise it only AFTER the new APK is released.

@@ -1,52 +1,15 @@
-/** The apps' client header and bearer tokens (GitHub issue #99). */
+/** Which client a request comes from: the app's User-Agent (#145) and Insights' client kind (#106). */
 import { describe, expect, it } from '@jest/globals';
 import {
-  readAppClient,
   readAppClientFromUserAgent,
   readAppClientOf,
-  readBearerToken,
   readClientKind,
 } from '../../../../src/lib/auth/app-client.js';
-import { BadRequestError } from '../../../../src/lib/errors/index.js';
 
-describe('readAppClient', () => {
-  it('reads android/<version>, also with a build suffix', () => {
-    expect(readAppClient('android/1.4.2')).toEqual({ platform: 'android', version: '1.4.2' });
-    expect(readAppClient('android/0.1.57-debug')).toEqual({
-      platform: 'android',
-      version: '0.1.57',
-    });
-  });
-
-  it('no header → a website (undefined)', () => {
-    expect(readAppClient(undefined)).toBeUndefined();
-    expect(readAppClient('')).toBeUndefined();
-  });
-
-  it.each(['ios/1.0.0', 'android/1.2', 'android/x', 'android/1.2.3 extra', 'Android/1.2.3'])(
-    '%s → 400 BAD_CLIENT',
-    (value) => {
-      expect(() => readAppClient(value)).toThrow(BadRequestError);
-    },
-  );
-
-  it('a repeated header (array) → 400', () => {
-    expect(() => readAppClient(['android/1.0.0', 'android/1.0.0'])).toThrow(BadRequestError);
-  });
-});
-
-describe('readBearerToken', () => {
-  it('reads the JWT after "Bearer"', () => {
-    expect(readBearerToken('Bearer aaa.bbb.ccc')).toBe('aaa.bbb.ccc');
-    expect(readBearerToken('bearer a-b.c_d.e')).toBe('a-b.c_d.e');
-  });
-
-  it('none → undefined; anything else → 400 BAD_AUTHORIZATION', () => {
-    expect(readBearerToken(undefined)).toBeUndefined();
-    expect(() => readBearerToken('Basic dXNlcg==')).toThrow(BadRequestError);
-    expect(() => readBearerToken('Bearer not-a-jwt')).toThrow(BadRequestError);
-  });
-});
+// The app says its version in the User-Agent (GitHub issue #145).
+const WEBVIEW_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  'Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36';
 
 describe('readClientKind (Insights, #106)', () => {
   it('tells the website, the Home Screen app and the Android app apart', () => {
@@ -54,22 +17,15 @@ describe('readClientKind (Insights, #106)', () => {
     expect(readClientKind({ 'x-quickchess-surface': 'home-screen' })).toEqual({
       client: 'home-screen',
     });
-    expect(readClientKind({ 'x-quickchess-client': 'android/1.0.5-debug' })).toEqual({
-      client: 'android',
-      androidVersion: '1.0.5',
-    });
+    expect(readClientKind({ 'user-agent': `${WEBVIEW_UA} QuickChessAndroid/1.0.5-debug` })).toEqual(
+      { client: 'android', androidVersion: '1.0.5' },
+    );
   });
 
-  it('never throws: an unknown client counts as the website', () => {
-    expect(readClientKind({ 'x-quickchess-client': 'ios/1.0.0' })).toEqual({ client: 'website' });
+  it('an unknown surface counts as the website', () => {
     expect(readClientKind({ 'x-quickchess-surface': 'something' })).toEqual({ client: 'website' });
   });
 });
-
-// The cookie-based app says its version in the User-Agent (GitHub issue #145).
-const WEBVIEW_UA =
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP2A; wv) AppleWebKit/537.36 (KHTML, like Gecko) ' +
-  'Version/4.0 Chrome/131.0.6778.39 Mobile Safari/537.36';
 
 describe('readAppClientFromUserAgent (#145)', () => {
   it('reads QuickChessAndroid/<version> at the end of the WebView User-Agent, also with a build suffix', () => {
@@ -102,28 +58,13 @@ describe('readAppClientFromUserAgent (#145)', () => {
 });
 
 describe('readAppClientOf (#145)', () => {
-  it('the header of token-based apps first, else the User-Agent, else nothing', () => {
-    expect(
-      readAppClientOf({
-        'x-quickchess-client': 'android/1.2.0',
-        'user-agent': `${WEBVIEW_UA} QuickChessAndroid/1.4.2`,
-      }),
-    ).toEqual({ platform: 'android', version: '1.2.0' });
+  it('the User-Agent, else nothing', () => {
     expect(readAppClientOf({ 'user-agent': `${WEBVIEW_UA} QuickChessAndroid/1.4.2` })).toEqual({
       platform: 'android',
       version: '1.4.2',
     });
     expect(readAppClientOf({ 'user-agent': WEBVIEW_UA })).toBeUndefined();
     expect(readAppClientOf({})).toBeUndefined();
-  });
-
-  it('a bad header is still 400, whatever the User-Agent says', () => {
-    expect(() =>
-      readAppClientOf({
-        'x-quickchess-client': 'ios/1.0.0',
-        'user-agent': `${WEBVIEW_UA} QuickChessAndroid/1.4.2`,
-      }),
-    ).toThrow(BadRequestError);
   });
 
   it('Insights counts the User-Agent app as the Android app', () => {

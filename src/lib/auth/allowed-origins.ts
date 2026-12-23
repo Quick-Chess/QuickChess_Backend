@@ -9,7 +9,7 @@
  *   - the WebSocket server: every connection request (CORS does not cover WebSockets)
  *
  * Allowed:
- *   - an origin listed in CORS_ORIGINS (the frontend)
+ *   - an origin listed in CORS_ORIGINS (the frontend; the Android app's page runs there too)
  *   - the backend's own origin (pages it serves itself: the admin dashboard)
  * Anything else is refused, including a request without an Origin header: browsers always
  * send one on the requests checked here.
@@ -20,14 +20,6 @@ export function isAllowedOrigin(origin: string | undefined, host: string | undef
   if (!origin) return false;
   if (host && getHostOf(origin) === host) return true;
   return env.CORS_ORIGINS.includes(origin);
-}
-
-/**
- * The mobile apps' pages (APP_ORIGINS, GitHub issue #99). They use tokens, never cookies: CORS
- * lets them call the API without credentials, and the WebSocket accepts them only with a ticket.
- */
-export function isAppOrigin(origin: string | undefined): boolean {
-  return origin !== undefined && env.APP_ORIGINS.includes(origin);
 }
 
 /** "https://chess.example.com" → "chess.example.com" (undefined if not a URL, e.g. "null"). */
