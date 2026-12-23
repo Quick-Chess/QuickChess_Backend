@@ -18,6 +18,7 @@ import {
   createClock,
   getOppositeColor,
   getRemainingMs,
+  runClockFor,
   stopClock,
   switchClock,
   buildGameView,
@@ -48,6 +49,7 @@ import {
   ForbiddenError,
   NotFoundError,
   ServiceUnavailableError,
+  TooManyRequestsError,
 } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameRemoved, emitGameUpdated } from './game-events.js';
@@ -513,6 +515,69 @@ function requireOpponentDrawOffer(game: Game, color: Color): void {
   if (game.drawOffer !== getOppositeColor(color)) {
     throw new ConflictError('Your opponent has not offered a draw', { code: 'NO_DRAW_OFFER' });
   }
+}
+
+// ── Takebacks (bot games, #94) ───────────────────────────────────────────────
+
+/** At most one takeback per game in this long. */
+export const TAKEBACK_INTERVAL_MS = 1000;
+
+/** When each game's last takeback was (gone with the game). */
+const lastTakebackAt = new WeakMap<Game, number>();
+
+/**
+ * Take back the player's last move in a bot game:
+ *   - on the player's turn: the bot's last move and the player's move before it (2 plies)
+ *   - while the bot is thinking: the player's last move (1 ply); its search is dropped
+ * Clocks aren't restored: time spent stays spent, and the clock of the side to move runs (no
+ * clock before White's first move, as at the start, with a new 60 s for it). An open draw offer
+ * ends. `takebacks` goes up, which changes the bot's move token, so a late engine answer is
+ * dropped (bot-player.service.ts). The game is then "assisted": saved, not counted.
+ *   409 NOT_A_BOT_GAME          a game between two people
+ *   409 GAME_OVER / GAME_NOT_ACTIVE  as any action
+ *   409 TAKEBACK_NOT_AVAILABLE  none of the player's moves to take back
+ *   429 TAKEBACK_TOO_SOON       less than a second after the last takeback
+ */
+export function takeback(gameId: string, playerId: string): Game {
+  const now = Date.now();
+  const { game: found } = verifyPlayerInGame(gameId, playerId);
+  if (!found.bot) {
+    throw new ConflictError('Takebacks are only for games against the computer', {
+      code: 'NOT_A_BOT_GAME',
+    });
+  }
+  const { game, color } = verifyPlayerInActiveGame(gameId, playerId, now);
+
+  const plies = game.turn === color ? 2 : 1;
+  if (game.moves.length < plies) {
+    throw new ConflictError('There is no move of yours to take back', {
+      code: 'TAKEBACK_NOT_AVAILABLE',
+    });
+  }
+  const last = lastTakebackAt.get(game);
+  if (last !== undefined && now - last < TAKEBACK_INTERVAL_MS) {
+    throw new TooManyRequestsError('One takeback per second', { code: 'TAKEBACK_TOO_SOON' });
+  }
+  lastTakebackAt.set(game, now);
+
+  const { fen, turn } = game.position.undo(plies);
+  game.moves.splice(-plies, plies);
+  game.fen = fen;
+  game.turn = turn;
+  game.drawOffer = null;
+  game.takebacks += 1;
+  if (game.moves.length === 0) {
+    // Back to the start: as before White's first move, no clock runs and White has 60 s.
+    game.clock = stopClock(game.clock, now);
+    game.firstMoveDeadline = now + FIRST_MOVE_TIMEOUT_MS;
+  } else {
+    game.clock = runClockFor(game.clock, turn, now);
+  }
+  logger.info('takeback', { gameId, plies, takebacks: game.takebacks });
+
+  scheduleGameTimer(game);
+  emitGameUpdated(game);
+  return game;
 }
 
 // ── Presence ─────────────────────────────────────────────────────────────────

@@ -25,7 +25,7 @@ import {
   attachWebSocketServer,
   type WebSocketServerHandle,
 } from '../../../src/websocket/ws-server.js';
-import { clearUsers } from '../../support/memory-repositories.js';
+import { clearSavedGames, clearUsers, savedGames } from '../../support/memory-repositories.js';
 import { createTestPlayer } from '../../support/players.js';
 import { request, TEST_ORIGIN } from '../../support/request.js';
 
@@ -194,6 +194,56 @@ describe('a bot game over the WebSocket', () => {
     expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
       code: 'NOT_ALLOWED_IN_BOT_GAME',
     });
+  });
+
+  it('a takeback over the WebSocket, then the game goes on to the end; the saved game has the final line (#94)', async () => {
+    clearSavedGames();
+    const alice = await createTestPlayer();
+    const strength = resolveBotStrength(
+      { level: 1 },
+      { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+    );
+    const { gameId } = createBotGame(alice, 'white', strength, null);
+    const client = await connect(gameId, alice.cookie);
+    await client.waitFor((m) => m.type === 'game_state');
+
+    // Nothing to take back yet.
+    client.send({ type: 'takeback' });
+    expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
+      code: 'TAKEBACK_NOT_AVAILABLE',
+    });
+
+    client.send({ type: 'move', from: 'a2', to: 'a3' });
+    await client.waitFor(stateWith((game) => game.moves.length === 2));
+    client.send({ type: 'takeback' });
+    const takenBack = await client.waitFor(
+      (m) => m.type === 'game_state' && (m.game as { takebacks: number }).takebacks === 1,
+    );
+    expect(takenBack.game).toMatchObject({
+      moves: [],
+      takebacks: 1,
+      assisted: true,
+      turn: 'white',
+    });
+
+    // Fool's mate after all: the bot's line starts again from the start. (Only states sent
+    // after the takeback count: an earlier one also had 2 moves.)
+    const mark = client.received.length;
+    client.send({ type: 'move', from: 'f2', to: 'f3' });
+    await client.waitFor(
+      (m) => client.received.indexOf(m) >= mark && stateWith((game) => game.moves.length === 2)(m),
+    );
+    client.send({ type: 'move', from: 'g2', to: 'g4' });
+    const end = await client.waitFor(stateWith((game) => game.status === 'finished'));
+    expect(end.game).toMatchObject({
+      result: { winner: 'black', reason: 'checkmate' },
+      moves: [{ san: 'f3' }, { san: 'e5' }, { san: 'g4' }, { san: 'Qh4#' }],
+    });
+
+    await waitForGameSaves();
+    const saved = savedGames().find((entry) => entry.game.id === gameId);
+    expect(saved?.game).toMatchObject({ moveCount: 4, takebackCount: 1, assisted: true });
+    expect(saved?.moves.map((move) => move.san)).toEqual(['f3', 'e5', 'g4', 'Qh4#']);
   });
 
   it('started with POST /games/bot, played to checkmate, saved under opponent=bot (#62)', async () => {

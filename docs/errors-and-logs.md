@@ -88,7 +88,9 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
 `DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED`,
 `NO_REMATCH_OFFER` and `NOT_ALLOWED_IN_BOT_GAME` (409: a rematch message in a game against the
-computer, #61). See [WebSocket](websocket.md) for those and the close codes.
+computer, #61), and for takebacks (#94): `NOT_A_BOT_GAME` (409, a game between people),
+`TAKEBACK_NOT_AVAILABLE` (409, no move of the player's to take back) and `TAKEBACK_TOO_SOON` (429,
+one a second). See [WebSocket](websocket.md) for those and the close codes.
 
 A connection whose session ends closes with `4409` (`TOKEN_EXPIRED` in `protocol.ts`) and an
 `info` log: `websocket closed: signed out` at once on sign-out, `websocket closed: signed in on

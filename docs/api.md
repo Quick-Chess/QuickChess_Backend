@@ -157,8 +157,8 @@ The website and the **Android app** use the cookies below (see
 - **Bot games** (GitHub issue #60; created through `POST /games/bot` from #62): `bot` is
   `{ "color": "black", "name": "Stockfish · Level 5", "level": 5, "elo": 1650 }` (`level` null
   for a custom Elo, `elo` null at full strength) and the bot's seat shows the same name. In a
-  game between two people `bot` is `null`. `takebacks` counts moves taken back (#94; 0 until
-  then). No engine output (evaluations, lines) is ever sent. `/me/games`, `/me/past-games` and
+  game between two people `bot` is `null`. `takebacks` counts takebacks (#94, over the
+  WebSocket) and `assisted` is `true` once there was one (such a game isn't counted in the stats). No engine output (evaluations, lines) is ever sent. `/me/games`, `/me/past-games` and
   `/me/past-games/:id` carry `bot` and `takebacks` too.
 - **Game ids** are 8 characters without look-alikes (no `0 O o 1 I l`), e.g. `FASBwuRQ`. Share
   the id (or a link containing it) with the opponent.

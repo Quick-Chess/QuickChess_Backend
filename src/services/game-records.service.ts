@@ -11,6 +11,7 @@
  */
 import { findPgError, PG_UNIQUE_VIOLATION } from '../db/errors.js';
 import { isBotPlayerId } from '../game/bot.js';
+import { isAssisted } from '../game/clock.js';
 import { generateGameId } from '../game/game-id.js';
 import type { GameRow, NewGameRow, NewMoveRow } from '../db/schema/index.js';
 import type {
@@ -96,7 +97,7 @@ export function saveFinishedGame(game: Game): void {
     takebackCount: game.takebacks,
     hintsUsed: 0, // hints arrive with #142
     hintPlies: [],
-    assisted: game.takebacks > 0,
+    assisted: isAssisted(game),
     createdAt: game.createdAt,
     startedAt,
     endedAt,

@@ -236,3 +236,66 @@ describe('UCI helpers', () => {
     expect(isLegalUciMove('not a fen', [], 'e2e4')).toBe(false);
   });
 });
+
+describe('undo (takebacks in bot games, #94)', () => {
+  const play = (position: ChessPosition, ...moves: string[]) =>
+    moves.map((uci) => {
+      const result = position.tryMove({
+        from: uci.slice(0, 2),
+        to: uci.slice(2, 4),
+        ...(uci[4] && { promotion: uci[4] as 'q' }),
+      });
+      if (!result.legal) throw new Error(`${uci}: ${result.reason}`);
+      return result;
+    });
+
+  it('takes back 1 or 2 moves: the earlier position and side to move', () => {
+    const position = new ChessPosition();
+    const [afterE4] = play(position, 'e2e4', 'e7e5', 'g1f3');
+    expect(position.undo(2)).toEqual({ fen: afterE4!.fen, turn: 'black' });
+    expect(position.undo(1)).toEqual({ fen: STARTING_FEN, turn: 'white' });
+    // The position plays on normally afterwards.
+    expect(play(position, 'd2d4')[0]).toMatchObject({ legal: true, turn: 'black' });
+  });
+
+  it('takes back a promotion: the pawn is back on the 7th rank', () => {
+    const fen = '4k3/P7/8/8/8/8/8/4K3 w - - 0 1';
+    const position = new ChessPosition(fen);
+    expect(play(position, 'a7a8q')[0]).toMatchObject({ move: { promotion: 'q', san: 'a8=Q+' } });
+    expect(position.undo(1)).toEqual({ fen, turn: 'white' });
+    expect(play(position, 'a7a8n')[0]).toMatchObject({ move: { promotion: 'n' } });
+  });
+
+  it('repetitions are counted as if the taken-back moves were never played', () => {
+    const position = new ChessPosition();
+    const shuffle = ['g1f3', 'g8f6', 'f3g1', 'f6g8']; // back to the start: its 2nd time
+    play(position, ...shuffle);
+    position.undo(4); // the start position has been seen once again
+    const again = play(position, ...shuffle);
+    expect(again.at(-1)).toMatchObject({ legal: true, ending: null }); // twice, not three times
+    const third = play(position, ...shuffle);
+    expect(third.at(-1)).toMatchObject({
+      ending: { winner: null, reason: 'threefold_repetition' },
+    });
+  });
+
+  it('a position reached 3 times only through a takeback is still a repetition', () => {
+    const position = new ChessPosition();
+    const shuffle = ['g1f3', 'g8f6', 'f3g1', 'f6g8'];
+    play(position, ...shuffle, ...shuffle.slice(0, 3)); // start position seen twice
+    position.undo(1);
+    const last = play(position, 'f3g1', 'f6g8');
+    expect(last.at(-1)).toMatchObject({
+      ending: { winner: null, reason: 'threefold_repetition' },
+    });
+  });
+
+  it('refuses to take back more moves than were played, or a bad count', () => {
+    const position = new ChessPosition();
+    play(position, 'e2e4');
+    expect(() => position.undo(2)).toThrow(RangeError);
+    expect(() => position.undo(0)).toThrow(RangeError);
+    expect(() => position.undo(1.5)).toThrow(RangeError);
+    expect(position.undo(1)).toEqual({ fen: STARTING_FEN, turn: 'white' });
+  });
+});

@@ -19,6 +19,14 @@ import type {
 } from './types.js';
 import { buildBotView } from './bot.js';
 
+/**
+ * Takebacks (or hints, #142) were used: the game is "Assisted", saved and replayable but not
+ * counted in the stats. One rule for the game view, the saved game and the stats (#94).
+ */
+export function isAssisted(game: Pick<Game, 'takebacks'>): boolean {
+  return game.takebacks > 0;
+}
+
 export function getOppositeColor(color: Color): Color {
   return color === 'white' ? 'black' : 'white';
 }
@@ -65,6 +73,15 @@ export function switchClock(clock: Clock, mover: Color, now: number, incrementMs
   return { ...stopped, running: getOppositeColor(mover), runningSince: now };
 }
 
+/**
+ * Run `color`'s clock from `now`, without an increment: the time the other side used so far is
+ * written in and stays spent. After a takeback hands the turn back (#94).
+ */
+export function runClockFor(clock: Clock, color: Color, now: number): Clock {
+  if (clock.running === color) return clock;
+  return { ...stopClock(clock, now), running: color, runningSince: now };
+}
+
 /** The clocks as browsers see them: time left at `now`. */
 export function buildClockView(clock: Clock, now: number): ClockView {
   return {
@@ -106,6 +123,7 @@ export function buildGameView(game: Game, now: number): GameView {
     rematchOf: game.rematchOf,
     bot: buildBotView(game.bot),
     takebacks: game.takebacks,
+    assisted: isAssisted(game),
     createdAt: game.createdAt,
     startedAt: game.startedAt,
     endedAt: game.endedAt,

@@ -2206,3 +2206,12 @@ Step 71 (#130) put better-auth next to the old login; this step moves every play
   - `tests/db/pre-better-auth-data.test.ts` (new, PGlite): only accounts without an `accounts` row and every game they played (moves too) go; admins, better-auth accounts, sessions and logs stay; the dry run changes nothing; a second run deletes nothing; a failing step rolls everything back. `tests/unit/scripts/scripts.test.ts`: the command with `pg` faked (dry run, refusing the test database, failure → exit code 1); no database is touched.
   - `tests/unit/services/players.service.test.ts` (`readPlayerSession`), `tests/unit/lib/auth/tokens.test.ts` (the admin token only), and smaller updates in admin, app-clients, app-version, env, leftovers and ws-edge. Removed with their code: the auth, refresh-token and users/refresh-token repository tests.
   - Helpers: `tests/support/clock.ts` (`moveClockBy`: only `Date` is faked, since better-auth and jose read `new Date()`), `createSessionFor` (a second device), `sqlClient` on the PGlite helper.
+
+## Step 82 — Takebacks in bot games (GitHub issue #94, epic #16)
+
+- **Over the WebSocket, not HTTP:** a takeback is a game action like a move, so it goes through the same connection, limiter and `game_state` broadcast.
+- **What is taken back depends on whose turn it is.** On the player's turn: the bot's reply and the player's move (2 plies), so the player is to move again. While the bot is thinking: only the player's move (1 ply), and the search is aborted. `takebacks` is part of the bot's move token, so an engine answer that still arrives is dropped.
+- **Clocks aren't restored.** Giving time back would make a takeback a way to gain time; the side to move's clock simply runs from now. The one special case is going back to the start: as before White's first move, no clock runs and the 60 s opening-move rule starts again.
+- **chess.js `undo()`** keeps its repetition counts, so `ChessPosition.undo` reuses it instead of replaying the game; tests check threefold repetition across a takeback.
+- **One "assisted" rule** (`isAssisted`, shared with hints in #142): in the game view, the saved game and the stats. The saved game keeps only the final line, plus `takeback_count`.
+- **One takeback a second per game** (`429 TAKEBACK_TOO_SOON`) on top of the message limiter, so a stuck key can't unwind a whole game in one go.
