@@ -72,7 +72,7 @@ const envSchema = z.object({
   BOT_ENGINE: z
     .enum(['stockfish', 'fake'], { error: 'Must be stockfish or fake' })
     .default('stockfish'),
-  // The Stockfish binary's full path, e.g. /opt/stockfish/17/stockfish (installed by #63).
+  // The Stockfish binary's full path: what scripts/install-stockfish.sh prints (#63).
   STOCKFISH_PATH: z.string().trim().min(1).optional(),
   // Stockfish processes at most (each uses one CPU core while it thinks). Raised only after the
   // load test (#63) shows human games stay fast.
