@@ -18,6 +18,7 @@ import {
   type EngineInfo,
   type StrengthLimits,
 } from '../engine/index.js';
+import { HINTS_PER_GAME } from '../game/clock.js';
 import { DEFAULT_TIME_CONTROL, type Game, type Player, type TimeControl } from '../game/types.js';
 import { ServiceUnavailableError } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
@@ -43,6 +44,8 @@ export interface BotCatalogue {
   } | null;
   /** The time controls a bot game may use (10+0 only for now). */
   timeControls: TimeControl[];
+  /** Hints a player may ask for in each bot game (#142). */
+  hintsPerGame: number;
 }
 
 /** The levels as the setup screen lists them (no engine settings). */
@@ -108,6 +111,7 @@ export async function getBotCatalogue(): Promise<BotCatalogue> {
         }
       : null,
     timeControls: [DEFAULT_TIME_CONTROL],
+    hintsPerGame: HINTS_PER_GAME,
   };
 }
 

@@ -100,6 +100,26 @@ GitHub issues #60 to #62. A game against the computer is started with `POST /gam
   - Errors: `TAKEBACK_NOT_AVAILABLE` (none of your moves to take back, e.g. the bot is White
     and has played only its first move), `NOT_A_BOT_GAME` (a game between people),
     `GAME_OVER`, and `TAKEBACK_TOO_SOON` (one takeback a second).
+- **Hints** (#142): send `{ "type": "request_hint" }` on your turn.
+  - The server's engine searches your best move at full strength for `BOT_HINT_MOVETIME_MS`
+    (300 ms by default). Your clock keeps running meanwhile: it's your thinking time. A bot move
+    waiting for the engine always goes first, so a hint can take a little longer on a busy
+    server.
+  - The answer comes in two messages. First a `game_state` (to every tab) with `game.hintsUsed`
+    up by one, `game.hintsLeft` down by one and `game.assisted: true`. Then, to the connection
+    that asked only, `{ "type": "hint", "from": "g1", "to": "f3", "promotion"?: "q",
+"hintsLeft": 2 }`. Show it (an arrow, say); it's a suggestion, not a move.
+  - **3 per game** (`GET /bots` → `hintsPerGame`). Any hint makes the game Assisted, like a
+    takeback: saved and replayable, but not counted in the stats. A past game lists the plies the
+    hints were shown at (`hintPlies`).
+  - A hint is counted only when it's shown. If you move, take back, or the game ends before the
+    engine answers, the search stops and you get `HINT_NOT_AVAILABLE` (retryable): nothing is
+    used up.
+  - Errors: `HINT_LIMIT_REACHED` (all 3 used), `HINT_NOT_AVAILABLE` with
+    `details.retryable`, `NOT_A_BOT_GAME` (a game between people) and `GAME_OVER`.
+    `HINT_NOT_AVAILABLE` has `retryable: false` when it's not your move or the engine is switched
+    off. It has `retryable: true` when a hint is already being worked out, the position changed,
+    or the engine was busy or failed: ask again.
 - **No rematch.** `offer_rematch`, `accept_rematch` and `decline_rematch` get
   `NOT_ALLOWED_IN_BOT_GAME` ("Play again" creates a new bot game). When the game ends, the last
   `game_state` is followed straight away by the close with `4000`.

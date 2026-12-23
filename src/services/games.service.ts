@@ -23,6 +23,7 @@ import {
   switchClock,
   buildGameView,
   buildPlayerView,
+  HINTS_PER_GAME,
 } from '../game/clock.js';
 import { botPlayer, buildBotView, hasOneRealPlayer, isBotPlayerId } from '../game/bot.js';
 import { generateGameId } from '../game/game-id.js';
@@ -215,6 +216,8 @@ function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
     rematchOf: null,
     bot: null,
     takebacks: 0,
+    hintsUsed: 0,
+    hintPlies: [],
     createdAt: new Date(),
     startedAt: null,
     endedAt: null,
@@ -604,6 +607,49 @@ export function takeback(gameId: string, playerId: string): Game {
   scheduleGameTimer(game);
   emitGameUpdated(game);
   return game;
+}
+
+// ── Hints (bot games, GitHub issue #142) ─────────────────────────────────────
+
+/**
+ * Whether this player may ask for a hint now (services/bot-hints.service.ts runs the search).
+ * Checks: those of verifyPlayerInActiveGame, then
+ *   409 NOT_A_BOT_GAME       a game between two people
+ *   409 HINT_NOT_AVAILABLE   not the player's move (the bot is thinking)
+ *   409 HINT_LIMIT_REACHED   all HINTS_PER_GAME hints used
+ * Changes nothing: a hint counts only once it is shown (recordHint).
+ */
+export function verifyHintAllowed(gameId: string, playerId: string): { game: Game; color: Color } {
+  const { game: found } = verifyPlayerInGame(gameId, playerId);
+  if (!found.bot) {
+    throw new ConflictError('Hints are only for games against the computer', {
+      code: 'NOT_A_BOT_GAME',
+    });
+  }
+  const { game, color } = verifyPlayerInActiveGame(gameId, playerId, Date.now());
+  if (game.turn !== color) {
+    throw new ConflictError('A hint is for your own move: wait for the computer', {
+      code: 'HINT_NOT_AVAILABLE',
+      details: { retryable: false },
+    });
+  }
+  if (game.hintsUsed >= HINTS_PER_GAME) {
+    throw new ConflictError(`You have used all ${HINTS_PER_GAME} hints in this game`, {
+      code: 'HINT_LIMIT_REACHED',
+    });
+  }
+  return { game, color };
+}
+
+/**
+ * A hint is being shown at the game's current position: it counts (the game is now Assisted),
+ * and both players' views get the new count. The caller has checked that the hint still fits
+ * the position (bot-hints.service.ts).
+ */
+export function recordHint(game: Game): void {
+  game.hintsUsed += 1;
+  game.hintPlies.push(game.moves.length);
+  emitGameUpdated(game);
 }
 
 // ── Presence ─────────────────────────────────────────────────────────────────

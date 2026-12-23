@@ -43,7 +43,8 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   not counted. Another value → `400 VALIDATION_ERROR`.
 - **Past games carry** `outcome` (`win`, `loss`, `draw`, or `aborted` for a bot game with no
   result), `bot`, `takebacks`, `assisted` (takebacks or hints were used: show a badge) and
-  `hintsUsed` (#142; 0 until then).
+  `hintsUsed` (#142). `/me/past-games/:id` also has `hintPlies`: the plies (moves played before
+  it) at which each hint was shown, for the replay.
 - **Finished games leave memory after the rematch window**: 1 minute, or as soon as either
   player has no connection to the game, or a rematch starts, whichever comes first. The players get a last
   `game_state` with `rematch.closed: true`. After that the game id gives `404 GAME_NOT_FOUND`
@@ -144,6 +145,9 @@ The website and the **Android app** use the cookies below (see
     "rematchOf": null,
     "bot": null,
     "takebacks": 0,
+    "hintsUsed": 0,
+    "hintsLeft": null,
+    "assisted": false,
     "createdAt": "2026-12-05T06:16:50.156Z",
     "startedAt": null,
     "endedAt": null,
@@ -159,7 +163,9 @@ The website and the **Android app** use the cookies below (see
   `{ "color": "black", "name": "Stockfish · Level 5", "level": 5, "elo": 1650 }` (`level` null
   for a custom Elo, `elo` null at full strength) and the bot's seat shows the same name. In a
   game between two people `bot` is `null`. `takebacks` counts takebacks (#94, over the
-  WebSocket) and `assisted` is `true` once there was one (such a game isn't counted in the stats). No engine output (evaluations, lines) is ever sent. `/me/games`, `/me/past-games` and
+  WebSocket) and hints are counted in `hintsUsed`, with `hintsLeft` the hints still allowed (#142;
+  `null` in a game between people). `assisted` is `true` once there was a takeback or a hint
+  (such a game isn't counted in the stats). No engine output (evaluations, lines) is ever sent. `/me/games`, `/me/past-games` and
   `/me/past-games/:id` carry `bot` and `takebacks` too.
 - **Game ids** are 8 characters without look-alikes (no `0 O o 1 I l`), e.g. `FASBwuRQ`. Share
   the id (or a link containing it) with the opponent.
@@ -188,13 +194,15 @@ is what the setup screen renders from:
     { "level": 8, "name": "Maximum", "approxElo": null, "description": "The full engine, …" }
   ],
   "custom": { "eloMin": 1320, "eloMax": 3190, "thinkMsMin": 200, "thinkMsMax": 1500, "thinkMsDefault": 1000 },
-  "timeControls": [{ "initialMs": 600000, "incrementMs": 0 }]
+  "timeControls": [{ "initialMs": 600000, "incrementMs": 0 }],
+  "hintsPerGame": 3
 }
 ```
 
 `enabled: false` (switched off, or the engine can't run) comes with `engine: null` and
 `custom: null`; the levels are always listed. `custom`'s Elo range is the engine's own (from its
-handshake). Characters (#141) will replace the bare levels; hints (#142) add the allowance.
+handshake). `hintsPerGame` is the hints allowed in each game (#142). Characters (#141) will
+replace the bare levels.
 
 **`POST /games/bot`** (logged in) body: `{ "level": 1–8 }` **or** `{ "elo": eloMin–eloMax,
 "thinkMs"?: thinkMsMin–thinkMsMax }`, plus `"color"?: "white" | "black" | "random"` (default

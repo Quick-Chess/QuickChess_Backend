@@ -2289,3 +2289,26 @@ The website and the app move from the temporary `/auth/*` wrappers to better-aut
 - **Only sign-up changes.** `PASSWORD_TOO_LONG` (any route with a password) and better-auth's own codes keep their bodies: each is about one field the client already knows.
 - **Permanent, not a bridge:** the native route stays after the wrappers go (#161).
 - **Tests:** `tests/db/better-auth.test.ts` (PGlite): every rule's error has its field in `details`; a reserved username; several problems at once give one detail each, in field order, with the first as `message`; an empty body gives one per required field. `tests/integration/http/auth.test.ts`: the reserved-username answer in full.
+
+## Step 87 — Hints in bot games (GitHub issue #142, epic #16)
+
+- **The server's engine gives hints**, so they can be limited and recorded fairly: 3 per game
+  (`HINTS_PER_GAME`, also in `GET /bots` as `hintsPerGame`). Any hint makes the game Assisted,
+  the takeback rule (#94): saved and replayable, not counted. The saved game keeps `hints_used`
+  and `hint_plies` (the columns came with #60's migration, so this step has no migration).
+- **Full strength, `BOT_HINT_MOVETIME_MS` (300 ms), priority `hint`.** A bot move waiting for the
+  pool always goes first, so hints can't slow a bot game down; a hint waits instead. _Alternative:_
+  the bot's own level (a weak hint is no hint).
+- **Counted only when shown.** The hint is for the move token (moves played + takebacks) it was
+  asked at. A move, a takeback or the end aborts the search, and nothing is counted; so do
+  engine failures and a full queue (`HINT_NOT_AVAILABLE`, `retryable: true`). One hint per game
+  at a time.
+- **The clock keeps running** while the hint searches: it's the player's thinking time.
+- **Two messages:** the new count reaches every tab in `game_state`, then `hint` goes to the
+  connection that asked only (another tab of the same player gets the count, not the move).
+- **Error codes as in the issue, plus the usual ones.** Not the player's move →
+  `HINT_NOT_AVAILABLE` (`retryable: false`). A finished game answers `GAME_OVER` like every other
+  action, rather than `HINT_NOT_AVAILABLE`.
+- **A WebSocket `error` now carries `details`** when the error has them (here `retryable`); before,
+  details were dropped.
+- **Counters for monitoring:** `getHintCounts()` (requested, served, dropped, failed), read by #95.

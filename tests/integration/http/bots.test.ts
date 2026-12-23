@@ -84,6 +84,7 @@ describe('GET /bots', () => {
         thinkMsDefault: 1000,
       },
       timeControls: [{ initialMs: 600_000, incrementMs: 0 }],
+      hintsPerGame: 3,
     });
     expect(res.body.levels).toHaveLength(8);
     // Nothing of the engine's settings (skill levels, depths) is shown.

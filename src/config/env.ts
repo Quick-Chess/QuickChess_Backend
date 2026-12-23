@@ -83,6 +83,8 @@ const envSchema = z.object({
   BOT_QUEUE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(3000),
   // The longest any search may think; longer requests are capped.
   BOT_MAX_MOVETIME_MS: z.coerce.number().int().min(50).max(10_000).default(1500),
+  // A hint's think time (#142): full strength, this long, after every bot move in the queue.
+  BOT_HINT_MOVETIME_MS: z.coerce.number().int().min(50).max(5000).default(300),
   // Bot games (#62): off until the engine is installed on the server (#63). Off → POST /games/bot
   // answers 503 BOT_UNAVAILABLE and GET /bots says enabled: false.
   BOT_GAMES_ENABLED: z

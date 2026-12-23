@@ -239,6 +239,10 @@ export interface Game {
   bot: BotSettings | null;
   /** Moves taken back so far (bot games, #94); part of the bot's move token. */
   takebacks: number;
+  /** Hints shown so far (bot games, #142; at most HINTS_PER_GAME). */
+  hintsUsed: number;
+  /** The ply (moves played before it) at which each hint was shown, in order (#142). */
+  hintPlies: number[];
   createdAt: Date;
   /** When the second player joined; null while waiting. */
   startedAt: Date | null;
@@ -270,7 +274,11 @@ export interface GameView {
   rematchOf: string | null;
   bot: BotView | null;
   takebacks: number;
-  /** Takebacks (or hints, #142) were used: this game won't count in the stats (#94). */
+  /** Hints shown so far (#142); 0 in a game between people. */
+  hintsUsed: number;
+  /** Hints the player may still ask for (#142); null in a game between people. */
+  hintsLeft: number | null;
+  /** Takebacks or hints were used (#94, #142): this game won't count in the stats. */
   assisted: boolean;
   createdAt: Date;
   startedAt: Date | null;
@@ -344,6 +352,8 @@ export interface PastGame {
   /** See PastGameSummary. */
   assisted: boolean;
   hintsUsed: number;
+  /** The plies at which hints were shown (#142): the replay can mark them. */
+  hintPlies: number[];
   createdAt: Date;
   startedAt: Date;
   endedAt: Date;
