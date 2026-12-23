@@ -129,6 +129,21 @@ than 7 days is deleted every night, and new migrations are applied to it after a
 
 Games in progress live in memory only.
 
+**Bot games** (columns from #153, used from #60) are saved in `games` too: `bot_color` says which side the computer played,
+its side has no user id and keeps the display name ("Stockfish · Level 5"), and `bot_level`,
+`bot_elo`, `bot_movetime_ms` and `engine_version` record how it played. `takeback_count`,
+`hints_used`, `hint_plies` and `assisted` are for takebacks and hints (#94, #142).
+`bot_character_id` is for the named opponents (#141). Two check constraints keep them honest:
+a game without `bot_color` has no bot details, and the bot's seat never has an account. Games
+saved before the migration read as games between two people.
+
+**Adding columns to a table the code reads breaks End-to-end until the migration is on `main`**
+(#153). Drizzle's queries list every column in the schema, and the End-to-end check runs against
+the shared test database, which is migrated only after a merge. Ship such a migration (it must
+only add) in its own pull request; it needs an admin bypass of the End-to-end check, then the
+code that uses the columns follows normally. QuickChess_E2E#15 (a fresh database per run) removes
+the need.
+
 | Command               | What it does                                                                                                                       |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run db:generate` | after changing `src/db/schema/`: writes a new SQL file in `drizzle/`                                                               |

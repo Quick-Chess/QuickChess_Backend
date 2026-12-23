@@ -2102,3 +2102,11 @@ version for the minimum app version (426 / 4426, #100) and Insights.
 - **The clock budget of #61 lives here too** (`thinkBudgetMs`): `min(think time, time left / 30 + 0.8 × increment)`, from 50 ms to `BOT_MAX_MOVETIME_MS`. Every level uses this one formula. A test plays 150 full-budget moves in 10+0 without running out of time.
 - **Human pace:** a reply never shows sooner than 400 ms after the player's move (`humanPaceDelayMs`). The wait counts on the bot's clock.
 - **Validation** throws `EngineRequestError`, naming the field and its range.
+
+## Step 76 — The bot-game columns ship before the bot code (GitHub issue #153, for #60)
+
+- **Migration first, in its own pull request.** The End-to-end check runs against the shared test database, which `test-db-migrate.yml` migrates only after a merge to `main`. Drizzle's `select()` lists every column in the schema, so once `schema/games.ts` has the new columns, every game read and save fails there until the migration is applied. That is true even for today's code. So a PR that adds columns to a table the code reads can't pass End-to-end before the merge. #152 (the bot code) failed for that reason, and so did this one.
+- **So this PR merges with an admin bypass of End-to-end, and #60's code follows normally.** Everything else passes: the unit, integration and PGlite migration tests. The failure is only the environment (missing columns), and the migration only adds.
+- **Safe to ship alone:** nullable or defaulted columns, two check constraints that existing rows satisfy (`bot_color` null), and the enum value `aborted`, which nothing produces until #61. Production deploys migrate before reloading the server.
+- **All of the bot epic's columns at once:** #60's, plus #141's `bot_character_id` and #142's `hints_used`, `hint_plies` and `assisted`, as the epic decided. Later bot issues then need no migration.
+- **The lasting fix is QuickChess_E2E#15:** End-to-end on a fresh Postgres with the PR's own migrations.
