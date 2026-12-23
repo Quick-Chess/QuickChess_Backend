@@ -137,6 +137,16 @@ export class EnginePool implements Engine {
     };
   }
 
+  async warmUp(): Promise<EngineInfo> {
+    const unavailable = this.unavailableReason();
+    if (unavailable) throw new EngineUnavailableError(unavailable);
+    if (this.info) return this.info;
+    if (this.engines.length + this.starting.size === 0) this.startOne();
+    await Promise.allSettled([...this.starting]);
+    if (!this.info) throw new EngineUnavailableError('The engine did not start');
+    return this.info;
+  }
+
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;

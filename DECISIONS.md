@@ -2153,7 +2153,18 @@ Since 1.0.13 the Android app runs its page on `https://chess.quadtekk.in` and si
   - `tests/integration/websocket/ws-app.test.ts` (new): a User-Agent below the minimum → closed `4426` with the minimum as the reason; at the minimum → `authenticated`; `?client=` and `?ticket=` are ignored (cookie → `authenticated`, no cookie → `4401`); origin `https://localhost` → HTTP 403.
   - `tests/unit/config/env.test.ts`: a leftover `APP_ORIGINS` is ignored, not an error.
 
-## Step 80 — Every session is a better-auth session (GitHub issue #131, epic #138)
+## Step 80 — Bot games through the API (GitHub issue #62, epic #16)
+
+- **The engine runs on the server, behind the API.** Browsers never run Stockfish and never see its output: the levels, the engine's name and the custom ranges come from `GET /bots`, and a bot game is a normal game whose moves arrive over the WebSocket. One engine for every client, results that can't be faked, and the same rules as a game between people.
+- **The bot is a seat, not a fake user** (Step 77). No account is created for it, nothing in `users` changes, and stats can't confuse it with a person: a saved bot game has a `bot_color`, and that is what `opponent=human|bot` filters on.
+- **Off by default.** `BOT_GAMES_ENABLED=false` until Stockfish is installed (#63). Off, or with an engine that can't run, `GET /bots` says `enabled: false` and `POST /games/bot` answers `503 BOT_UNAVAILABLE` before looking at the body. The flag is checked per request, so turning it on needs only a restart.
+- **The engine's own numbers.** The custom Elo range is what Stockfish reports in its handshake, so the validator is built per request from it. The pool starts processes lazily, so `Engine.warmUp()` starts one when the range isn't known yet; the server also warms up at startup when bot games are on. This is the first place the API waits on the engine, and only once.
+- **Limits, in order:** 401 (no session), 429 (30 started an hour per player), 503 `BOT_UNAVAILABLE`, 400 (the body), 409 `BOT_GAME_LIMIT` (one active bot game per player; `details.gameId` lets the app offer "Continue"), 503 `BOT_BUSY` (`MAX_BOT_GAMES`, default 3, or `MAX_LIVE_GAMES`). `BOT_BUSY` comes with `Retry-After: 30`: the condition clears by itself as games end. A bot game still takes a live-game slot like any other.
+- **Stats per opponent, never mixed.** `/me/stats` stays "against people" by default, so today's record keeps its meaning; `?opponent=bot` is the record against the computer. Aborted games (no result) and assisted games (takebacks or hints) don't count anywhere. Past games list everything, with `outcome: 'aborted'` and `assisted` for the badges; `result=draw` doesn't include aborted games.
+- **10+0 only for now** (the decision on #62): `GET /bots` lists it and `POST /games/bot` accepts no other. When #22 adds time controls, the list grows without changing the API's shape.
+- **Not in this step:** characters (#141: `GET /bots` lists them instead of bare levels, and `POST` takes `characterId`), the hint allowance (#142), takebacks and their codes (`NOT_A_BOT_GAME`, `TAKEBACK_NOT_AVAILABLE`, #94), installing Stockfish in production (#63).
+
+## Step 81 — Every session is a better-auth session (GitHub issue #131, epic #138)
 
 Step 71 (#130) put better-auth next to the old login; this step moves every player session onto it. The old JWT pair (`qc_access` 15 minutes, `qc_refresh` 7 days with a `refresh_tokens` row, Steps 36 and 59) is gone.
 

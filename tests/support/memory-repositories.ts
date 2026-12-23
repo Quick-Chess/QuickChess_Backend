@@ -12,7 +12,11 @@
 import { randomUUID } from 'node:crypto';
 import type { AdminUserRow, GameRow, NewGameRow, NewMoveRow } from '../../src/db/schema/index.js';
 import type { AdminUsersRepository } from '../../src/repositories/admin-users.repository.js';
-import type { GamesRepository, ResultFilter } from '../../src/repositories/games.repository.js';
+import type {
+  GamesRepository,
+  OpponentFilter,
+  ResultFilter,
+} from '../../src/repositories/games.repository.js';
 import {
   BUCKET_SECONDS,
   type ActivityBucket,
@@ -79,10 +83,17 @@ function rowsOf(userId: string): GameRow[] {
 }
 
 /** The result of a saved game for this user (Postgres does this in SQL). */
-function outcomeIn(game: GameRow, userId: string): Exclude<ResultFilter, 'all'> {
+function outcomeIn(game: GameRow, userId: string): Exclude<ResultFilter, 'all'> | 'aborted' {
+  if (game.endReason === 'aborted') return 'aborted';
   if (game.winner === null) return 'draw';
   const myColor = game.whiteUserId === userId ? 'white' : 'black';
   return game.winner === myColor ? 'win' : 'loss';
+}
+
+/** People or the computer: a bot game has a bot color (Postgres does this in SQL). */
+function matchesOpponent(game: GameRow, opponent: OpponentFilter): boolean {
+  if (opponent === 'all') return true;
+  return (game.botColor !== null) === (opponent === 'bot');
 }
 
 export const memoryGamesRepository: GamesRepository = {
@@ -91,9 +102,10 @@ export const memoryGamesRepository: GamesRepository = {
     saved.push({ game, moves: gameMoves });
   },
 
-  async listSavedGamesOf(userId, { result, limit, offset }) {
+  async listSavedGamesOf(userId, { result, opponent, limit, offset }) {
     const matching = rowsOf(userId)
       .filter((g) => result === 'all' || outcomeIn(g, userId) === result)
+      .filter((g) => matchesOpponent(g, opponent))
       .sort((a, b) => b.endedAt.getTime() - a.endedAt.getTime()); // newest first
     return { rows: matching.slice(offset, offset + limit), total: matching.length };
   },
@@ -106,8 +118,10 @@ export const memoryGamesRepository: GamesRepository = {
     return { game, moves: found.moves.map((m) => ({ ...m, promotion: m.promotion ?? null })) };
   },
 
-  async getStatsOf(userId) {
-    const mine = rowsOf(userId);
+  async getStatsOf(userId, opponent) {
+    const mine = rowsOf(userId).filter(
+      (g) => matchesOpponent(g, opponent) && g.endReason !== 'aborted' && !g.assisted,
+    );
     const wins = mine.filter((g) => outcomeIn(g, userId) === 'win').length;
     const draws = mine.filter((g) => g.winner === null).length;
     return { played: mine.length, wins, losses: mine.length - wins - draws, draws };

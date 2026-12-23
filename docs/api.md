@@ -4,36 +4,46 @@
 
 The REST endpoints, how sessions work, and the shape of a game. Live play uses the [WebSocket protocol](websocket.md); errors are described in [Errors and logs](errors-and-logs.md).
 
-| Method + URL             | Session cookie     | Success                                            |
-| ------------------------ | ------------------ | -------------------------------------------------- |
-| `GET /health`            | —                  | `200 { status: "ok", uptimeSeconds }`              |
-| `GET /app/version`       | —                  | `200 { android: { minVersion, latestUrl } }`       |
-| `POST /auth/signup`      | — (sets it)        | `201 { user }` (temporary, #161)                   |
-| `POST /auth/login`       | — (sets it)        | `200 { user }` (temporary, #161)                   |
-| `POST /auth/refresh`     | —                  | always `401 MISSING_TOKEN` (temporary, #161)       |
-| `POST /auth/logout`      | — (removes it)     | `204` (temporary, #161)                            |
-| `GET /me`                | a user             | `200 { user }`                                     |
-| `POST /games`            | a user             | `201 { ...game, yourColor }`                       |
-| `GET /me/games`          | a user             | `200 [summary, …]` newest first, max 10            |
-| `GET /me/stats`          | a user             | `200 { played, wins, losses, draws }`              |
-| `GET /me/past-games`     | a user             | `200 { games, page, pageSize, total, totalPages }` |
-| `GET /me/past-games/:id` | a user             | `200 saved game with its moves`                    |
-| `GET /games/:id`         | —                  | `200 game`                                         |
-| `POST /games/:id/join`   | a user             | `200 { ...game, yourColor }`                       |
-| `DELETE /games/:id`      | the game's creator | `204` — cancel before anyone joined                |
+| Method + URL              | Session cookie     | Success                                                        |
+| ------------------------- | ------------------ | -------------------------------------------------------------- |
+| `GET /health`             | —                  | `200 { status: "ok", uptimeSeconds }`                          |
+| `GET /app/version`        | —                  | `200 { android: { minVersion, latestUrl } }`                   |
+| `POST /auth/signup`       | — (sets it)        | `201 { user }` (temporary, #161)                               |
+| `POST /auth/login`        | — (sets it)        | `200 { user }` (temporary, #161)                               |
+| `POST /auth/refresh`      | —                  | always `401 MISSING_TOKEN` (temporary, #161)                   |
+| `POST /auth/logout`       | — (removes it)     | `204` (temporary, #161)                                        |
+| `GET /me`                 | a user             | `200 { user }`                                                 |
+| `POST /games`             | a user             | `201 { ...game, yourColor }`                                   |
+| `GET /bots`               | —                  | `200` the bot catalogue ([below](#games-against-the-computer)) |
+| `POST /games/bot`         | a user             | `201 { ...game, yourColor }`, already active                   |
+| `GET /me/games`           | a user             | `200 [summary, …]` newest first, max 10                        |
+| `GET /me/stats?opponent=` | a user             | `200 { played, wins, losses, draws }`                          |
+| `GET /me/past-games`      | a user             | `200 { games, page, pageSize, total, totalPages }`             |
+| `GET /me/past-games/:id`  | a user             | `200 saved game with its moves`                                |
+| `GET /games/:id`          | —                  | `200 game`                                                     |
+| `POST /games/:id/join`    | a user             | `200 { ...game, yourColor }`                                   |
+| `DELETE /games/:id`       | the game's creator | `204` — cancel before anyone joined                            |
 
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
   or one that is no good.
 - **`/me/games`** lists your games in server memory that are waiting for an opponent or in
   progress. Finished games are in `/me/past-games`.
-- **`/me/past-games?result=all|win|loss|draw&page=1`** lists the account's saved games, 20 per
-  page, newest first (by end time). Both parameters are optional. A page past the end has no
+- **`/me/past-games?result=all|win|loss|draw&opponent=all|human|bot&page=1`** lists the account's
+  saved games, 20 per page, newest first (by end time). Every parameter is optional (`all`, `all`,
+  1). `opponent=human` is games against people, `bot` against the computer (#62). Aborted and
+  assisted games are listed; `result=draw` leaves aborted games out. A page past the end has no
   games. Bad values → `400 VALIDATION_ERROR`.
 - **`/me/past-games/:id`** returns one saved game for the replay: players, result, clocks, final
   position and the moves. Only the
   game's players can see it; anyone else gets `404 GAME_NOT_FOUND`.
-- **`/me/stats`** counts the account's saved games.
+- **`/me/stats?opponent=human|bot`** counts the account's saved games against people (the
+  default, so the record keeps meaning "against people") or against the computer (#62), never
+  both together. **Aborted games** (no result) and **assisted games** (takebacks or hints) are
+  not counted. Another value → `400 VALIDATION_ERROR`.
+- **Past games carry** `outcome` (`win`, `loss`, `draw`, or `aborted` for a bot game with no
+  result), `bot`, `takebacks`, `assisted` (takebacks or hints were used: show a badge) and
+  `hintsUsed` (#142; 0 until then).
 - **Finished games leave memory after the rematch window**: 1 minute, or as soon as either
   player has no connection to the game, or a rematch starts, whichever comes first. The players get a last
   `game_state` with `rematch.closed: true`. After that the game id gives `404 GAME_NOT_FOUND`
@@ -157,6 +167,51 @@ The website and the **Android app** use the cookies below (see
 - **A waiting game is removed** when its creator has had no connection to it for 1 minute (tab
   closed, page left; counted from creation until their page connects). Its link then gives
   `404 GAME_NOT_FOUND`. A cleanup every 4 hours also removes any game still waiting after 4 hours.
+
+## Games against the computer
+
+GitHub issue #62. Bot games are on when `BOT_GAMES_ENABLED=true` and the engine runs (Stockfish
+installed, #63). The rules of play (the bot's clock, draw answers, aborted games, no rematch) are
+in [websocket.md](websocket.md#bot-games).
+
+**`GET /bots`** (public, `Cache-Control: public, max-age=300`; `max-age=30` while unavailable)
+is what the setup screen renders from:
+
+```json
+{
+  "enabled": true,
+  "engine": { "name": "Stockfish 17" },
+  "levels": [
+    { "level": 1, "name": "Beginner", "approxElo": 400, "description": "Just learning: …" },
+    …
+    { "level": 8, "name": "Maximum", "approxElo": null, "description": "The full engine, …" }
+  ],
+  "custom": { "eloMin": 1320, "eloMax": 3190, "thinkMsMin": 200, "thinkMsMax": 1500, "thinkMsDefault": 1000 },
+  "timeControls": [{ "initialMs": 600000, "incrementMs": 0 }]
+}
+```
+
+`enabled: false` (switched off, or the engine can't run) comes with `engine: null` and
+`custom: null`; the levels are always listed. `custom`'s Elo range is the engine's own (from its
+handshake). Characters (#141) will replace the bare levels; hints (#142) add the allowance.
+
+**`POST /games/bot`** (logged in) body: `{ "level": 1–8 }` **or** `{ "elo": eloMin–eloMax,
+"thinkMs"?: thinkMsMin–thinkMsMax }`, plus `"color"?: "white" | "black" | "random"` (default
+random) and `"timeControl"?` (only `{ "initialMs": 600000, "incrementMs": 0 }` for now). It
+answers `201` with the same game shape as `POST /games`, already `active`, with `bot` set. Then
+connect to `/ws/games/<gameId>` as for any game; if the bot is White, its first move is on the
+way.
+
+| Status | Code               | When                                                                                                                          |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | a level outside 1–8, an Elo or think time out of range, both or neither, `thinkMs` with a level, a bad colour or time control |
+| 401    | `UNAUTHORIZED`     | no session                                                                                                                    |
+| 409    | `BOT_GAME_LIMIT`   | you already have an active bot game: `details.gameId` is it ("Continue")                                                      |
+| 429    | `RATE_LIMITED`     | more than 30 bot games started in an hour (`Retry-After`)                                                                     |
+| 503    | `BOT_UNAVAILABLE`  | bot games are switched off, or the engine can't run                                                                           |
+| 503    | `BOT_BUSY`         | `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games are being played; `Retry-After: 30`                                       |
+
+`/me/games` lists your active bot game with `bot` set, so the app can offer "Continue".
 
 ## The Android app
 

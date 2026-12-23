@@ -62,8 +62,8 @@ new `game_state` to **both** players; the browser does not update its board unti
 
 ## Bot games
 
-GitHub issues #60 and #61. In a game against the computer (`game.bot` is set, see
-[api.md](api.md)):
+GitHub issues #60 to #62. A game against the computer is started with `POST /games/bot` (see
+[api.md](api.md#games-against-the-computer)) and is `active` at once; `game.bot` is set. Then:
 
 - The bot's moves arrive as ordinary `game_state` messages, at the earliest 400 ms after your
   move. If the bot plays White, it makes the first move.

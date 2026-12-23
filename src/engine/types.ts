@@ -118,6 +118,12 @@ export interface Engine {
     options?: Pick<SearchRequest, 'moves' | 'priority' | 'signal'>,
   ): Promise<Evaluation>;
   status(): EngineStatus;
+  /**
+   * Start a process now if none is running, and resolve with what the engine reported about
+   * itself (its name and Elo range: GET /bots and custom strengths need them, #62). Rejects
+   * with EngineUnavailableError if the engine can't run.
+   */
+  warmUp(): Promise<EngineInfo>;
   /** Stop every process (quit, then kill) and refuse new requests. */
   stop(): Promise<void>;
 }

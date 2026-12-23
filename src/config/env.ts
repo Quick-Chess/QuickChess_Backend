@@ -83,6 +83,16 @@ const envSchema = z.object({
   BOT_QUEUE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(3000),
   // The longest any search may think; longer requests are capped.
   BOT_MAX_MOVETIME_MS: z.coerce.number().int().min(50).max(10_000).default(1500),
+  // Bot games (#62): off until the engine is installed on the server (#63). Off → POST /games/bot
+  // answers 503 BOT_UNAVAILABLE and GET /bots says enabled: false.
+  BOT_GAMES_ENABLED: z
+    .string()
+    .trim()
+    .pipe(z.enum(['true', 'false'], { error: 'Must be true or false' }))
+    .default('false')
+    .transform((value) => value === 'true'),
+  // Bot games being played at once, at most (each needs engine time). One more → 503 BOT_BUSY.
+  MAX_BOT_GAMES: z.coerce.number().int().min(1).max(1000).default(3),
   // Bot games (#61): a player away from their bot game this long loses it ('disconnected'). It
   // replaces the 60-second rule of games between people, so switching tabs during practice
   // doesn't lose the game; the player's clock keeps running meanwhile.

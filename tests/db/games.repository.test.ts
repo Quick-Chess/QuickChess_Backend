@@ -106,7 +106,12 @@ describe('the past-games list', () => {
   const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
 
   it('all of the account’s games, newest first, with the total', async () => {
-    const page = await games.listSavedGamesOf(alice.id, { result: 'all', limit: 10, offset: 0 });
+    const page = await games.listSavedGamesOf(alice.id, {
+      result: 'all',
+      opponent: 'all',
+      limit: 10,
+      offset: 0,
+    });
     expect(ids(page.rows)).toEqual(['draw0001', 'lost0001', 'won00001']);
     expect(page.total).toBe(3);
   });
@@ -116,14 +121,29 @@ describe('the past-games list', () => {
     ['loss', ['lost0001']],
     ['draw', ['draw0001']],
   ] as const)('filter %s', async (result, expected) => {
-    const page = await games.listSavedGamesOf(alice.id, { result, limit: 10, offset: 0 });
+    const page = await games.listSavedGamesOf(alice.id, {
+      result,
+      opponent: 'all',
+      limit: 10,
+      offset: 0,
+    });
     expect(ids(page.rows)).toEqual(expected);
     expect(page.total).toBe(1);
   });
 
   it('pages: limit and offset, the total stays the full count', async () => {
-    const first = await games.listSavedGamesOf(alice.id, { result: 'all', limit: 2, offset: 0 });
-    const second = await games.listSavedGamesOf(alice.id, { result: 'all', limit: 2, offset: 2 });
+    const first = await games.listSavedGamesOf(alice.id, {
+      result: 'all',
+      opponent: 'all',
+      limit: 2,
+      offset: 0,
+    });
+    const second = await games.listSavedGamesOf(alice.id, {
+      result: 'all',
+      opponent: 'all',
+      limit: 2,
+      offset: 2,
+    });
     expect(ids(first.rows)).toEqual(['draw0001', 'lost0001']);
     expect(ids(second.rows)).toEqual(['won00001']);
     expect([first.total, second.total]).toEqual([3, 3]);
@@ -134,13 +154,25 @@ describe('the past-games list', () => {
     for (const id of ['same0001', 'same0002', 'same0003']) {
       await games.insertFinishedGame(finishedGame(dana, bob, { id, endedAt: at(30) }), []);
     }
-    const page = await games.listSavedGamesOf(dana.id, { result: 'all', limit: 10, offset: 0 });
+    const page = await games.listSavedGamesOf(dana.id, {
+      result: 'all',
+      opponent: 'all',
+      limit: 10,
+      offset: 0,
+    });
     expect(ids(page.rows)).toEqual(['same0003', 'same0002', 'same0001']);
   });
 
   it('an account with no games: empty, total 0', async () => {
     const erin = await createAccount('erin');
-    expect(await games.listSavedGamesOf(erin.id, { result: 'all', limit: 10, offset: 0 })).toEqual({
+    expect(
+      await games.listSavedGamesOf(erin.id, {
+        result: 'all',
+        opponent: 'all',
+        limit: 10,
+        offset: 0,
+      }),
+    ).toEqual({
       rows: [],
       total: 0,
     });
@@ -168,12 +200,27 @@ describe('one saved game and the stats', () => {
     await games.insertFinishedGame(finishedGame(alice, bob, { winner: 'black' }), []); // loses
     await games.insertFinishedGame(finishedGame(bob, alice, { winner: 'black' }), []); // wins (black)
     await games.insertFinishedGame(finishedGame(bob, alice, { winner: null }), []); // draw
-    expect(await games.getStatsOf(alice.id)).toEqual({ played: 4, wins: 2, losses: 1, draws: 1 });
-    expect(await games.getStatsOf(bob.id)).toEqual({ played: 4, wins: 1, losses: 2, draws: 1 });
+    expect(await games.getStatsOf(alice.id, 'human')).toEqual({
+      played: 4,
+      wins: 2,
+      losses: 1,
+      draws: 1,
+    });
+    expect(await games.getStatsOf(bob.id, 'human')).toEqual({
+      played: 4,
+      wins: 1,
+      losses: 2,
+      draws: 1,
+    });
   });
 
   it('no games: all zeros', async () => {
-    expect(await games.getStatsOf(alice.id)).toEqual({ played: 0, wins: 0, losses: 0, draws: 0 });
+    expect(await games.getStatsOf(alice.id, 'human')).toEqual({
+      played: 0,
+      wins: 0,
+      losses: 0,
+      draws: 0,
+    });
   });
 
   it('a deleted account’s games stay for the opponent, unlinked', async () => {
@@ -219,7 +266,14 @@ describe('bot games (GitHub issue #60)', () => {
       endReason: 'aborted',
     });
     expect(
-      (await games.listSavedGamesOf(alice.id, { result: 'all', limit: 5, offset: 0 })).total,
+      (
+        await games.listSavedGamesOf(alice.id, {
+          result: 'all',
+          opponent: 'all',
+          limit: 5,
+          offset: 0,
+        })
+      ).total,
     ).toBe(1);
   });
 
@@ -250,5 +304,123 @@ describe('bot games (GitHub issue #60)', () => {
     const game = finishedGame(alice, bob, botColumns); // the bot is Black, but bob is there
     await expect(games.insertFinishedGame(game, [])).rejects.toThrow();
     expect(await database.query('select id from games')).toEqual([]);
+  });
+});
+
+describe('people and the computer: filters and stats (GitHub issue #62)', () => {
+  const botAs = (color: 'white' | 'black') => ({
+    seat: { id: null, name: 'Stockfish · Level 3' },
+    columns: {
+      botColor: color,
+      botLevel: 3,
+      botElo: 1000,
+      botMovetimeMs: 150,
+      engineVersion: 'Stockfish 17',
+    } as const,
+  });
+
+  beforeEach(async () => {
+    const black = botAs('black');
+    const white = botAs('white');
+    const save = (row: Parameters<typeof games.insertFinishedGame>[0]) =>
+      games.insertFinishedGame(row, []);
+    // Against bob: a win, a loss, a draw.
+    await save(finishedGame(alice, bob, { id: 'hwin0001', endedAt: at(1) }));
+    await save(finishedGame(bob, alice, { id: 'hlos0001', endedAt: at(2) }));
+    await save(
+      finishedGame(alice, bob, {
+        id: 'hdrw0001',
+        winner: null,
+        endReason: 'draw_agreed',
+        endedAt: at(3),
+      }),
+    );
+    // Against the computer: a win, a loss (alice Black), a draw, an aborted game, an assisted win.
+    await save(
+      finishedGame(alice, black.seat, { ...black.columns, id: 'bwin0001', endedAt: at(4) }),
+    );
+    await save(
+      finishedGame(white.seat, alice, { ...white.columns, id: 'blos0001', endedAt: at(5) }),
+    );
+    await save(
+      finishedGame(alice, black.seat, {
+        ...black.columns,
+        id: 'bdrw0001',
+        winner: null,
+        endReason: 'stalemate',
+        endedAt: at(6),
+      }),
+    );
+    await save(
+      finishedGame(alice, black.seat, {
+        ...black.columns,
+        id: 'babt0001',
+        winner: null,
+        endReason: 'aborted',
+        moveCount: 0,
+        endedAt: at(7),
+      }),
+    );
+    await save(
+      finishedGame(alice, black.seat, {
+        ...black.columns,
+        id: 'bast0001',
+        takebackCount: 1,
+        assisted: true,
+        endedAt: at(8),
+      }),
+    );
+  });
+
+  const ids = async (result: 'all' | 'win' | 'loss' | 'draw', opponent: 'all' | 'human' | 'bot') =>
+    (await games.listSavedGamesOf(alice.id, { result, opponent, limit: 20, offset: 0 })).rows.map(
+      (row) => row.id,
+    );
+
+  it('lists by opponent, newest first; aborted and assisted games are listed', async () => {
+    expect(await ids('all', 'human')).toEqual(['hdrw0001', 'hlos0001', 'hwin0001']);
+    expect(await ids('all', 'bot')).toEqual([
+      'bast0001',
+      'babt0001',
+      'bdrw0001',
+      'blos0001',
+      'bwin0001',
+    ]);
+    expect(await ids('all', 'all')).toHaveLength(8);
+    const page = await games.listSavedGamesOf(alice.id, {
+      result: 'all',
+      opponent: 'bot',
+      limit: 2,
+      offset: 0,
+    });
+    expect(page.total).toBe(5);
+  });
+
+  it('result and opponent together; an aborted game is not a draw', async () => {
+    expect(await ids('draw', 'all')).toEqual(['bdrw0001', 'hdrw0001']);
+    expect(await ids('win', 'bot')).toEqual(['bast0001', 'bwin0001']);
+    expect(await ids('loss', 'bot')).toEqual(['blos0001']);
+    expect(await ids('loss', 'human')).toEqual(['hlos0001']);
+  });
+
+  it('stats against people and against the computer, never mixed; aborted and assisted left out', async () => {
+    expect(await games.getStatsOf(alice.id, 'human')).toEqual({
+      played: 3,
+      wins: 1,
+      losses: 1,
+      draws: 1,
+    });
+    expect(await games.getStatsOf(alice.id, 'bot')).toEqual({
+      played: 3,
+      wins: 1,
+      losses: 1,
+      draws: 1,
+    });
+    expect(await games.getStatsOf(bob.id, 'bot')).toEqual({
+      played: 0,
+      wins: 0,
+      losses: 0,
+      draws: 0,
+    });
   });
 });

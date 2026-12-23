@@ -9,7 +9,16 @@ import type { RequestHandler } from 'express';
 import { TooManyRequestsError } from '../lib/errors/index.js';
 import { getPlayer } from './require-player.js';
 
-export function limitPerPlayer({ limit, windowMs }: { limit: number; windowMs: number }) {
+export function limitPerPlayer({
+  limit,
+  windowMs,
+  message = 'Too many requests: try again in a minute',
+}: {
+  limit: number;
+  windowMs: number;
+  /** The 429's message (the default suits a one-minute window). */
+  message?: string;
+}) {
   const windows = new Map<string, { startedAt: number; count: number }>();
   let lastPruneAt = 0;
 
@@ -30,7 +39,7 @@ export function limitPerPlayer({ limit, windowMs }: { limit: number; windowMs: n
     window.count++;
     if (window.count > limit) {
       res.setHeader('Retry-After', String(Math.ceil((window.startedAt + windowMs - now) / 1000)));
-      throw new TooManyRequestsError('Too many requests: try again in a minute');
+      throw new TooManyRequestsError(message);
     }
     next();
   };
