@@ -22,6 +22,9 @@
  *                                    game.rematch.nextGameId tells both browsers its id, and
  *                                    they connect again to /ws/games/<nextGameId>
  *   { type: 'decline_rematch' }      decline it
+ *   { type: 'takeback' }             bot games only (#94): on your turn, take back the bot's last
+ *                                    move and yours before it; while the bot thinks, take back
+ *                                    your last move. Clocks aren't restored.
  *
  * Leaving the game page during an active game (closing it, switching to another tab or app)
  * closes the connection; being away for 1 minute loses (see DISCONNECT_TIMEOUT_MS). Before
@@ -70,6 +73,7 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('offer_rematch') }),
   z.object({ type: z.literal('accept_rematch') }),
   z.object({ type: z.literal('decline_rematch') }),
+  z.object({ type: z.literal('takeback') }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessage>;
