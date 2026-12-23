@@ -14,6 +14,7 @@ import {
   EngineRequestError,
   EngineUnavailableError,
   type Engine,
+  type EngineInfo,
   type EngineStatus,
   type Evaluation,
   type SearchRequest,
@@ -43,6 +44,12 @@ export function fakeLineScript(line: readonly string[]): FakeEngineScript {
     },
   };
 }
+
+/** What the fake reports about itself: Stockfish 17's Elo range, so custom strengths work. */
+const FAKE_ENGINE_INFO: EngineInfo = Object.freeze({
+  name: 'Fake engine',
+  elo: Object.freeze({ min: 1320, max: 3190 }),
+});
 
 export class FakeEngine implements Engine {
   /** Every request received, in order (for assertions). */
@@ -115,6 +122,11 @@ export class FakeEngine implements Engine {
     return evalCp === undefined ? {} : { evalCp };
   }
 
+  async warmUp(): Promise<EngineInfo> {
+    if (this.stopped) throw new EngineUnavailableError('The engine is shutting down');
+    return FAKE_ENGINE_INFO;
+  }
+
   status(): EngineStatus {
     return {
       state: this.stopped ? 'unavailable' : 'ready',
@@ -125,7 +137,7 @@ export class FakeEngine implements Engine {
       busy: this.busy,
       queued: 0,
       restartsLastMinute: 0,
-      info: { name: 'Fake engine', elo: { min: 1320, max: 3190 } },
+      info: FAKE_ENGINE_INFO,
     };
   }
 

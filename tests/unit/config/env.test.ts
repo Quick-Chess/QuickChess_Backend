@@ -55,6 +55,8 @@ describe('parseEnv', () => {
       BOT_ENGINE_HASH_MB: 16,
       BOT_QUEUE_TIMEOUT_MS: 3000,
       BOT_MAX_MOVETIME_MS: 1500,
+      BOT_GAMES_ENABLED: false,
+      MAX_BOT_GAMES: 3,
       BOT_ABANDON_TIMEOUT_MS: 300_000,
       BOT_FAKE_LINE: [],
       databaseUrl: DATABASE_URL,
@@ -163,9 +165,21 @@ describe('parseEnv', () => {
       ['BOT_MAX_MOVETIME_MS', '20000'],
       ['BOT_MAX_MOVETIME_MS', 'fast'],
       ['BOT_ABANDON_TIMEOUT_MS', '999'],
+      ['BOT_GAMES_ENABLED', 'yes'],
+      ['MAX_BOT_GAMES', '0'],
+      ['MAX_BOT_GAMES', 'many'],
       ['BOT_ABANDON_TIMEOUT_MS', '3600001'],
     ])('%s=%s → refuses to start, naming it', (name, value) => {
       expect(parseError({ ...VALID, [name]: value })).toContain(name);
+    });
+
+    it('BOT_GAMES_ENABLED: off unless "true"; MAX_BOT_GAMES: 3 by default (#62)', () => {
+      expect(parseEnv(VALID)).toMatchObject({ BOT_GAMES_ENABLED: false, MAX_BOT_GAMES: 3 });
+      expect(parseEnv({ ...VALID, BOT_GAMES_ENABLED: 'true', MAX_BOT_GAMES: '8' })).toMatchObject({
+        BOT_GAMES_ENABLED: true,
+        MAX_BOT_GAMES: 8,
+      });
+      expect(parseEnv({ ...VALID, BOT_GAMES_ENABLED: 'false' }).BOT_GAMES_ENABLED).toBe(false);
     });
 
     it('BOT_ABANDON_TIMEOUT_MS: the away limit in bot games, 5 minutes by default (#61)', () => {

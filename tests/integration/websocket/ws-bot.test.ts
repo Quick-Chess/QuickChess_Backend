@@ -17,6 +17,7 @@ import {
   setEngine,
 } from '../../../src/engine/index.js';
 import { startBotPlayer } from '../../../src/services/bot-player.service.js';
+import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
 import { clearGames, createBotGame } from '../../../src/services/games.service.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
@@ -70,6 +71,7 @@ beforeEach(() => {
 afterEach(() => {
   stopBotPlayer();
   setEngine(undefined);
+  setBotGamesEnabled(undefined);
 });
 
 /** Connect and collect every message; `waitFor` resolves with the first one that matches. */
@@ -191,6 +193,49 @@ describe('a bot game over the WebSocket', () => {
     client.send({ type: 'offer_rematch' });
     expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
       code: 'NOT_ALLOWED_IN_BOT_GAME',
+    });
+  });
+
+  it('started with POST /games/bot, played to checkmate, saved under opponent=bot (#62)', async () => {
+    setBotGamesEnabled(true);
+    const alice = await createTestPlayer();
+    const created = await request(server)
+      .post('/games/bot')
+      .set('Cookie', alice.cookie)
+      .send({ level: 2, color: 'white' });
+    expect(created.status).toBe(201);
+    const gameId = created.body.gameId as string;
+    const client = await connect(gameId, alice.cookie);
+    await client.waitFor((m) => m.type === 'game_state');
+
+    client.send({ type: 'move', from: 'f2', to: 'f3' });
+    await client.waitFor(stateWith((game) => game.moves.length === 2));
+    client.send({ type: 'move', from: 'g2', to: 'g4' });
+    const end = await client.waitFor(stateWith((game) => game.status === 'finished'));
+    expect(end.game).toMatchObject({ result: { winner: 'black', reason: 'checkmate' } });
+    expect(await client.closed).toBe(CLOSE_CODES.GAME_ENDED);
+
+    await waitForGameSaves();
+    const past = (path: string) => request(server).get(path).set('Cookie', alice.cookie);
+    const bots = await past('/me/past-games?opponent=bot');
+    expect(bots.body).toMatchObject({
+      total: 1,
+      games: [
+        {
+          gameId,
+          outcome: 'loss',
+          opponent: { name: 'Stockfish · Level 2' },
+          bot: { color: 'black', level: 2 },
+          assisted: false,
+        },
+      ],
+    });
+    expect((await past('/me/past-games?opponent=human')).body.total).toBe(0);
+    expect((await past('/me/stats?opponent=bot')).body).toEqual({
+      played: 1,
+      wins: 0,
+      losses: 1,
+      draws: 0,
     });
   });
 });

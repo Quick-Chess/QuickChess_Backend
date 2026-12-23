@@ -40,29 +40,33 @@ real message is **never** sent to the client; it is logged with its stack trace.
 
 ## Codes used so far
 
-| Status | Code                   | When                                                                         |
-| ------ | ---------------------- | ---------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                    |
-| 400    | `INVALID_JSON`         | Body is not valid JSON                                                       |
-| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                         |
-| 401    | `MISSING_TOKEN`        | No session cookie (not logged in)                                            |
-| 401    | `INVALID_TOKEN`        | Token unknown, expired or fake                                               |
-| 401    | `TOKEN_EXPIRED`        | Access token expired: `POST /auth/refresh`, then try again                   |
-| 401    | `INVALID_CREDENTIALS`  | Login: wrong username/email or password                                      |
-| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                             |
-| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)              |
-| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                               |
-| 404    | `GAME_NOT_FOUND`       | No game with this id (or it was removed)                                     |
-| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                               |
-| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                                            |
-| 409    | `GAME_FULL`            | Joining a game that already has two players                                  |
-| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                 |
-| 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }` |
-| 429    | `RATE_LIMITED`         | Too many Insights requests (30/min)                                          |
-| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                             |
-| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                            |
-| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                               |
-| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                |
+| Status | Code                      | When                                                                                              |
+| ------ | ------------------------- | ------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`        | Input failed a zod schema                                                                         |
+| 400    | `INVALID_JSON`            | Body is not valid JSON                                                                            |
+| 400    | `MALFORMED_URL`           | URL has broken encoding (e.g. `%E0`)                                                              |
+| 401    | `MISSING_TOKEN`           | No session cookie (not logged in)                                                                 |
+| 401    | `INVALID_TOKEN`           | Token unknown, expired or fake                                                                    |
+| 401    | `TOKEN_EXPIRED`           | Access token expired: `POST /auth/refresh`, then try again                                        |
+| 401    | `INVALID_CREDENTIALS`     | Login: wrong username/email or password                                                           |
+| 403    | `NOT_A_PLAYER`            | Cancelling a game you are not in                                                                  |
+| 403    | `FORBIDDEN_ORIGIN`        | POST/DELETE from a page whose origin isn't allowed (CSRF check)                                   |
+| 404    | `ROUTE_NOT_FOUND`         | No route for this method + URL                                                                    |
+| 404    | `GAME_NOT_FOUND`          | No game with this id (or it was removed)                                                          |
+| 409    | `USERNAME_TAKEN`          | Sign-up: username already used                                                                    |
+| 409    | `EMAIL_TAKEN`             | Sign-up: email already registered                                                                 |
+| 409    | `GAME_FULL`               | Joining a game that already has two players                                                       |
+| 409    | `GAME_NOT_WAITING`        | Cancelling a game someone has already joined                                                      |
+| 409    | `BOT_GAME_LIMIT`          | `POST /games/bot` while you have an active bot game; `details: { gameId }` (#62)                  |
+| 409    | `NOT_ALLOWED_IN_BOT_GAME` | A rematch message in a game against the computer (#61)                                            |
+| 426    | `UPGRADE_REQUIRED`        | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`                      |
+| 429    | `RATE_LIMITED`            | Too many Insights requests (30/min), or bot games started (30/hour, #62); `Retry-After`           |
+| 413    | `PAYLOAD_TOO_LARGE`       | Body over 100 kb                                                                                  |
+| 415    | `UNSUPPORTED_ENCODING`    | Body is compressed in a way the server can't read                                                 |
+| 500    | `INTERNAL_ERROR`          | A bug or an unexpected failure                                                                    |
+| 503    | `TOO_MANY_LIVE_GAMES`     | Creating a game while the server holds `MAX_LIVE_GAMES` games                                     |
+| 503    | `BOT_UNAVAILABLE`         | `POST /games/bot` while bot games are off (`BOT_GAMES_ENABLED`) or the engine can't run (#62)     |
+| 503    | `BOT_BUSY`                | `POST /games/bot` at `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games; `Retry-After: 30` (#62) |
 
 **better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
 `{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`). Unused by the app until the
@@ -112,7 +116,11 @@ computer, #61). See [WebSocket](websocket.md) for those and the close codes.
     `repeat_offer`, `material` or `engine_error`), and `bot draw evaluation failed: declined`
     (`warn`).
   - `bot move dropped: the game moved on` (`info`: a late answer, never applied).
-  - Service `games`: `bot game created`, and `bot game aborted: no opening move` (`info`).
+  - Service `games`: `bot game created`, and `bot game aborted: no opening move` (`info`),
+    `bot game refused: server busy` (`warn`, with the bot and live game counts and limits).
+  - Service `bots` (#62): `bot games unavailable: the engine cannot run` (`warn`, with the
+    reason); service `server`: `bot games are on but the engine did not start` (`error`, at
+    startup).
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
 - Secrets are hidden automatically: fields named `password`, `passwordHash`, `accessToken`,

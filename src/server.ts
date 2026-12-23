@@ -66,7 +66,13 @@ async function start(): Promise<void> {
 
   startEventLoopMonitor(); // Insights: how busy the server is (#106)
   startInsightSnapshots(); // Insights: the live numbers every 5 minutes
-  startEngine(); // bot games' chess engine (#59): processes start on the first request
+  const engine = startEngine(); // bot games' chess engine (#59): processes start when needed
+  if (env.BOT_GAMES_ENABLED) {
+    // One process now, so GET /bots knows the engine's name and Elo range at once (#62).
+    engine.warmUp().catch((error: unknown) => {
+      logger.error('bot games are on but the engine did not start', { err: error });
+    });
+  }
   stopBotPlayer = startBotPlayer(); // plays the bot's side of bot games (#60)
 
   const app = createApp();

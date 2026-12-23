@@ -181,6 +181,7 @@ describe('draw offers: the bot answers by its evaluation', () => {
         return { evalCp: 0 };
       },
       status: () => engine.status(),
+      warmUp: () => engine.warmUp(),
       stop: () => engine.stop(),
     };
     setEngine(slowEvaluation);
@@ -228,6 +229,7 @@ describe('draw offers: the bot answers by its evaluation', () => {
       bestMove: (request) => engine.bestMove(request),
       evaluate: () => Promise.reject(new EngineBusyError()),
       status: () => engine.status(),
+      warmUp: () => engine.warmUp(),
       stop: () => engine.stop(),
     });
     const { game, player } = await gameAfterFirstMoves();
@@ -448,6 +450,7 @@ describe('time rules in bot games (fake timers)', () => {
       },
       evaluate: (...args) => engine.evaluate(...args),
       status: () => engine.status(),
+      warmUp: () => engine.warmUp(),
       stop: () => engine.stop(),
     });
     // The longest think time there is (a custom Elo at BOT_MAX_MOVETIME_MS), the bot as White.

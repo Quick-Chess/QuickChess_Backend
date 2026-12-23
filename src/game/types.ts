@@ -291,8 +291,8 @@ export interface GameSummary {
   createdAt: Date;
 }
 
-/** The game's result from one player's side. */
-export type Outcome = 'win' | 'loss' | 'draw';
+/** The game's result from one player's side. 'aborted': a bot game with no result (#61). */
+export type Outcome = 'win' | 'loss' | 'draw' | 'aborted';
 
 /** One line in "past games": a finished game saved in the database, from the account's side. */
 export interface PastGameSummary {
@@ -304,6 +304,9 @@ export interface PastGameSummary {
   movesPlayed: number;
   bot: BotView | null;
   takebacks: number;
+  /** Takebacks or hints were used (#94, #142): shown with a badge, not counted in the stats. */
+  assisted: boolean;
+  hintsUsed: number;
   endedAt: Date;
 }
 
@@ -336,6 +339,9 @@ export interface PastGame {
   rematchOf: string | null;
   bot: BotView | null;
   takebacks: number;
+  /** See PastGameSummary. */
+  assisted: boolean;
+  hintsUsed: number;
   createdAt: Date;
   startedAt: Date;
   endedAt: Date;
