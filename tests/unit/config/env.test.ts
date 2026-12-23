@@ -56,6 +56,7 @@ describe('parseEnv', () => {
       BOT_ENGINE_HASH_MB: 16,
       BOT_QUEUE_TIMEOUT_MS: 3000,
       BOT_MAX_MOVETIME_MS: 1500,
+      BOT_ABANDON_TIMEOUT_MS: 300_000,
       BOT_FAKE_LINE: [],
       databaseUrl: DATABASE_URL,
       databaseTarget: 'configured',
@@ -165,8 +166,17 @@ describe('parseEnv', () => {
       ['BOT_QUEUE_TIMEOUT_MS', '99'],
       ['BOT_MAX_MOVETIME_MS', '20000'],
       ['BOT_MAX_MOVETIME_MS', 'fast'],
+      ['BOT_ABANDON_TIMEOUT_MS', '999'],
+      ['BOT_ABANDON_TIMEOUT_MS', '3600001'],
     ])('%s=%s → refuses to start, naming it', (name, value) => {
       expect(parseError({ ...VALID, [name]: value })).toContain(name);
+    });
+
+    it('BOT_ABANDON_TIMEOUT_MS: the away limit in bot games, 5 minutes by default (#61)', () => {
+      expect(parseEnv(VALID).BOT_ABANDON_TIMEOUT_MS).toBe(300_000);
+      expect(parseEnv({ ...VALID, BOT_ABANDON_TIMEOUT_MS: '120000' }).BOT_ABANDON_TIMEOUT_MS).toBe(
+        120_000,
+      );
     });
 
     it('BOT_ENGINE=fake only with the test database: never on a server with real players', () => {

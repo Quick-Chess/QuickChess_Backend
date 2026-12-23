@@ -1,7 +1,8 @@
 /**
  * A bot game over a real WebSocket (GitHub issue #60): the player connects, plays, and receives
  * the bot's moves as ordinary game_state messages, until the bot mates them (the scenario of the
- * end-to-end test in QuickChess_E2E#14, with BOT_FAKE_LINE's script).
+ * end-to-end test in QuickChess_E2E#14, with BOT_FAKE_LINE's script). And the bot-game rules
+ * (#61) as a browser sees them: a draw answer as a normal game_state, no rematch messages.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { once } from 'node:events';
@@ -158,6 +159,38 @@ describe('a bot game over the WebSocket', () => {
       outcome: 'loss',
       bot: { color: 'black', level: 1 },
       black: { name: 'Stockfish · Level 1' },
+    });
+  });
+
+  it('a draw offer gets its answer as a normal game_state; rematch messages are refused (#61)', async () => {
+    const alice = await createTestPlayer();
+    const strength = resolveBotStrength(
+      { level: 1 },
+      { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+    );
+    const { gameId } = createBotGame(alice, 'white', strength, null);
+    const client = await connect(gameId, alice.cookie);
+    await client.waitFor((m) => m.type === 'game_state');
+
+    client.send({ type: 'move', from: 'e2', to: 'e4' });
+    await client.waitFor(stateWith((game) => game.moves.length === 2));
+
+    // Every piece is on the board: the bot declines at once, the game goes on.
+    client.send({ type: 'offer_draw' });
+    const offered = await client.waitFor(
+      (m) => m.type === 'game_state' && (m.game as { drawOffer: unknown }).drawOffer === 'white',
+    );
+    const answered = await client.waitFor(
+      (m) =>
+        client.received.indexOf(m) > client.received.indexOf(offered) &&
+        stateWith((game) => game.moves.length === 2)(m) &&
+        (m.game as { drawOffer: unknown }).drawOffer === null,
+    );
+    expect(answered.game).toMatchObject({ status: 'active' });
+
+    client.send({ type: 'offer_rematch' });
+    expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
+      code: 'NOT_ALLOWED_IN_BOT_GAME',
     });
   });
 });

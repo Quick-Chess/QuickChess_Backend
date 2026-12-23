@@ -87,8 +87,9 @@ top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
 `INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`, `NOT_A_PLAYER`,
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
-`DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED` and
-`NO_REMATCH_OFFER`. See [WebSocket](websocket.md) for those and the close codes.
+`DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED`,
+`NO_REMATCH_OFFER` and `NOT_ALLOWED_IN_BOT_GAME` (409: a rematch message in a game against the
+computer, #61). See [WebSocket](websocket.md) for those and the close codes.
 
 ## Logs
 
@@ -102,10 +103,19 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
   reads them), **except on the shared test database** (`USE_TEST_DATABASE=true`): there they are
   only in the console, because that database is public and saving would keep it awake.
 - Bugs (500s) also get a separate `unhandled error` line with the stack trace.
-- Bot games (#60, service `bot-player`): `bot engine failure` (`error`, with `gameId`, `code`
-  and `message`: the engine crashed, overran, was busy or unavailable, or answered an illegal
-  move), `bot move dropped: the game moved on` (`info`: a late answer, never applied), and
-  `bot game created` (service `games`).
+- Bot games (#60, #61, service `bot-player`):
+  - `bot engine failure: retrying` (`warn`) and `bot engine failed again: game aborted`
+    (`error`), each with `gameId`, `code`, `message` and the move `token`: the engine crashed,
+    overran, was busy or unavailable, or answered an illegal move. The first failure on a move is
+    retried, the second aborts the game.
+  - `bot ran out of time` (`warn`: the player won on time; `searchRunningMs` of a search still
+    under way, `lastQueueWaitMs` and `lastSearchMs` of the last answered one). Many of these
+    mean the engine pool is too small for the load.
+  - `bot answered a draw offer` (`info`, with `accepted` and `basis`: `evaluation`,
+    `repeat_offer`, `material` or `engine_error`), and `bot draw evaluation failed: declined`
+    (`warn`).
+  - `bot move dropped: the game moved on` (`info`: a late answer, never applied).
+  - Service `games`: `bot game created`, and `bot game aborted: no opening move` (`info`).
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
 - Secrets are hidden automatically: fields named `password`, `passwordHash`, `accessToken`,
