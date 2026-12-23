@@ -61,9 +61,8 @@ export function createAuth(db: Database, settings: AuthSettings) {
     baseURL: env.BETTER_AUTH_URL,
     basePath: '/api/auth',
     secret: env.BETTER_AUTH_SECRET,
-    // The pages allowed to call it: the website only (CORS_ORIGINS). Not the apps' pages
-    // (APP_ORIGINS): they never use cookies, and get their own sign-in with the bearer plugin
-    // (GitHub issue #132). Trusting them here would accept their cookie sessions.
+    // The pages allowed to call it: the website (CORS_ORIGINS). The Android app's page runs on
+    // the website's address too (frontend #136), so it signs in with the same cookies.
     trustedOrigins: env.CORS_ORIGINS,
     // Routes QuickChess doesn't use, answered with 404 before any of their code runs.
     // /update-user: players can't rename themselves; it would accept a reserved username, a

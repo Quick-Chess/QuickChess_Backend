@@ -2122,3 +2122,24 @@ version for the minimum app version (426 / 4426, #100) and Insights.
 - **The columns came first, in #153** (Step 76): this step only reads and writes them. `saveFinishedGame` stores the bot's side as a null user id; past games and the replay return `bot` and `takebacks`.
 - **`BOT_FAKE_LINE`** (fake engine only, which already needs the test database) gives the end-to-end suite a deterministic loss (Fool's mate, QuickChess_E2E#14).
 - **Not in this step:** creating bot games over HTTP (#62), the bot-game rules (#61), takebacks (#94), hints (#142). `createBotGame` exists for them and for the tests; nothing in production calls it yet.
+
+## Step 78 — The Android app's old token login is removed (GitHub issue #157, epic #138)
+
+Since 1.0.13 the Android app runs its page on `https://chess.quadtekk.in` and signs in with the website's cookies (frontend #136, Step 73), and `MIN_ANDROID_VERSION=1.0.13` is live. Nothing uses the token login of #99 (Step 62) any more, so it goes now, on its own, instead of inside the better-auth switch-over (#131), which then has one login path to move.
+
+- **Removed:**
+  - tokens in the body of `/auth/signup`, `/auth/login`, `/auth/refresh`, and `{ refreshToken }` on refresh and logout;
+  - `POST /ws-tickets` and the tickets service, `?ticket=` and `?client=` on the WebSocket;
+  - bearer tokens (`readBearerToken`, `authenticateBearer`, `checkAccessToken`);
+  - the `X-QuickChess-Client` header (`readAppClient`, `CLIENT_HEADER`) and the CSRF exemption it gave;
+  - `APP_ORIGINS`, `isAppOrigin` and the app branch of CORS;
+  - the codes `MULTIPLE_CREDENTIALS`, `BAD_AUTHORIZATION` and `BAD_CLIENT`.
+- **What a request with the old pieces gets now:** a bearer token is ignored (no cookie → `401 MISSING_TOKEN`); the header changes nothing; a request from `https://localhost` is refused like any other site (CORS, `403 FORBIDDEN_ORIGIN`, WebSocket 403).
+- **The app version comes only from the User-Agent** (`QuickChessAndroid/<version>`, #145), for the minimum version (426 / 4426) and Insights.
+- **Old apps are not a reason to keep code.** Apps before 1.0.12 sent only the header, so they no longer get the blocking "Update required" screen: their calls are refused before it. They still show the automatic "Update ready" banner at start, and players on those versions must update. _Not taken:_ keeping the header, `APP_ORIGINS` in CORS and moving the version check before the CSRF check, only so those apps keep the blocking screen.
+- **Left for later:** the JWT/refresh cookies and `/auth/*` (#131), the admin JWT (#133), `JWT_SECRET`, `jose` and `password_hash` (#137).
+- **Production:** no `.env` change is needed. `APP_ORIGINS` can be deleted from the server's `.env`; if it stays, it is ignored (the settings check ignores names it doesn't know).
+- **Tests:** the ticket tests are deleted with the tickets.
+  - `tests/integration/http/app-clients.test.ts`: a bearer token alone → `401 MISSING_TOKEN`; a bearer next to the cookie is ignored; the header changes nothing (cookies, no tokens, no `BAD_CLIENT`, no 426 from a low version in it); `POST /ws-tickets` → 404; refresh and logout ignore `{ refreshToken }` in the body (the session still renews with its cookie); `https://localhost` gets no CORS and `403 FORBIDDEN_ORIGIN`.
+  - `tests/integration/websocket/ws-app.test.ts` (new): a User-Agent below the minimum → closed `4426` with the minimum as the reason; at the minimum → `authenticated`; `?client=` and `?ticket=` are ignored (cookie → `authenticated`, no cookie → `4401`); origin `https://localhost` → HTTP 403.
+  - `tests/unit/config/env.test.ts`: a leftover `APP_ORIGINS` is ignored, not an error.

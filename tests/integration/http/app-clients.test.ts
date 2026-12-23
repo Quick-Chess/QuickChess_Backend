@@ -1,13 +1,11 @@
 /**
- * The mobile apps (GitHub issue #99): token login (X-QuickChess-Client), bearer auth, CORS for
- * the app's https://localhost page, and WebSocket tickets (POST /ws-tickets).
+ * Clients other than the website's own page: CORS and CSRF for the website's origin, where the
+ * Android app's page also runs (frontend #136), and the Home Screen app's header (#106).
  */
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import supertest from 'supertest';
 import { createApp } from '../../../src/app.js';
-import { createAccessToken } from '../../../src/lib/auth/tokens.js';
 import { clearGames } from '../../../src/services/games.service.js';
-import { MAX_TICKETS_PER_PLAYER, clearTickets } from '../../../src/services/ws-tickets.service.js';
 import { clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer } from '../../support/players.js';
 import { TEST_ORIGIN } from '../../support/request.js';
@@ -15,111 +13,16 @@ import { TEST_ORIGIN } from '../../support/request.js';
 jest.setTimeout(20_000);
 
 const app = createApp();
-const APP_ORIGIN = 'https://localhost';
-const CLIENT = 'android/2.0.0';
 
 beforeEach(() => {
   clearUsers();
   clearGames();
-  clearTickets();
 });
-
-/** A request as the Android app sends it: its origin, its client header, no cookies. */
-function fromApp(method: 'get' | 'post' | 'delete', url: string) {
-  return supertest(app)[method](url).set('Origin', APP_ORIGIN).set('X-QuickChess-Client', CLIENT);
-}
 
 const alice = { username: 'alice_app', email: 'alice.app@example.com', password: 'correct horse' };
 
-async function bearerOf(name?: string) {
-  const player = await createTestPlayer(name);
-  const token = player.cookie.replace('qc_access=', '');
-  return { player, auth: `Bearer ${token}` };
-}
-
-describe('token login for apps', () => {
-  it('signup and login answer with tokens in the body and set no cookie', async () => {
-    const signup = await fromApp('post', '/auth/signup').send(alice);
-    expect(signup.status).toBe(201);
-    expect(signup.headers['set-cookie']).toBeUndefined();
-    expect(signup.body).toEqual({
-      user: {
-        username: 'alice_app',
-        email: 'alice.app@example.com',
-        createdAt: expect.any(String),
-      },
-      tokens: {
-        accessToken: expect.stringMatching(/^[\w-]+\.[\w-]+\.[\w-]+$/),
-        refreshToken: expect.stringMatching(/^[\w-]+\.[\w-]+\.[\w-]+$/),
-        accessTokenExpiresAt: expect.any(String),
-      },
-    });
-
-    const login = await fromApp('post', '/auth/login').send({
-      login: 'alice_app',
-      password: alice.password,
-    });
-    expect(login.status).toBe(200);
-    expect(login.headers['set-cookie']).toBeUndefined();
-    expect(login.body.tokens.accessToken).toBeDefined();
-
-    // The access token works as a bearer token.
-    const me = await fromApp('get', '/me').set(
-      'Authorization',
-      `Bearer ${login.body.tokens.accessToken}`,
-    );
-    expect(me.status).toBe(200);
-    expect(me.body.user.username).toBe('alice_app');
-  });
-
-  it('refresh takes the refresh token in the body, rotates it, and the old one stops working', async () => {
-    const { tokens } = (await fromApp('post', '/auth/signup').send(alice)).body;
-
-    const renewed = await fromApp('post', '/auth/refresh').send({
-      refreshToken: tokens.refreshToken,
-    });
-    expect(renewed.status).toBe(200);
-    expect(renewed.headers['set-cookie']).toBeUndefined();
-    expect(renewed.body.tokens.refreshToken).not.toBe(tokens.refreshToken);
-
-    const again = await fromApp('post', '/auth/refresh').send({
-      refreshToken: tokens.refreshToken,
-    });
-    expect(again.status).toBe(401);
-    expect(again.body.error.code).toBe('INVALID_TOKEN');
-  });
-
-  it('refresh and logout without a well-formed refresh token → 400', async () => {
-    expect((await fromApp('post', '/auth/refresh').send({})).status).toBe(400);
-    expect((await fromApp('post', '/auth/logout').send({ refreshToken: 'nope' })).status).toBe(400);
-  });
-
-  it('logout with the refresh token ends the login', async () => {
-    const { tokens } = (await fromApp('post', '/auth/signup').send(alice)).body;
-
-    const logout = await fromApp('post', '/auth/logout').send({
-      refreshToken: tokens.refreshToken,
-    });
-    expect(logout.status).toBe(204);
-    expect(logout.headers['set-cookie']).toBeUndefined();
-
-    const refresh = await fromApp('post', '/auth/refresh').send({
-      refreshToken: tokens.refreshToken,
-    });
-    expect(refresh.status).toBe(401);
-  });
-
-  it('an unknown client header → 400 BAD_CLIENT', async () => {
-    const res = await supertest(app)
-      .post('/auth/login')
-      .set('Origin', APP_ORIGIN)
-      .set('X-QuickChess-Client', 'ios/1.0')
-      .send({ login: 'x_user', password: 'y' });
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('BAD_CLIENT');
-  });
-
-  it('websites still get cookies and no tokens in the body', async () => {
+describe('login', () => {
+  it('sets cookies and puts no tokens in the body', async () => {
     const res = await supertest(app).post('/auth/signup').set('Origin', TEST_ORIGIN).send(alice);
     expect(res.status).toBe(201);
     expect(res.body.tokens).toBeUndefined();
@@ -127,79 +30,19 @@ describe('token login for apps', () => {
   });
 });
 
-describe('bearer auth (requirePlayer)', () => {
-  it('a valid bearer token works on protected routes, from the app without an allowed Origin check', async () => {
-    const { auth } = await bearerOf();
-    const res = await fromApp('post', '/games').set('Authorization', auth).send({ color: 'white' });
-    expect(res.status).toBe(201);
-  });
-
-  it('an expired bearer token → 401 TOKEN_EXPIRED (renew), a fake one → 401 INVALID_TOKEN', async () => {
-    const { player } = await bearerOf();
-    const now = Date.now();
-    const spy = jest.spyOn(Date, 'now').mockReturnValue(now - 16 * 60_000);
-    const old = await createAccessToken({ userId: player.playerId, username: player.name });
-    spy.mockRestore();
-
-    const expired = await fromApp('get', '/me').set('Authorization', `Bearer ${old}`);
-    expect(expired.status).toBe(401);
-    expect(expired.body.error.code).toBe('TOKEN_EXPIRED');
-
-    const fake = await fromApp('get', '/me').set('Authorization', `Bearer ${old.slice(0, -4)}AAAA`);
-    expect(fake.status).toBe(401);
-    expect(fake.body.error.code).toBe('INVALID_TOKEN');
-  });
-
-  it('a malformed Authorization header → 400 BAD_AUTHORIZATION', async () => {
-    const res = await fromApp('get', '/me').set('Authorization', 'Basic abc');
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('BAD_AUTHORIZATION');
-  });
-
-  it('both a cookie and a bearer token → 400 MULTIPLE_CREDENTIALS', async () => {
-    const { player, auth } = await bearerOf();
-    const res = await supertest(app)
-      .get('/me')
-      .set('Origin', TEST_ORIGIN)
-      .set('Cookie', player.cookie)
-      .set('Authorization', auth);
-    expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('MULTIPLE_CREDENTIALS');
-  });
-});
-
-describe('CSRF and CORS for the app origin', () => {
-  it('a change from the app origin WITH a cookie and no client header is still refused (403)', async () => {
-    const { player } = await bearerOf();
+describe('CSRF and CORS', () => {
+  it('a change from another site with the session cookie is refused (403)', async () => {
+    const player = await createTestPlayer();
     const res = await supertest(app)
       .post('/games')
-      .set('Origin', APP_ORIGIN)
+      .set('Origin', 'https://evil.example')
       .set('Cookie', player.cookie)
       .send({ color: 'white' });
     expect(res.status).toBe(403);
     expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
   });
 
-  it('the client header does not lift the origin check when cookies are sent', async () => {
-    const { player } = await bearerOf();
-    const res = await supertest(app)
-      .post('/games')
-      .set('Origin', 'https://evil.example')
-      .set('X-QuickChess-Client', CLIENT)
-      .set('Cookie', player.cookie)
-      .send({ color: 'white' });
-    expect(res.status).toBe(403);
-  });
-
-  it('preflight: the app origin is allowed WITHOUT credentials; the website WITH them', async () => {
-    const appPreflight = await supertest(app)
-      .options('/games')
-      .set('Origin', APP_ORIGIN)
-      .set('Access-Control-Request-Method', 'POST')
-      .set('Access-Control-Request-Headers', 'authorization,content-type,x-quickchess-client');
-    expect(appPreflight.headers['access-control-allow-origin']).toBe(APP_ORIGIN);
-    expect(appPreflight.headers['access-control-allow-credentials']).toBeUndefined();
-
+  it('preflight: the website is allowed WITH credentials; other sites not at all', async () => {
     const sitePreflight = await supertest(app)
       .options('/games')
       .set('Origin', TEST_ORIGIN)
@@ -207,7 +50,6 @@ describe('CSRF and CORS for the app origin', () => {
     expect(sitePreflight.headers['access-control-allow-origin']).toBe(TEST_ORIGIN);
     expect(sitePreflight.headers['access-control-allow-credentials']).toBe('true');
     // Browsers may reuse the answer for 10 minutes (custom headers need a preflight, #106).
-    expect(appPreflight.headers['access-control-max-age']).toBe('600');
     expect(sitePreflight.headers['access-control-max-age']).toBe('600');
 
     const homeScreen = await supertest(app)
@@ -223,58 +65,108 @@ describe('CSRF and CORS for the app origin', () => {
       .set('Access-Control-Request-Method', 'POST');
     expect(other.headers['access-control-allow-origin']).toBeUndefined();
   });
+
+  it('the old app page (https://localhost) is just another site now (GitHub issue #157)', async () => {
+    const preflight = await supertest(app)
+      .options('/games')
+      .set('Origin', 'https://localhost')
+      .set('Access-Control-Request-Method', 'POST')
+      .set('Access-Control-Request-Headers', 'authorization,x-quickchess-client');
+    expect(preflight.headers['access-control-allow-origin']).toBeUndefined();
+
+    const player = await createTestPlayer();
+    const res = await supertest(app)
+      .post('/games')
+      .set('Origin', 'https://localhost')
+      .set('X-QuickChess-Client', 'android/1.9.0')
+      .set('Cookie', player.cookie)
+      .send({ color: 'white' });
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
+  });
 });
 
-describe('POST /ws-tickets', () => {
-  async function gameOf(auth: string): Promise<string> {
-    return (await fromApp('post', '/games').set('Authorization', auth).send({ color: 'white' }))
-      .body.gameId;
-  }
-
-  it('gives a 128-bit ticket valid for 30 s to a player of the game', async () => {
-    const { auth } = await bearerOf();
-    const gameId = await gameOf(auth);
-    const before = Date.now();
-
-    const res = await fromApp('post', '/ws-tickets').set('Authorization', auth).send({ gameId });
-    expect(res.status).toBe(201);
-    expect(res.body.ticket).toMatch(/^[0-9a-f]{32}$/);
-    const expiresAt = new Date(res.body.expiresAt).getTime();
-    expect(expiresAt - before).toBeGreaterThanOrEqual(29_000);
-    expect(expiresAt - before).toBeLessThanOrEqual(31_000);
+// The Android app's token login is gone (GitHub issue #157): the pieces an old app sends are
+// ignored, and only the session cookies count.
+describe('the old token login is removed', () => {
+  it('a bearer token alone is not a session (401 MISSING_TOKEN)', async () => {
+    const player = await createTestPlayer();
+    const accessToken = player.cookie.replace('qc_access=', '');
+    const res = await supertest(app).get('/me').set('Authorization', `Bearer ${accessToken}`);
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('MISSING_TOKEN');
   });
 
-  it('logged out → 401; not a player → 403; unknown game → 404; bad id → 400', async () => {
-    const owner = await bearerOf();
-    const stranger = await bearerOf();
-    const gameId = await gameOf(owner.auth);
-
-    expect((await fromApp('post', '/ws-tickets').send({ gameId })).status).toBe(401);
-    const notPlayer = await fromApp('post', '/ws-tickets')
-      .set('Authorization', stranger.auth)
-      .send({ gameId });
-    expect(notPlayer.status).toBe(403);
-    expect(notPlayer.body.error.code).toBe('NOT_A_PLAYER');
-    const unknown = await fromApp('post', '/ws-tickets')
-      .set('Authorization', owner.auth)
-      .send({ gameId: 'ABCDEFGH' });
-    expect(unknown.status).toBe(404);
-    const bad = await fromApp('post', '/ws-tickets')
-      .set('Authorization', owner.auth)
-      .send({ gameId: '../x' });
-    expect(bad.status).toBe(400);
+  it('a bearer header next to the cookie is ignored (no MULTIPLE_CREDENTIALS)', async () => {
+    const player = await createTestPlayer();
+    const res = await supertest(app)
+      .get('/me')
+      .set('Authorization', 'Bearer x.y.z')
+      .set('Cookie', player.cookie);
+    expect(res.status).toBe(200);
   });
 
-  it(`more than ${MAX_TICKETS_PER_PLAYER} unused tickets → 429 RATE_LIMITED`, async () => {
-    const { auth } = await bearerOf();
-    const gameId = await gameOf(auth);
-    for (let i = 0; i < MAX_TICKETS_PER_PLAYER; i++) {
-      expect(
-        (await fromApp('post', '/ws-tickets').set('Authorization', auth).send({ gameId })).status,
-      ).toBe(201);
+  it('the X-QuickChess-Client header changes nothing: cookies, no tokens, no BAD_CLIENT', async () => {
+    const signup = await supertest(app)
+      .post('/auth/signup')
+      .set('Origin', TEST_ORIGIN)
+      .set('X-QuickChess-Client', 'android/1.9.0')
+      .send(alice);
+    expect(signup.status).toBe(201);
+    expect(signup.body.tokens).toBeUndefined();
+    expect(signup.headers['set-cookie']).toBeDefined();
+
+    // A value the old code refused with 400 BAD_CLIENT, and a version below the minimum: the
+    // version comes from the User-Agent only.
+    for (const value of ['ios/1.0', 'android/1.0.0']) {
+      const res = await supertest(app).get('/app/version').set('X-QuickChess-Client', value);
+      expect(res.status).toBe(200);
     }
-    const res = await fromApp('post', '/ws-tickets').set('Authorization', auth).send({ gameId });
-    expect(res.status).toBe(429);
-    expect(res.body.error.code).toBe('RATE_LIMITED');
+    const player = await createTestPlayer();
+    const me = await supertest(app)
+      .get('/me')
+      .set('X-QuickChess-Client', 'android/1.0.0')
+      .set('Cookie', player.cookie);
+    expect(me.status).toBe(200);
+  });
+
+  it('POST /ws-tickets no longer exists (404)', async () => {
+    const player = await createTestPlayer();
+    const res = await supertest(app)
+      .post('/ws-tickets')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', player.cookie)
+      .send({ gameId: 'abcdefghijkl' });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
+  });
+
+  it('refresh and logout read the cookie only; a refresh token in the body is ignored', async () => {
+    const signup = await supertest(app).post('/auth/signup').set('Origin', TEST_ORIGIN).send(alice);
+    const cookies = ([] as string[]).concat(signup.headers['set-cookie'] ?? []);
+    const refreshCookie = cookies.find((c) => c.startsWith('qc_refresh='))?.split(';')[0] ?? '';
+    expect(refreshCookie).not.toBe('');
+    const refreshToken = refreshCookie.replace('qc_refresh=', '');
+
+    const refresh = await supertest(app)
+      .post('/auth/refresh')
+      .set('Origin', TEST_ORIGIN)
+      .send({ refreshToken });
+    expect(refresh.status).toBe(401);
+    expect(refresh.body.error.code).toBe('MISSING_TOKEN');
+
+    // Logout with the token in the body: 204, but this device's session is not ended…
+    const logout = await supertest(app)
+      .post('/auth/logout')
+      .set('Origin', TEST_ORIGIN)
+      .send({ refreshToken });
+    expect(logout.status).toBe(204);
+
+    // …so the cookie still renews it.
+    const renewed = await supertest(app)
+      .post('/auth/refresh')
+      .set('Origin', TEST_ORIGIN)
+      .set('Cookie', refreshCookie);
+    expect(renewed.status).toBe(204);
   });
 });

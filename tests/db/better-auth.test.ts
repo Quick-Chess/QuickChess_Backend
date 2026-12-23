@@ -313,21 +313,18 @@ describe('the mount in app.ts', () => {
     expect(readSessionCookie(response)).toBeDefined();
   });
 
-  it('the app’s page (APP_ORIGINS) can’t use a cookie session: 403 INVALID_ORIGIN', async () => {
+  it('another site’s page can’t use a cookie session: 403 FORBIDDEN_ORIGIN, the session stays', async () => {
     await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
     const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
 
-    // Passes the CSRF check as an app request (it has the app header, no qc_* cookie)...
     const response = await supertest(app)
       .post('/api/auth/sign-out')
-      .set('Origin', 'https://localhost')
-      .set('X-QuickChess-Client', 'android/2.0.0')
+      .set('Origin', 'https://localhost') // the old Android app's page (before frontend #136)
       .set('Cookie', cookie)
       .send({});
 
-    // ...but better-auth trusts only the website.
     expect(response.status).toBe(403);
-    expect(response.body).toMatchObject({ code: 'INVALID_ORIGIN' });
+    expect(response.body.error).toMatchObject({ code: 'FORBIDDEN_ORIGIN' });
     expect(await count('sessions')).toBe(1);
   });
 

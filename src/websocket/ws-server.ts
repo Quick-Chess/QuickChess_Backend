@@ -36,13 +36,9 @@ import type { IncomingMessage, Server } from 'node:http';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { env } from '../config/env.js';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
-import {
-  readAppClient,
-  readAppClientFromUserAgent,
-  type AppClient,
-} from '../lib/auth/app-client.js';
+import { readAppClientFromUserAgent } from '../lib/auth/app-client.js';
 import { findRequiredUpgrade } from '../lib/auth/app-version.js';
-import { isAllowedOrigin, isAppOrigin } from '../lib/auth/allowed-origins.js';
+import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
 import { readSessionTokens, type SessionTokens } from '../lib/auth/session-cookies.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
@@ -54,7 +50,6 @@ import {
   getPlayerLogFields,
 } from '../services/players.service.js';
 import { onSessionEnded } from '../services/session-events.js';
-import { consumeTicket } from '../services/ws-tickets.service.js';
 import { buildPlayerView } from '../game/clock.js';
 import type { Game } from '../game/types.js';
 import { recordRateLimited } from '../services/insights/live-metrics.js';
@@ -121,11 +116,6 @@ export function attachWebSocketServer(
   // The game id read from the URL in verifyClient, handed to the 'connection' handler (`ws`
   // passes the same request object to both). Weak, so a request that never connects is dropped.
   const gameIdsOfAcceptedRequests = new WeakMap<IncomingMessage, string>();
-  /** The app (and version) a request said it is, for the minimum version check. */
-  const appClientsOfAcceptedRequests = new WeakMap<IncomingMessage, AppClient>();
-
-  /** The player one connection request authenticates as (see Credentials). */
-  type Credentials = { ticket: string } | { cookies: SessionTokens };
 
   const wss = new WebSocketServer({
     server,
@@ -133,15 +123,8 @@ export function attachWebSocketServer(
     verifyClient: ({ req }, done) => {
       // CSRF for WebSockets: the browser sends the session cookie with ANY page's connection
       // request, and CORS doesn't apply, so the page's origin is checked here.
-      // The apps' page (APP_ORIGINS, GitHub issue #99) may connect only with a ticket: it never
-      // uses cookies.
-      const fromApp = isAppOrigin(req.headers.origin);
-      if (!fromApp && !isAllowedOrigin(req.headers.origin, req.headers.host)) {
+      if (!isAllowedOrigin(req.headers.origin, req.headers.host)) {
         done(false, 403, 'Origin not allowed');
-        return;
-      }
-      if (fromApp && readTicketFromUrl(req.url) === undefined) {
-        done(false, 403, 'Origin not allowed without a ticket');
         return;
       }
       // Only /ws/games/<gameId>. Whether the game exists is checked after the session (a 404
@@ -151,19 +134,6 @@ export function attachWebSocketServer(
         done(false, 404, 'Not found');
         return;
       }
-      // Token-based apps say which version they are in the `client` query (GitHub issue #100):
-      // a socket request can't carry custom headers. Not an app and version → 400. The
-      // cookie-based app (#145) says it in its User-Agent, which the WebView sends here too.
-      let client: AppClient | undefined;
-      try {
-        client =
-          readAppClient(readQueryParam(req.url, 'client')) ??
-          readAppClientFromUserAgent(req.headers['user-agent']);
-      } catch {
-        done(false, 400, 'Unknown app or version');
-        return;
-      }
-      if (client) appClientsOfAcceptedRequests.set(req, client);
       gameIdsOfAcceptedRequests.set(req, gameId);
       done(true);
     },
@@ -212,18 +182,14 @@ export function attachWebSocketServer(
 
     // An app older than MIN_ANDROID_VERSION: closed with 4426 (reason: the minimum), first.
     // Closed after the upgrade, not refused before it: a browser hides why an upgrade failed.
-    const upgrade = findRequiredUpgrade(appClientsOfAcceptedRequests.get(req));
+    // The app says its version in its User-Agent (GitHub issue #145); the WebView sends it here.
+    const upgrade = findRequiredUpgrade(readAppClientFromUserAgent(req.headers['user-agent']));
     if (upgrade) {
       socket.close(CLOSE_CODES.UPGRADE_REQUIRED, upgrade.minVersion);
       return;
     }
 
-    // A ticket, if the URL has one, replaces the cookies: it says exactly who and which game.
-    const ticket = readTicketFromUrl(req.url);
-    void connectToGame(
-      connection,
-      ticket !== undefined ? { ticket } : { cookies: readSessionTokens(req.headers.cookie) },
-    );
+    void connectToGame(connection, readSessionTokens(req.headers.cookie));
   });
 
   // ── Heartbeat ──────────────────────────────────────────────────────────────
@@ -376,18 +342,12 @@ export function attachWebSocketServer(
   }
 
   /**
-   * Check the session cookies (or the app's ticket), the game and the seat; then put the
-   * connection in the game's room and send the current state. With an expired access token the
-   * browser must renew it first (over HTTP: only that can hand out new cookies). A bad ticket
-   * (unknown, used, expired, another game's) closes with AUTH_FAILED: the app asks for a new one.
+   * Check the session cookies, the game and the seat; then put the connection in the game's room
+   * and send the current state. With an expired access token the browser must renew it first
+   * (over HTTP: only that can hand out new cookies).
    */
-  async function connectToGame(connection: Connection, credentials: Credentials): Promise<void> {
-    const session =
-      'ticket' in credentials
-        ? (consumeTicket(credentials.ticket, connection.gameId) ?? {
-            problem: 'INVALID_TOKEN' as const,
-          })
-        : await authenticatePlayer(credentials.cookies);
+  async function connectToGame(connection: Connection, cookies: SessionTokens): Promise<void> {
+    const session = await authenticatePlayer(cookies);
     // Closed during the check (the browser left, or too many messages): nothing to do.
     if (connection.socket.readyState !== WebSocket.OPEN) return;
     if ('problem' in session) {
@@ -606,17 +566,6 @@ export function attachWebSocketServer(
  * The game id in a connection URL "/ws/games/<gameId>" (a query string is ignored), or
  * undefined if the URL is anything else or the id is not well-formed.
  */
-/** One value of the URL's query string ("?ticket=…&client=…"), or undefined. */
-function readQueryParam(url: string | undefined, name: string): string | undefined {
-  const query = url?.split('?')[1];
-  return new URLSearchParams(query ?? '').get(name) ?? undefined;
-}
-
-/** The app's single-use ticket in the URL (GitHub issue #99), or undefined. */
-function readTicketFromUrl(url: string | undefined): string | undefined {
-  return readQueryParam(url, 'ticket');
-}
-
 function readGameIdFromUrl(url: string | undefined): string | undefined {
   const prefix = `${WEBSOCKET_PATH}/`;
   const path = url?.split('?')[0];

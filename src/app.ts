@@ -9,7 +9,7 @@ import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { auth as defaultAuth, type Auth } from './auth/auth.js';
-import { isAllowedOrigin, isAppOrigin } from './lib/auth/allowed-origins.js';
+import { isAllowedOrigin } from './lib/auth/allowed-origins.js';
 import { checkAppVersion } from './middlewares/check-app-version.js';
 import { checkOrigin } from './middlewares/check-origin.js';
 import { errorHandler } from './middlewares/error-handler.js';
@@ -43,19 +43,18 @@ export function createApp({
   // 3. Security headers (CSP, HSTS, no-sniff, frameguard, no X-Powered-By, ...).
   app.use(helmet());
 
-  // 4. CORS — which other browser origins may call this API (lib/auth/allowed-origins.ts).
-  //    The website (CORS_ORIGINS): with credentials, so it may send the session cookie (fetch
-  //    with credentials:'include'). The apps (APP_ORIGINS, GitHub issue #99): without, they use
-  //    bearer tokens. exposedHeaders: browsers hide most response headers from web-page
-  //    JavaScript unless listed here. maxAge: browsers may reuse a preflight answer for 10
-  //    minutes; the apps' custom headers (X-QuickChess-Client, X-QuickChess-Surface) would
-  //    otherwise cost an extra OPTIONS request before nearly every call (#106).
+  // 4. CORS — which other browser origins may call this API (lib/auth/allowed-origins.ts): the
+  //    website (CORS_ORIGINS), where the Android app's page also runs (frontend #136). With
+  //    credentials, so it may send the session cookie (fetch with credentials:'include').
+  //    exposedHeaders: browsers hide most response headers from web-page JavaScript unless listed
+  //    here. maxAge: browsers may reuse a preflight answer for 10 minutes; the Home Screen app's
+  //    custom header (X-QuickChess-Surface) would otherwise cost an extra OPTIONS request before
+  //    nearly every call (#106).
   app.use(
     cors((req, done) => {
-      const origin = req.headers.origin;
-      const website = isAllowedOrigin(origin, undefined);
+      const website = isAllowedOrigin(req.headers.origin, undefined);
       done(null, {
-        origin: website || isAppOrigin(origin),
+        origin: website,
         credentials: website,
         exposedHeaders: ['X-Request-Id'],
         maxAge: 600,

@@ -48,7 +48,6 @@ describe('parseEnv', () => {
       WS_STRIKES_BEFORE_CLOSE: 2,
       WS_MAX_CONNECTIONS_PER_PLAYER: 4,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
-      APP_ORIGINS: ['https://localhost'],
       ANDROID_DOWNLOAD_URL:
         'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
       BOT_ENGINE: 'stockfish',
@@ -62,18 +61,15 @@ describe('parseEnv', () => {
     });
   });
 
-  it('APP_ORIGINS: the Android app by default; a list when set; refuses a non-origin (GitHub issue #99)', () => {
-    expect(parseEnv({ ...VALID }).APP_ORIGINS).toEqual(['https://localhost']);
-    expect(
-      parseEnv({ ...VALID, APP_ORIGINS: 'https://localhost, http://localhost' }).APP_ORIGINS,
-    ).toEqual(['https://localhost', 'http://localhost']);
-    expect(parseError({ ...VALID, APP_ORIGINS: 'https://localhost/' })).toContain('APP_ORIGINS');
-  });
-
   it('MIN_ANDROID_VERSION: optional; must look like 1.4.0 (GitHub issue #100)', () => {
     expect(parseEnv({ ...VALID }).MIN_ANDROID_VERSION).toBeUndefined();
     expect(parseEnv({ ...VALID, MIN_ANDROID_VERSION: '1.4.0' }).MIN_ANDROID_VERSION).toBe('1.4.0');
     expect(parseError({ ...VALID, MIN_ANDROID_VERSION: '1.4' })).toContain('MIN_ANDROID_VERSION');
+  });
+
+  it('a leftover APP_ORIGINS (removed in GitHub issue #157) is ignored, not an error', () => {
+    const env = parseEnv({ ...VALID, APP_ORIGINS: 'https://localhost' });
+    expect('APP_ORIGINS' in env).toBe(false);
   });
 
   it.each(Object.keys(REQUIRED))('%s missing or blank → refuses to start, naming it', (key) => {

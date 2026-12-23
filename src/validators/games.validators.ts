@@ -36,8 +36,3 @@ export const pastGamesSchema = z.object({
 export const gameIdSchema = z.object({
   id: z.string().regex(GAME_ID_PATTERN, 'Must be a valid game id'),
 });
-
-/** POST /ws-tickets { gameId } (GitHub issue #99). */
-export const wsTicketSchema = z.object({
-  gameId: z.string().regex(GAME_ID_PATTERN, 'Must be a valid game id'),
-});

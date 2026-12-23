@@ -3,11 +3,8 @@
  *
  *   router.post('/games', requirePlayer, createGame);
  *
- * Who is calling comes from ONE of:
- *   - the session cookies (websites; lib/auth/session-cookies.ts)
- *   - "Authorization: Bearer <access token>" (the mobile apps, GitHub issue #99)
- * A request with both is refused (400 MULTIPLE_CREDENTIALS): it can't be a real client, and
- * picking one would hide a bug.
+ * Who is calling comes from the session cookies (lib/auth/session-cookies.ts), for the website
+ * and the Android app alike.
  *
  * The player is stored in `res.locals` (Express's per-request storage object); controllers read
  * it with getPlayer(res).
@@ -18,28 +15,19 @@
  */
 import type { RequestHandler, Response } from 'express';
 import type { Player } from '../game/types.js';
-import { readBearerToken, readClientKind } from '../lib/auth/app-client.js';
+import { readClientKind } from '../lib/auth/app-client.js';
 import { readSessionTokens } from '../lib/auth/session-cookies.js';
-import { BadRequestError, InternalError, UnauthorizedError } from '../lib/errors/index.js';
+import { InternalError, UnauthorizedError } from '../lib/errors/index.js';
 import { setRequestPlayer } from '../lib/request-context/index.js';
 import {
   SESSION_PROBLEM_MESSAGES,
-  authenticateBearer,
   authenticatePlayer,
   getPlayerLogFields,
 } from '../services/players.service.js';
 import { recordPlayerSeen } from '../services/insights/live-metrics.js';
 
 export const requirePlayer: RequestHandler = async (req, res, next) => {
-  const bearer = readBearerToken(req.headers.authorization);
-  const cookies = readSessionTokens(req.headers.cookie);
-  if (bearer && (cookies.access || cookies.refresh)) {
-    throw new BadRequestError('Send either the session cookie or a bearer token, not both', {
-      code: 'MULTIPLE_CREDENTIALS',
-    });
-  }
-
-  const session = bearer ? await authenticateBearer(bearer) : await authenticatePlayer(cookies);
+  const session = await authenticatePlayer(readSessionTokens(req.headers.cookie));
   if ('problem' in session) {
     throw new UnauthorizedError(SESSION_PROBLEM_MESSAGES[session.problem], {
       code: session.problem,
