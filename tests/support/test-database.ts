@@ -13,6 +13,7 @@ import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { useDatabaseForTests, type Database } from '../../src/db/client.js';
 import * as schema from '../../src/db/schema/index.js';
+import type { SqlClient } from '../../src/db/test-db-cleanup.js';
 
 const TABLES = [
   'moves',
@@ -32,6 +33,8 @@ export interface TestDatabase {
   db: Database;
   /** Raw SQL, for setting up rows the repositories can't create (e.g. old timestamps). */
   query<Row = Record<string, unknown>>(text: string, params?: unknown[]): Promise<Row[]>;
+  /** The same database as a pg-like client (rows and rowCount), for the one-off data scripts. */
+  sqlClient: SqlClient;
   empty(): Promise<void>;
   close(): Promise<void>;
 }
@@ -48,6 +51,12 @@ export async function useTestDatabase(): Promise<TestDatabase> {
     db,
     query: async <Row>(text: string, params?: unknown[]) =>
       (await client.query<Row>(text, params)).rows,
+    sqlClient: {
+      query: async <Row extends object>(text: string) => {
+        const result = await client.query<Row>(text);
+        return { rows: result.rows, rowCount: result.affectedRows ?? null };
+      },
+    },
     empty: async () => {
       await pglite.execute(sql.raw(`truncate ${TABLES.join(', ')} restart identity cascade`));
     },

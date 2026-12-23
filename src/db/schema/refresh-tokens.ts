@@ -1,8 +1,9 @@
 /**
- * refresh_tokens — one row per login: a user logged in on two devices has two rows.
+ * refresh_tokens — the old login's renewable logins, one row per device.
  *
- * The row holds what makes a refresh token valid, not the token itself (a signed JWT, see
- * lib/auth/tokens.ts). Logging out deletes the row, and that device can't renew any more.
+ * UNUSED since GitHub issue #131: sessions are better-auth's (sessions.ts). The table stays until
+ * #137 drops it (with users.password_hash), so #131's deploy needs no migration and can be rolled
+ * back. Nothing reads or writes it; its rows go with their users (ON DELETE CASCADE).
  */
 import { pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 import { users } from './users.js';

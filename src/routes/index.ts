@@ -10,6 +10,7 @@ import { Router } from 'express';
 import { adminRoutes } from './admin.routes.js';
 import { appRoutes } from './app.routes.js';
 import { authRoutes } from './auth.routes.js';
+import { botsRoutes } from './bots.routes.js';
 import { gamesRoutes } from './games.routes.js';
 import { healthRoutes } from './health.routes.js';
 import { insightsRoutes } from './insights.routes.js';
@@ -21,6 +22,7 @@ router.use('/health', healthRoutes);
 router.use('/app', appRoutes); // the mobile apps: which versions are served
 router.use('/auth', authRoutes);
 router.use('/games', gamesRoutes);
+router.use('/bots', botsRoutes); // games against the computer: what can be played (#62)
 router.use('/me', meRoutes);
 router.use('/insights', insightsRoutes); // how QuickChess is doing (logged-in players)
 router.use('/admin', adminRoutes); // the admin dashboard

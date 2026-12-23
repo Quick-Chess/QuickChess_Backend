@@ -26,9 +26,10 @@ import {
   attachWebSocketServer,
   type WebSocketServerHandle,
 } from '../../../src/websocket/ws-server.js';
-import { ACCESS_TOKEN_TTL_MS } from '../../../src/lib/auth/tokens.js';
-import { issueTokens } from '../../../src/services/refresh-tokens.service.js';
+import { getAuth } from '../../../src/auth/auth.js';
 import { clearUsers } from '../../support/memory-repositories.js';
+import { createSessionFor, storedSessions, testAuth } from '../../support/test-auth.js';
+import { DAY_MS, moveClockBy } from '../../support/clock.js';
 import { createTestPlayer, type TestPlayer } from '../../support/players.js';
 import {
   WAITING_GAME_TTL_MS,
@@ -190,19 +191,51 @@ describe('authentication (the session cookie)', () => {
     expect(await client.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
   });
 
-  it('an unknown token → connection closed with 4401', async () => {
-    const client = await connect(UNKNOWN_GAME_ID, 'qc_access=not-a-real-token');
+  it.each([
+    ['an unknown session', 'qc.session_token=unknown.signature'],
+    ["the old login's cookies (before #131)", 'qc_access=a.b.c; qc_refresh=d.e.f'],
+  ])('%s → connection closed with 4401', async (_case, cookie) => {
+    const client = await connect(UNKNOWN_GAME_ID, cookie);
 
-    expect(await client.closed).toEqual({
-      code: CLOSE_CODES.AUTH_FAILED,
-      reason: 'Unknown or expired session',
-    });
+    expect(await client.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
   });
 
-  it('a bad access token next to a refresh token → 4409: renew, then connect again', async () => {
-    const client = await connect(UNKNOWN_GAME_ID, 'qc_access=expired; qc_refresh=x');
+  it('a changed session cookie → 4401', async () => {
+    const alice = await createTestPlayer();
 
-    expect((await client.closed).code).toBe(CLOSE_CODES.TOKEN_EXPIRED);
+    const client = await connect(UNKNOWN_GAME_ID, `${alice.cookie.slice(0, -3)}xyz`);
+
+    expect((await client.closed).code).toBe(CLOSE_CODES.AUTH_FAILED);
+  });
+
+  it('a session past its 7 days → 4401 (GitHub issue #131)', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+
+    moveClockBy(7 * DAY_MS + 1_000);
+    const client = await connect(gameId, alice.cookie);
+
+    expect((await client.closed).code).toBe(CLOSE_CODES.AUTH_FAILED);
+    jest.useRealTimers();
+  });
+
+  it('the session is read from the database, not the 5-minute cache cookie', async () => {
+    // A copied cache cookie must not open a socket for a session that has ended.
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const fresh = await request(server)
+      .get('/api/auth/get-session?disableCookieCache=true')
+      .set('Cookie', alice.cookie);
+    const cacheCookie = ([] as string[])
+      .concat(fresh.headers['set-cookie'] ?? [])
+      .map((cookie) => cookie.split(';')[0]!)
+      .find((pair) => pair.startsWith('qc.session_data='))!;
+    const context = await testAuth.$context;
+    await context.internalAdapter.deleteUserSessions(alice.playerId);
+
+    const client = await connect(gameId, `${alice.cookie}; ${cacheCookie}`);
+
+    expect((await client.closed).code).toBe(CLOSE_CODES.AUTH_FAILED);
   });
 });
 
@@ -970,147 +1003,309 @@ describe('limits (GitHub issue #1)', () => {
   });
 });
 
-// The access token lasts ACCESS_TOKEN_TTL (15 minutes in the tests). Instead of waiting, the
-// tests move the server's clock (Date.now) forward after connecting.
-describe('session expiry and logout (GitHub issue #2)', () => {
+// Sessions are better-auth's (GitHub issue #131): 7 days, renewed by use over HTTP. Instead of
+// waiting, the tests move Date forward (moveClockBy: real timers keep running).
+describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
   const junk = { type: 'dance' }; // answered with INVALID_MESSAGE when handled
-  const realNow = Date.now.bind(Date);
-
-  /** From now on Date.now() is `ms` ahead of the real time (replaces an earlier shift). */
-  function moveClockForward(ms: number): void {
-    jest.spyOn(Date, 'now').mockImplementation(() => realNow() + ms);
-  }
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
   afterEach(() => {
+    jest.useRealTimers();
     jest.restoreAllMocks();
   });
 
-  /** Two logins (devices) of the same new account, their session cookies, and a game of theirs. */
-  async function loginTwice(): Promise<{
-    player: TestPlayer;
-    devices: [string, string];
-    gameId: string;
-  }> {
-    const player = await createTestPlayer();
-    const user = { id: player.playerId, username: player.name };
-    const cookieOf = ({
-      accessToken,
-      refreshToken,
-    }: {
-      accessToken: string;
-      refreshToken: string;
-    }) => `qc_access=${accessToken}; qc_refresh=${refreshToken}`;
+  /**
+   * The shared HTTP server with a fast heartbeat (the shared WebSocket server checks every 10 s)
+   * until stop(). It replaces the shared WebSocket server for the test, not runs next to it: both
+   * would follow the same games, and one without the players would end a finished game's rematch
+   * window (no one present there) and remove the game.
+   */
+  async function startFastServer() {
+    wsServer.close();
+    const fastWs = attachWebSocketServer(server, { heartbeatIntervalMs: 50 });
     return {
-      player,
-      devices: [cookieOf(await issueTokens(user)), cookieOf(await issueTokens(user))],
-      gameId: await createGame(player, 'white'),
+      base: baseUrl,
+      stop() {
+        fastWs.close();
+        wsServer = attachWebSocketServer(server);
+      },
     };
   }
 
-  it('before the token runs out messages are handled; after, the next one closes with 4409', async () => {
+  /** A player signed in on two devices (two sessions), and a game of theirs. */
+  /** A player in a game, and their sign-in on another device (which ends the first session). */
+  async function signInElsewhere(player: TestPlayer) {
+    return (await createSessionFor(player.playerId)).cookie;
+  }
+
+  it('messages are handled after the end time too: only the heartbeat checks the session', async () => {
     const { client } = await connectToOwnGame();
 
-    moveClockForward(ACCESS_TOKEN_TTL_MS - 60_000); // 1 minute left
+    moveClockBy(7 * DAY_MS + 1_000);
     client.send(junk);
+
     expect(await client.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
-
-    moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
-    client.send(junk);
-
-    expect(await client.closed).toEqual({
-      code: CLOSE_CODES.TOKEN_EXPIRED,
-      reason: 'Access expired',
-    });
   });
 
-  it('a move after the token ran out → error TOKEN_EXPIRED first, then 4409; the move is not played', async () => {
-    const { white, black } = await playingPair();
+  /** Read messages until one matches; the test's timeout ends it if none does. */
+  async function readUntil(client: TestClient, matches: (message: Message) => boolean) {
+    for (;;) {
+      const message = await client.next();
+      if (matches(message)) return message;
+    }
+  }
+  const hasStatus = (status: string) => (message: Message) =>
+    message.type === 'game_state' && JSON.stringify(message.game).includes(`"status":"${status}"`);
 
-    moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
-    white.send({ type: 'move', from: 'e2', to: 'e4' });
+  /**
+   * Alice (white) and Bob playing on this server, both connected ('authenticated' read).
+   * `aliceSessionMs`: Alice's session ends this long after she connects (instead of in 7 days),
+   * so it runs out during the game without moving the clock (which would end the game on time).
+   */
+  async function playOn(base: string, { aliceSessionMs }: { aliceSessionMs?: number } = {}) {
+    const alice = await createTestPlayer();
+    const bob = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+    if (aliceSessionMs !== undefined) {
+      const session = storedSessions().find(({ id }) => id === alice.sessionId)!;
+      session.expiresAt = new Date(Date.now() + aliceSessionMs);
+    }
+    const white = await connect(gameId, alice.cookie, base);
+    const black = await connect(gameId, bob.cookie, base);
+    for (const client of [white, black]) expect((await client.next()).type).toBe('authenticated');
+    return { gameId, alice, bob, white, black };
+  }
 
-    // The error arrives before the close, so the page can drop the move it shows as sent.
-    expect(await white.next()).toEqual({
-      type: 'error',
-      code: 'TOKEN_EXPIRED',
-      message: 'Access expired',
-    });
-    expect(await white.closed).toEqual({
-      code: CLOSE_CODES.TOKEN_EXPIRED,
-      reason: 'Access expired',
-    });
+  /**
+   * playOn, then Black resigns: the game is finished (both still there: rematch possible).
+   * Alice's session ends 1 s after she connects, after the game (the clock isn't moved: days
+   * later the finished game would have left memory too).
+   */
+  const SESSION_MS = 1_000;
+  async function finishedOn(base: string, beforeTheEnd?: (alice: TestPlayer) => Promise<void>) {
+    const pair = await playOn(base, { aliceSessionMs: SESSION_MS });
+    await beforeTheEnd?.(pair.alice);
+    pair.black.send({ type: 'resign' });
+    await readUntil(pair.white, hasStatus('finished'));
+    return pair;
+  }
 
-    // White left: Black is told, and the board still has no move.
-    expect(await black.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
-    expect(await black.next()).toMatchObject({ type: 'game_state', game: { moves: [] } });
-  });
-
-  it('a connection that sends nothing is closed by the heartbeat once the token ran out', async () => {
-    // A second server with a fast heartbeat (the shared one checks every 10 s). Games are in
-    // shared memory, so it sees the game created through the first one.
-    const fastServer = createServer(createApp());
-    const fastWs = attachWebSocketServer(fastServer, { heartbeatIntervalMs: 50 });
-    fastServer.listen(0);
-    await once(fastServer, 'listening');
-    const fastBase = `ws://localhost:${(fastServer.address() as AddressInfo).port}`;
+  // PR #163 review: a player in a game may finish it, even if their session runs out meanwhile.
+  it('a session that runs out mid-game: the game goes on to the end, then the connection closes', async () => {
+    const fast = await startFastServer();
     try {
-      const player = await createTestPlayer();
-      const gameId = await createGame(player, 'white');
-      const client = await connect(gameId, player.cookie, fastBase);
-      expect((await client.next()).type).toBe('authenticated');
+      const { alice, white, black } = await playOn(fast.base, { aliceSessionMs: 200 });
+      await wait(400); // past the end time, several heartbeats
+      // The page's HTTP calls find the session gone (better-auth deletes the row and its hook
+      // reports it as expired): the game connection still stays.
+      await request(server).get('/me').set('Cookie', alice.cookie).expect(401);
+      await wait(100);
 
-      moveClockForward(ACCESS_TOKEN_TTL_MS + 1_000);
+      expect(white.ws.readyState).toBe(WebSocket.OPEN);
+      white.send({ type: 'move', from: 'e2', to: 'e4' });
+      await readUntil(black, (m) => JSON.stringify(m).includes('"san":"e4"'));
 
-      expect(await client.closed).toEqual({
+      black.send({ type: 'resign' });
+
+      await readUntil(white, hasStatus('finished')); // the result arrives first
+      expect(await white.closed).toEqual({
         code: CLOSE_CODES.TOKEN_EXPIRED,
-        reason: 'Access expired',
+        reason: 'Session expired',
       });
+      // Bob's session is fine: his connection ends only because Alice left the finished game
+      // (no rematch possible, so it leaves memory).
+      expect(await black.closed).toEqual(GAME_ENDED);
     } finally {
-      fastWs.close();
-      fastServer.close();
+      fast.stop();
     }
   });
 
-  it("logout closes all the user's connections with 4409 at once; another player's stay open", async () => {
-    const { devices, gameId } = await loginTwice();
-    const [device1, device2] = devices;
-    const device1Tabs = [await connect(gameId, device1), await connect(gameId, device1)];
-    const device2Tab = await connect(gameId, device2);
-    for (const tab of [...device1Tabs, device2Tab]) {
+  it('a session that runs out while waiting for the opponent: the connection stays', async () => {
+    const fast = await startFastServer();
+    try {
+      const player = await createTestPlayer();
+      const gameId = await createGame(player, 'white');
+      // (After creating the game: that HTTP request would renew a session this close to its end.)
+      const session = storedSessions().find(({ id }) => id === player.sessionId)!;
+      session.expiresAt = new Date(Date.now() + 200);
+      const client = await connect(gameId, player.cookie, fast.base);
+      expect((await client.next()).type).toBe('authenticated');
+
+      await wait(400);
+
+      expect(client.ws.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      fast.stop();
+    }
+  });
+
+  it('a sign-out mid-game still closes at once ("Signed out"); the game goes on', async () => {
+    const { alice, gameId, white, black } = await playOn(baseUrl);
+
+    await request(server).post('/auth/logout').set('Cookie', alice.cookie).expect(204);
+
+    expect(await white.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
+    expect(black.ws.readyState).toBe(WebSocket.OPEN);
+    const game = await request(server).get(`/games/${gameId}`);
+    expect(game.body.status).toBe('active');
+  });
+
+  it('after the game: the heartbeat closes a connection whose session ran out with 4409', async () => {
+    const fast = await startFastServer();
+    try {
+      const { white } = await finishedOn(fast.base);
+      expect(white.ws.readyState).toBe(WebSocket.OPEN); // not past its end yet
+
+      expect(await white.closed).toEqual({
+        code: CLOSE_CODES.TOKEN_EXPIRED,
+        reason: 'Session expired',
+      });
+    } finally {
+      fast.stop();
+    }
+  });
+
+  it('after the game: a session renewed over HTTP meanwhile keeps its connection', async () => {
+    const fast = await startFastServer();
+    try {
+      // The page's HTTP calls renew the session (7 days from now; it was due within a day)…
+      const { white } = await finishedOn(fast.base, async (alice) => {
+        await request(server).get('/me').set('Cookie', alice.cookie).expect(200);
+      });
+      // …so past the end time the connection knew, the heartbeat finds it still good.
+      await wait(SESSION_MS + 300);
+
+      expect(white.ws.readyState).toBe(WebSocket.OPEN);
+    } finally {
+      fast.stop();
+    }
+  });
+
+  it('after the game: a failed session check keeps the connection (the next heartbeat tries again)', async () => {
+    const fast = await startFastServer();
+    try {
+      const { white: client } = await finishedOn(fast.base);
+      const getSession = jest
+        .spyOn(getAuth().api, 'getSession')
+        .mockRejectedValue(new Error('database unreachable'));
+
+      await wait(SESSION_MS + 300);
+
+      expect(getSession).toHaveBeenCalled();
+      expect(client.ws.readyState).toBe(WebSocket.OPEN);
+      // Once the check works again, the expired session is closed.
+      getSession.mockRestore();
+      expect((await client.closed).code).toBe(CLOSE_CODES.TOKEN_EXPIRED);
+    } finally {
+      fast.stop();
+    }
+  });
+
+  it("sign-out closes that session's connections with 4409 at once; other players stay", async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const tabs = [await connect(gameId, alice.cookie), await connect(gameId, alice.cookie)];
+    for (const tab of tabs) {
       expect((await tab.next()).type).toBe('authenticated');
+      expect((await tab.next()).type).toBe('game_state');
     }
     const { client: bob } = await connectToOwnGame();
 
     const start = Date.now();
-    await request(server).post('/auth/logout').set('Cookie', device1).expect(204);
+    await request(server).post('/auth/logout').set('Cookie', alice.cookie).expect(204);
 
-    for (const tab of [...device1Tabs, device2Tab]) {
-      expect(await tab.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Logged out' });
+    for (const tab of tabs) {
+      expect(await tab.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
     }
     expect(Date.now() - start).toBeLessThan(1_000);
     expect(bob.ws.readyState).toBe(WebSocket.OPEN);
   });
 
-  it('after logout: the device that logged out cannot renew, the other device renews and reconnects', async () => {
-    const { devices, gameId } = await loginTwice();
-    const [device1, device2] = devices;
-    const device2Tab = await connect(gameId, device2);
-    expect((await device2Tab.next()).type).toBe('authenticated');
+  it('a sign-in on another device closes the old one mid-game; the new device plays on', async () => {
+    const { gameId, white: oldDevice, black, alice } = await playingPair();
+    oldDevice.send({ type: 'move', from: 'e2', to: 'e4' });
+    expect(await oldDevice.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
+    expect(await black.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
 
-    await request(server).post('/auth/logout').set('Cookie', device1).expect(204);
-    await device2Tab.closed;
+    const newCookie = await signInElsewhere(alice);
 
-    // What the frontend does on 4409: renew, then connect again.
-    await request(server).post('/auth/refresh').set('Cookie', device1).expect(401);
-    const renewed = await request(server).post('/auth/refresh').set('Cookie', device2).expect(204);
-    const newCookie = (renewed.headers['set-cookie'] as unknown as string[])
-      .map((cookie) => cookie.split(';')[0])
-      .join('; ');
-    const reconnected = await connect(gameId, newCookie);
-    expect((await reconnected.next()).type).toBe('authenticated');
+    expect(await oldDevice.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Signed in on another device',
+    });
+    // One session left: the new device's.
+    expect(storedSessions().filter((row) => row.userId === alice.playerId)).toHaveLength(1);
+    expect(black.ws.readyState).toBe(WebSocket.OPEN);
+
+    // The new device opens the running game and plays on.
+    const newDevice = await enterGame({ ...alice, cookie: newCookie }, gameId);
+    black.send({ type: 'move', from: 'e7', to: 'e5' });
+    await readUntil(
+      newDevice,
+      (m) =>
+        m.type === 'game_state' &&
+        (m as unknown as { game: { turn: string } }).game.turn === 'white',
+    );
+    newDevice.send({ type: 'move', from: 'g1', to: 'f3' });
+    await readUntil(
+      newDevice,
+      (m) =>
+        m.type === 'game_state' &&
+        (m as unknown as { game: { turn: string } }).game.turn === 'black',
+    );
   });
 
-  it('logout without a session cookie closes nobody', async () => {
+  it('the old device reconnecting after a sign-in elsewhere → closed with "Signed in on another device"', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    await signInElsewhere(alice);
+
+    const again = await connect(gameId, alice.cookie);
+
+    expect(await again.closed).toEqual({
+      code: CLOSE_CODES.TOKEN_EXPIRED,
+      reason: 'Signed in on another device',
+    });
+  });
+
+  it("better-auth's own sign-out closes them the same way", async () => {
+    const { client, player } = await connectToOwnGame();
+
+    await request(server).post('/api/auth/sign-out').set('Cookie', player.cookie).expect(200);
+
+    expect(await client.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
+  });
+
+  it("deleting all of a user's sessions at once (sign out everywhere) closes every connection", async () => {
+    // better-auth runs the hook for each deleted session.
+    const player = await createTestPlayer();
+    const gameId = await createGame(player, 'white');
+    const tabs = [await connect(gameId, player.cookie), await connect(gameId, player.cookie)];
+    for (const tab of tabs) expect((await tab.next()).type).toBe('authenticated');
+    const context = await testAuth.$context;
+
+    await context.internalAdapter.deleteUserSessions(player.playerId);
+
+    for (const tab of tabs) {
+      expect(await tab.closed).toEqual({
+        code: CLOSE_CODES.TOKEN_EXPIRED,
+        reason: 'Session ended',
+      });
+    }
+  });
+
+  it('after sign-out: that device reconnects → 4401', async () => {
+    const player = await createTestPlayer();
+    const gameId = await createGame(player, 'white');
+
+    await request(server).post('/auth/logout').set('Cookie', player.cookie).expect(204);
+
+    const again = await connect(gameId, player.cookie);
+    expect(await again.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
+  });
+
+  it('sign-out without a session cookie closes nobody', async () => {
     const { client: alice } = await connectToOwnGame();
 
     await request(server).post('/auth/logout').expect(204);

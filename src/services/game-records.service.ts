@@ -28,7 +28,12 @@ import type {
 } from '../game/types.js';
 import { NotFoundError } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
-import { getGamesRepository, type ResultFilter } from '../repositories/games.repository.js';
+import {
+  getGamesRepository,
+  type OpponentFilter,
+  type ResultFilter,
+  type StatsOpponent,
+} from '../repositories/games.repository.js';
 
 const recordsLogger = logger.child({ service: 'game-records' });
 
@@ -134,14 +139,18 @@ export async function waitForGameSaves(): Promise<void> {
 /** Past games per page. */
 export const PAST_GAMES_PAGE_SIZE = 20;
 
-/** One page of the account's past games, newest first, optionally only wins/losses/draws. */
+/**
+ * One page of the account's past games, newest first, optionally only wins/losses/draws and
+ * only against people or the computer (#62). Aborted and assisted games are listed too.
+ */
 export async function listPastGames(
   player: Player,
-  options: { result: ResultFilter; page: number },
+  options: { result: ResultFilter; opponent?: OpponentFilter; page: number },
 ): Promise<PastGamesPage> {
-  const { result, page } = options;
+  const { result, opponent = 'all', page } = options;
   const { rows, total } = await getGamesRepository().listSavedGamesOf(player.playerId, {
     result,
+    opponent,
     limit: PAST_GAMES_PAGE_SIZE,
     offset: (page - 1) * PAST_GAMES_PAGE_SIZE,
   });
@@ -170,7 +179,7 @@ export async function getPastGame(player: Player, gameId: string): Promise<PastG
     black: { name: row.blackName },
     yourColor,
     result: { winner: row.winner, reason: row.endReason },
-    outcome: getOutcomeFor(row.winner, yourColor),
+    outcome: getOutcomeFor(row, yourColor),
     timeControl: { initialMs: row.initialMs, incrementMs: row.incrementMs },
     finalClock: { whiteMs: row.whiteMsLeft, blackMs: row.blackMsLeft },
     finalFen: row.finalFen,
@@ -186,15 +195,23 @@ export async function getPastGame(player: Player, gameId: string): Promise<PastG
     rematchOf: row.rematchOf,
     bot: getBotViewOf(row),
     takebacks: row.takebackCount,
+    assisted: row.assisted,
+    hintsUsed: row.hintsUsed,
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     endedAt: row.endedAt,
   };
 }
 
-/** Wins, losses and draws over the account's saved games. */
-export async function getPlayerStats(player: Player): Promise<PlayerStats> {
-  return getGamesRepository().getStatsOf(player.playerId);
+/**
+ * Wins, losses and draws over the account's saved games against people (the default) or the
+ * computer (#62). Aborted and assisted games don't count.
+ */
+export async function getPlayerStats(
+  player: Player,
+  opponent: StatsOpponent = 'human',
+): Promise<PlayerStats> {
+  return getGamesRepository().getStatsOf(player.playerId, opponent);
 }
 
 const getColorIn = (row: GameRow, userId: string): Color =>
@@ -211,9 +228,10 @@ function getBotViewOf(row: GameRow): BotView | null {
   };
 }
 
-function getOutcomeFor(winner: Color | null, yourColor: Color): Outcome {
-  if (winner === null) return 'draw';
-  return winner === yourColor ? 'win' : 'loss';
+function getOutcomeFor(row: Pick<GameRow, 'winner' | 'endReason'>, yourColor: Color): Outcome {
+  if (row.endReason === 'aborted') return 'aborted';
+  if (row.winner === null) return 'draw';
+  return row.winner === yourColor ? 'win' : 'loss';
 }
 
 /** A saved game as a "past games" line, from the account's side. */
@@ -224,10 +242,12 @@ function buildPastGameSummary(row: GameRow, userId: string): PastGameSummary {
     yourColor,
     opponent: { name: yourColor === 'white' ? row.blackName : row.whiteName },
     result: { winner: row.winner, reason: row.endReason },
-    outcome: getOutcomeFor(row.winner, yourColor),
+    outcome: getOutcomeFor(row, yourColor),
     movesPlayed: row.moveCount,
     bot: getBotViewOf(row),
     takebacks: row.takebackCount,
+    assisted: row.assisted,
+    hintsUsed: row.hintsUsed,
     endedAt: row.endedAt,
   };
 }

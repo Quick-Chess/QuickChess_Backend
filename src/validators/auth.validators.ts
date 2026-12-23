@@ -1,5 +1,6 @@
 /**
- * Input rules for /auth and for better-auth's sign-up (src/auth/auth.ts, GitHub issue #130).
+ * Input rules for sign-up and sign-in: better-auth's (src/auth/auth.ts, GitHub issue #130) and
+ * the temporary /auth wrappers (controllers/auth.controller.ts, #131).
  * Values are trimmed and lowercased first, so "Prakash" and "prakash" are the same account.
  */
 import { z } from 'zod';
@@ -11,7 +12,8 @@ const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
 // Letters, numbers and special characters; no spaces. (! to ~ = every visible ASCII character)
 const USERNAME = /^[!-~]+$/;
 
-const isEmail = (value: string) => EMAIL.test(value);
+/** Whether a (trimmed, lowercase) value is an email address; a username never is. */
+export const isEmail = (value: string) => EMAIL.test(value);
 
 /**
  * Usernames players can't choose (GitHub issue #130): names that look official or like the

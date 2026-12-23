@@ -4,36 +4,46 @@
 
 The REST endpoints, how sessions work, and the shape of a game. Live play uses the [WebSocket protocol](websocket.md); errors are described in [Errors and logs](errors-and-logs.md).
 
-| Method + URL             | Session cookie     | Success                                            |
-| ------------------------ | ------------------ | -------------------------------------------------- |
-| `GET /health`            | —                  | `200 { status: "ok", uptimeSeconds }`              |
-| `GET /app/version`       | —                  | `200 { android: { minVersion, latestUrl } }`       |
-| `POST /auth/signup`      | — (sets it)        | `201 { user }`                                     |
-| `POST /auth/login`       | — (sets it)        | `200 { user }`                                     |
-| `POST /auth/refresh`     | a user (renews it) | `204`                                              |
-| `POST /auth/logout`      | — (removes it)     | `204`                                              |
-| `GET /me`                | a user             | `200 { user }`                                     |
-| `POST /games`            | a user             | `201 { ...game, yourColor }`                       |
-| `GET /me/games`          | a user             | `200 [summary, …]` newest first, max 10            |
-| `GET /me/stats`          | a user             | `200 { played, wins, losses, draws }`              |
-| `GET /me/past-games`     | a user             | `200 { games, page, pageSize, total, totalPages }` |
-| `GET /me/past-games/:id` | a user             | `200 saved game with its moves`                    |
-| `GET /games/:id`         | —                  | `200 game`                                         |
-| `POST /games/:id/join`   | a user             | `200 { ...game, yourColor }`                       |
-| `DELETE /games/:id`      | the game's creator | `204` — cancel before anyone joined                |
+| Method + URL              | Session cookie     | Success                                                        |
+| ------------------------- | ------------------ | -------------------------------------------------------------- |
+| `GET /health`             | —                  | `200 { status: "ok", uptimeSeconds }`                          |
+| `GET /app/version`        | —                  | `200 { android: { minVersion, latestUrl } }`                   |
+| `POST /auth/signup`       | — (sets it)        | `201 { user }` (temporary, #161)                               |
+| `POST /auth/login`        | — (sets it)        | `200 { user }` (temporary, #161)                               |
+| `POST /auth/refresh`      | —                  | always `401 MISSING_TOKEN` (temporary, #161)                   |
+| `POST /auth/logout`       | — (removes it)     | `204` (temporary, #161)                                        |
+| `GET /me`                 | a user             | `200 { user }`                                                 |
+| `POST /games`             | a user             | `201 { ...game, yourColor }`                                   |
+| `GET /bots`               | —                  | `200` the bot catalogue ([below](#games-against-the-computer)) |
+| `POST /games/bot`         | a user             | `201 { ...game, yourColor }`, already active                   |
+| `GET /me/games`           | a user             | `200 [summary, …]` newest first, max 10                        |
+| `GET /me/stats?opponent=` | a user             | `200 { played, wins, losses, draws }`                          |
+| `GET /me/past-games`      | a user             | `200 { games, page, pageSize, total, totalPages }`             |
+| `GET /me/past-games/:id`  | a user             | `200 saved game with its moves`                                |
+| `GET /games/:id`          | —                  | `200 game`                                                     |
+| `POST /games/:id/join`    | a user             | `200 { ...game, yourColor }`                                   |
+| `DELETE /games/:id`       | the game's creator | `204` — cancel before anyone joined                            |
 
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
   or one that is no good.
 - **`/me/games`** lists your games in server memory that are waiting for an opponent or in
   progress. Finished games are in `/me/past-games`.
-- **`/me/past-games?result=all|win|loss|draw&page=1`** lists the account's saved games, 20 per
-  page, newest first (by end time). Both parameters are optional. A page past the end has no
+- **`/me/past-games?result=all|win|loss|draw&opponent=all|human|bot&page=1`** lists the account's
+  saved games, 20 per page, newest first (by end time). Every parameter is optional (`all`, `all`,
+  1). `opponent=human` is games against people, `bot` against the computer (#62). Aborted and
+  assisted games are listed; `result=draw` leaves aborted games out. A page past the end has no
   games. Bad values → `400 VALIDATION_ERROR`.
 - **`/me/past-games/:id`** returns one saved game for the replay: players, result, clocks, final
   position and the moves. Only the
   game's players can see it; anyone else gets `404 GAME_NOT_FOUND`.
-- **`/me/stats`** counts the account's saved games.
+- **`/me/stats?opponent=human|bot`** counts the account's saved games against people (the
+  default, so the record keeps meaning "against people") or against the computer (#62), never
+  both together. **Aborted games** (no result) and **assisted games** (takebacks or hints) are
+  not counted. Another value → `400 VALIDATION_ERROR`.
+- **Past games carry** `outcome` (`win`, `loss`, `draw`, or `aborted` for a bot game with no
+  result), `bot`, `takebacks`, `assisted` (takebacks or hints were used: show a badge) and
+  `hintsUsed` (#142; 0 until then).
 - **Finished games leave memory after the rematch window**: 1 minute, or as soon as either
   player has no connection to the game, or a rematch starts, whichever comes first. The players get a last
   `game_state` with `rematch.closed: true`. After that the game id gives `404 GAME_NOT_FOUND`
@@ -41,17 +51,21 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 
 **better-auth: `/api/auth/*` (GitHub issue #130, epic #138)**
 
-The new sign-in system runs next to `/auth`, which the app still uses until the switch-over
-(#131). Its routes are better-auth's own ([docs](https://better-auth.com/docs)), for example
-`POST /api/auth/sign-in/username` `{ username, password }`, `POST /api/auth/sign-in/email`
-`{ email, password }`, `GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are
-bcrypt, as on `/auth`; usernames follow the same rules. `POST /api/auth/sign-up/email` is **off**
-(`400 EMAIL_PASSWORD_SIGN_UP_DISABLED`) until #131; it will take `{ username, email, password }`
-and refuse reserved usernames. Only the website's origin (`CORS_ORIGINS`) may use its cookie
+Every session is a better-auth session since GitHub issue #131. Its routes are better-auth's own
+([docs](https://better-auth.com/docs)): `POST /api/auth/sign-up/email`
+`{ username, email, password }` (reserved usernames refused), `POST /api/auth/sign-in/username`
+`{ username, password }`, `POST /api/auth/sign-in/email` `{ email, password }`,
+`GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are bcrypt. Sign-up and
+sign-in answer `{ user }` (sign-in also `redirect: false`) and set the cookie; better-auth's
+`token` field and `user.id` are removed from these bodies (an after-hook in `auth/auth.ts`), so
+page JavaScript never sees the session token or an id there. `GET /api/auth/get-session` answers `{ session, user }`
+without the session token, the session id and the user id (`session.token`, `session.id`,
+`session.userId`, `user.id`), or `null` with no session. Only the website's origin (`CORS_ORIGINS`) may use its cookie
 sessions; the Android app's page runs there too. Bodies are JSON (sign-up and email
 sign-in also take form bodies), at most 100 kB (`413 PAYLOAD_TOO_LARGE`). Every route that takes a
 password refuses one over 72 bytes. `POST /api/auth/update-user` is switched off (404): players
-can't rename themselves. Its errors have their own shape: see
+can't rename themselves. `GET /api/auth/list-sessions` and `POST /api/auth/change-password` are
+switched off too (404): they answer with session tokens in the body, and nothing uses them yet. Its errors have their own shape: see
 [Errors and logs](errors-and-logs.md).
 
 **Sessions (who is calling)**
@@ -59,32 +73,41 @@ can't rename themselves. Its errors have their own shape: see
 The website and the **Android app** use the cookies below (see
 [The Android app](#the-android-app)).
 
-- **The tokens are in httpOnly cookies**, set by sign-up and login, removed by
-  `POST /auth/logout`: `qc_access` and `qc_refresh`. Page JavaScript can't read them, so an
-  XSS bug can't steal them; the browser sends them with every request (HTTP and the WebSocket
-  connection request). They are never in a response body. Attributes: `HttpOnly; SameSite=Lax; Path=/; Secure` (browsers accept
-  `Secure` on `http://localhost` too).
+- **The session is an httpOnly cookie**, set by sign-up and sign-in, removed by sign-out:
+  `qc.session_token` (the session id, signed; its row is in the `sessions` table) and
+  `qc.session_data` (a signed copy of the session for 5 minutes, so most requests skip the
+  database). Page JavaScript can't read them; the browser sends them with every request (HTTP
+  and the WebSocket connection request). Attributes: `HttpOnly; SameSite=Lax; Path=/; Secure`
+  (browsers accept `Secure` on `http://localhost` too).
+- **Lifetime:** 7 days, renewed by use (at most once a day the expiry moves 7 days ahead and the
+  cookie is set again). So only 7 days without using the app signs a user out. There is no
+  separate renewal call.
 - **One player per browser**, as all tabs share the cookies: a browser is one user at a time.
   To play yourself, use two browsers or a private window.
 - **Passwords:** 8 characters to 72 bytes (bcrypt uses only the first 72 bytes: 72 letters,
   digits or symbols, fewer for other alphabets).
-- **Login:** `{ login, password }`, login = username or email. It gives
-  two signed JWTs:
-  - **Access token**, 15 minutes (`ACCESS_TOKEN_TTL`): user id and username. Requests are
-    checked with it alone, no database call.
-  - **Refresh token**, 7 days (`REFRESH_TOKEN_TTL`): valid only with its row in the
-    `refresh_tokens` table (one row per device).
-- **Renewal:** a request with an expired access token gets `401 TOKEN_EXPIRED` (the WebSocket
-  closes with `4409`, also when the token runs out while it is open). The page then calls `POST /auth/refresh`, which sets two new cookies and
-  starts the 7 days again, and repeats the request. So only 7 days without using the app logs a
-  user out. A refresh token works once: each renewal replaces it.
-- **Logout** deletes that device's row; other devices stay logged in. The user's open WebSocket
-  connections are closed with `4409`: this browser's can't renew (→ login page), other devices
-  renew and reconnect.
+- **One device per account** (PR #163): signing in or up ends the account's other sessions,
+  on any device (website, Home Screen app, Android app). The old device's game connections close
+  at once (`4409`, reason `Signed in on another device`) and its next request gets
+  `401 SIGNED_IN_ELSEWHERE` (`Signed in on another device`), so it can say why it was signed out.
+  A game in progress goes on: the new device opens it and plays (the 1-minute "away" rule covers
+  the switch).
+- **Sign-out** deletes the session row; its WebSocket connections close (`4409`, `Signed out`). Because of the 5-minute `qc.session_data`
+  copy, a copied cookie pair can still pass HTTP checks for up to 5 minutes after sign-out; the
+  WebSocket always reads the database. Only HTTP requests renew a session (a WebSocket can't
+  deliver the new cookie).
+- **The temporary `/auth/*` routes** (until the frontend moves to `/api/auth`, GitHub issue
+  #161) keep their old bodies and error codes: `POST /auth/signup` `{ username, email, password }`
+  → `201 { user }` (`409 USERNAME_TAKEN` / `EMAIL_TAKEN`); `POST /auth/login`
+  `{ login, password }`, login = username or email (an email address signs in by email; a
+  username may contain `@` without being one) → `200 { user }` (`401 INVALID_CREDENTIALS`, for
+  every refusal); `POST /auth/logout` → `204` (the cookies are removed even if ending the
+  session fails); `POST /auth/refresh` → always `401 MISSING_TOKEN`, so an old page
+  that tries to renew goes to its login screen.
 - **Players in a game** are `{ name }` (the username). Account ids are never sent to browsers:
   the server tells a page which side it plays with `yourColor`.
-- **Errors:** no cookie → `401 MISSING_TOKEN`; access token expired (refresh token present) →
-  `401 TOKEN_EXPIRED`; anything else no good → `401 INVALID_TOKEN`.
+- **Errors:** no session (no cookie, an expired or deleted session, or a bad signature) →
+  `401 MISSING_TOKEN`: sign in again.
 - **Calls from another domain** (frontend at `chess.example.com`, API at
   `chess-api.example.com`): list the frontend in `CORS_ORIGINS`; the browser must call with
   `credentials: 'include'`. `*` is not accepted.
@@ -144,6 +167,51 @@ The website and the **Android app** use the cookies below (see
 - **A waiting game is removed** when its creator has had no connection to it for 1 minute (tab
   closed, page left; counted from creation until their page connects). Its link then gives
   `404 GAME_NOT_FOUND`. A cleanup every 4 hours also removes any game still waiting after 4 hours.
+
+## Games against the computer
+
+GitHub issue #62. Bot games are on when `BOT_GAMES_ENABLED=true` and the engine runs (Stockfish
+installed, #63). The rules of play (the bot's clock, draw answers, aborted games, no rematch) are
+in [websocket.md](websocket.md#bot-games).
+
+**`GET /bots`** (public, `Cache-Control: public, max-age=300`; `max-age=30` while unavailable)
+is what the setup screen renders from:
+
+```json
+{
+  "enabled": true,
+  "engine": { "name": "Stockfish 17" },
+  "levels": [
+    { "level": 1, "name": "Beginner", "approxElo": 400, "description": "Just learning: …" },
+    …
+    { "level": 8, "name": "Maximum", "approxElo": null, "description": "The full engine, …" }
+  ],
+  "custom": { "eloMin": 1320, "eloMax": 3190, "thinkMsMin": 200, "thinkMsMax": 1500, "thinkMsDefault": 1000 },
+  "timeControls": [{ "initialMs": 600000, "incrementMs": 0 }]
+}
+```
+
+`enabled: false` (switched off, or the engine can't run) comes with `engine: null` and
+`custom: null`; the levels are always listed. `custom`'s Elo range is the engine's own (from its
+handshake). Characters (#141) will replace the bare levels; hints (#142) add the allowance.
+
+**`POST /games/bot`** (logged in) body: `{ "level": 1–8 }` **or** `{ "elo": eloMin–eloMax,
+"thinkMs"?: thinkMsMin–thinkMsMax }`, plus `"color"?: "white" | "black" | "random"` (default
+random) and `"timeControl"?` (only `{ "initialMs": 600000, "incrementMs": 0 }` for now). It
+answers `201` with the same game shape as `POST /games`, already `active`, with `bot` set. Then
+connect to `/ws/games/<gameId>` as for any game; if the bot is White, its first move is on the
+way.
+
+| Status | Code               | When                                                                                                                          |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR` | a level outside 1–8, an Elo or think time out of range, both or neither, `thinkMs` with a level, a bad colour or time control |
+| 401    | `UNAUTHORIZED`     | no session                                                                                                                    |
+| 409    | `BOT_GAME_LIMIT`   | you already have an active bot game: `details.gameId` is it ("Continue")                                                      |
+| 429    | `RATE_LIMITED`     | more than 30 bot games started in an hour (`Retry-After`)                                                                     |
+| 503    | `BOT_UNAVAILABLE`  | bot games are switched off, or the engine can't run                                                                           |
+| 503    | `BOT_BUSY`         | `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games are being played; `Retry-After: 30`                                       |
+
+`/me/games` lists your active bot game with `bot` set, so the app can offer "Continue".
 
 ## The Android app
 

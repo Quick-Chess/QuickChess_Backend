@@ -29,15 +29,14 @@ src/
     logs.service.ts    Saves log entries in the `logs` table (every 2 seconds)
     games.service.ts   Live games (in memory): create, join, moves, clocks, endings, rematch
     game-records.service.ts  Saving finished games; past games and the win/loss record
-    auth.service.ts    Sign-up, login, logout
-    refresh-tokens.service.ts  Logins: start, renew, end (one row per device)
-    players.service.ts The session tokens → the player, or why there is none (the one login
-                       check, for HTTP and the WebSocket)
+    players.service.ts The better-auth session cookie → the player (the one login check, for
+                       HTTP and the WebSocket)
+    session-events.ts  "A session ended" notifications (sign-out), so the WebSocket closes it
     admin-auth.service.ts      Admin login, and checking the admin cookie
     logs-dashboard.service.ts  What the admin dashboard shows about the saved logs
     game-events.ts     "A game changed" notifications, so services don't import the WebSocket code
-  repositories/        Database access (Drizzle): users, refresh tokens, saved games, admin users,
-                       logs. SQL only. Reached through getUsersRepository() etc.; tests swap in
+  repositories/        Database access (Drizzle): saved games, admin users, insights, logs.
+                       SQL only. Reached through getGameRecordsRepository() etc.; tests swap in
                        in-memory versions (tests/support/memory-repositories.ts). Logs are not
                        swapped (plain functions; untested SQL)
 
@@ -48,6 +47,8 @@ src/
   scripts/             Commands run by hand or by workflows, not by the server
     create-admin.ts    npm run admin:create
     db-cleanup-test.ts npm run db:cleanup-test: the nightly test-database cleanup (no .env needed)
+    delete-pre-better-auth-data.ts  npm run db:delete-pre-better-auth-data: one-off on production
+                       after #131 (accounts from before better-auth and their games; removed in #161)
 
   game/                Chess data and helpers (no HTTP, no WebSocket)
     types.ts           Game, move and player shapes; starting position; time control
@@ -71,12 +72,12 @@ src/
 
   auth/
     auth.ts            better-auth (GitHub epic #138), served at /api/auth: its single instance and
-                       settings. Foundation only (#130): the app still signs in through /auth
+                       settings. Every player session is its own since #131
     log-context.ts     Lays out better-auth's log arguments so the logger can redact them
 
   lib/                 Building blocks with no knowledge of HTTP routes
-    auth/              Password hashing (bcrypt), access/refresh tokens (JWT), session cookies,
-                       which origins may use them (CORS, CSRF and WebSocket checks)
+    auth/              Password hashing (bcrypt), the admin token (JWT) and cookie, which origins
+                       may use cookies (CORS, CSRF and WebSocket checks), the app's version
     errors/            AppError and the HTTP error classes
     logger/            Console logger (one JSON line per entry)
     request-context/   Per-request storage (request ID), available anywhere
@@ -89,8 +90,9 @@ tests/
   unit/                Single functions/modules
   integration/http/    The whole app, through HTTP, in memory (no port opened)
   integration/websocket/ The WebSocket server, with real connections on a random port
-  support/             memory-repositories.ts: accounts, admins, logins and saved games kept in memory;
-                       players.ts: a logged-in test player and its session cookie
+  support/             memory-repositories.ts: admins, saved games and insights kept in memory;
+                       test-auth.ts: better-auth on its in-memory adapter;
+                       players.ts: a signed-in test player and its session cookie
   setup-env.ts         Test environment: a test value for every variable (.env can't change
                        them), silent logs, a DATABASE_URL that reaches nothing and
                        USE_TEST_DATABASE=false (so a developer's .env can't add it)
@@ -120,11 +122,11 @@ than 7 days is deleted every night, and new migrations are applied to it after a
 | `users`          | account              | at sign-up                                                                   |
 | `games`          | finished game        | when the game ends                                                           |
 | `moves`          | move of a saved game | when the game ends                                                           |
-| `refresh_tokens` | login on one device  | at login; renewed while in use; deleted at logout                            |
+| `refresh_tokens` | (unused since #131)  | nothing; the table is dropped in #137                                        |
 | `logs`           | log entry            | every 2 seconds (time in `logged_at`, rest JSON); never on the test database |
 | `admin_users`    | admin account        | with `npm run admin:create`                                                  |
 | `accounts`       | way to sign in       | better-auth (#130): a `credential` row (bcrypt hash) per password user       |
-| `sessions`       | better-auth session  | at sign-in through `/api/auth`; deleted at sign-out (used from #131)         |
+| `sessions`       | signed-in device     | at sign-up or sign-in; renewed by use; deleted at sign-out (#131)            |
 | `verifications`  | one-time code/link   | better-auth: email verification, password reset (from #18, #20)              |
 
 Games in progress live in memory only.

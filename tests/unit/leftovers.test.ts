@@ -19,7 +19,7 @@ import { setLogListener, type LogEntry } from '../../src/lib/logger/index.js';
 import { errorHandler } from '../../src/middlewares/error-handler.js';
 import { limitPerPlayer } from '../../src/middlewares/limit-per-player.js';
 import { requestLogger } from '../../src/middlewares/request-logger.js';
-import { getPlayer, getSessionExpiresAt } from '../../src/middlewares/require-player.js';
+import { getPlayer, getSessionUser } from '../../src/middlewares/require-player.js';
 
 afterEach(() => {
   jest.useRealTimers();
@@ -116,7 +116,7 @@ describe('route mistakes', () => {
   it('reading the player on a route without requirePlayer is a 500, not the client’s fault', () => {
     const res = { locals: {} } as Response;
     expect(() => getPlayer(res)).toThrow(InternalError);
-    expect(() => getSessionExpiresAt(res)).toThrow(InternalError);
+    expect(() => getSessionUser(res)).toThrow(InternalError);
   });
 });
 

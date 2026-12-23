@@ -74,6 +74,36 @@ describe('EnginePool', () => {
     await enginePool.stop();
   });
 
+  it('warmUp starts one process and reports the engine, without a search (#62)', async () => {
+    const { enginePool, processes } = pool({ size: 2 });
+    const info = { name: 'Stockfish 17', elo: { min: 1320, max: 3190 } };
+    await expect(enginePool.warmUp()).resolves.toEqual(info);
+    expect(processes).toHaveLength(1);
+    expect(processes[0]!.commands).not.toContain('go movetime 300');
+    // Known now: no new process, the same answer.
+    await expect(enginePool.warmUp()).resolves.toEqual(info);
+    expect(processes).toHaveLength(1);
+    expect(enginePool.status().info).toEqual(info);
+    await enginePool.stop();
+  });
+
+  it('warmUp: unavailable without a binary, or when the process never answers its handshake', async () => {
+    const unconfigured = new EnginePool({
+      size: 1,
+      queueTimeoutMs: 3_000,
+      maxMovetimeMs: 1_500,
+      hashMb: 16,
+      spawn: undefined,
+      unavailableReason: 'STOCKFISH_PATH is not set',
+    });
+    await expect(unconfigured.warmUp()).rejects.toThrow(EngineUnavailableError);
+
+    const { enginePool } = pool({ handshakeTimeoutMs: 50 }, { silentHandshake: true });
+    await expect(enginePool.warmUp()).rejects.toThrow('The engine did not start');
+    await enginePool.stop();
+    await expect(enginePool.warmUp()).rejects.toThrow(EngineUnavailableError);
+  });
+
   it('caps the think time at BOT_MAX_MOVETIME_MS', async () => {
     const { enginePool, processes } = pool({ maxMovetimeMs: 1_000 });
     await enginePool.bestMove(request({ movetimeMs: 60_000 }));

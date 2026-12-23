@@ -1,28 +1,47 @@
-import { describe, expect, it } from '@jest/globals';
+/**
+ * The admin token (lib/auth/tokens.ts), the only JWT left since the players' sessions moved to
+ * better-auth (GitHub issue #131).
+ */
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { SignJWT } from 'jose';
 import {
-  ACCESS_TOKEN_TTL_MS,
-  createAccessToken,
-  createRefreshToken,
-  readAccessToken,
+  ADMIN_TOKEN_TTL_MS,
+  createAdminToken,
+  readAdminToken,
 } from '../../../../src/lib/auth/tokens.js';
+import { env } from '../../../../src/config/env.js';
 
-describe('readAccessToken (GitHub issue #2: the expiry)', () => {
-  it('returns who the token belongs to and when it stops working', async () => {
-    const before = Date.now();
-    const token = await createAccessToken({ userId: 'u1', username: 'alice' });
+afterEach(() => {
+  jest.useRealTimers();
+});
 
-    const contents = await readAccessToken(token);
+describe('admin token', () => {
+  it('holds the admin id', async () => {
+    const token = await createAdminToken('admin-1');
 
-    expect(contents).toMatchObject({ userId: 'u1', username: 'alice' });
-    // The token stores whole seconds: up to 1 s earlier than the exact TTL.
-    expect(contents!.expiresAt).toBeGreaterThan(before + ACCESS_TOKEN_TTL_MS - 1_000);
-    expect(contents!.expiresAt).toBeLessThanOrEqual(Date.now() + ACCESS_TOKEN_TTL_MS);
+    expect(await readAdminToken(token)).toBe('admin-1');
   });
 
-  it('a fake token or a refresh token → undefined', async () => {
-    const refreshToken = await createRefreshToken({ userId: 'u1', tokenId: 'abcd' });
+  it('stops working after 8 hours', async () => {
+    const token = await createAdminToken('admin-1');
+    // jose reads the clock with new Date(): the whole clock is moved.
+    jest.useFakeTimers({ now: Date.now() + ADMIN_TOKEN_TTL_MS + 1_000 });
 
-    expect(await readAccessToken('not-a-token')).toBeUndefined();
-    expect(await readAccessToken(refreshToken)).toBeUndefined();
+    expect(await readAdminToken(token)).toBeUndefined();
+  });
+
+  it('a changed, fake or other-audience token → undefined', async () => {
+    const token = await createAdminToken('admin-1');
+    // A token signed with the same secret for the players' old audience (before #131).
+    const accessToken = await new SignJWT({})
+      .setProtectedHeader({ alg: 'HS256' })
+      .setAudience('access')
+      .setSubject('admin-1')
+      .setExpirationTime('15m')
+      .sign(new TextEncoder().encode(env.JWT_SECRET));
+
+    expect(await readAdminToken(`${token.slice(0, -2)}xx`)).toBeUndefined();
+    expect(await readAdminToken('not-a-token')).toBeUndefined();
+    expect(await readAdminToken(accessToken)).toBeUndefined();
   });
 });

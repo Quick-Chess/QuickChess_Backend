@@ -1,78 +1,31 @@
 /**
  * In-memory repositories for tests: the same functions as the Postgres ones in
- * src/repositories/, with the same rules (unique username and email; past games filtered,
- * newest first, counted), kept in plain arrays and Maps.
+ * src/repositories/, with the same rules (past games filtered, newest first, counted), kept in
+ * plain arrays and Maps.
  *
  * tests/setup-repositories.ts installs them before every test file, so no test touches a
  * database. They test the services' rules; the SQL itself needs a real (test) database.
+ *
+ * Accounts and sessions are better-auth's (GitHub issue #131), on its own in-memory store:
+ * support/test-auth.ts. clearUsers is re-exported from there for the tests that import it here.
  */
 import { randomUUID } from 'node:crypto';
-import type {
-  AdminUserRow,
-  GameRow,
-  NewGameRow,
-  NewMoveRow,
-  RefreshTokenRow,
-  UserRow,
-} from '../../src/db/schema/index.js';
+import type { AdminUserRow, GameRow, NewGameRow, NewMoveRow } from '../../src/db/schema/index.js';
 import type { AdminUsersRepository } from '../../src/repositories/admin-users.repository.js';
-import type { GamesRepository, ResultFilter } from '../../src/repositories/games.repository.js';
+import type {
+  GamesRepository,
+  OpponentFilter,
+  ResultFilter,
+} from '../../src/repositories/games.repository.js';
 import {
   BUCKET_SECONDS,
   type ActivityBucket,
   type InsightTotals,
   type InsightsRepository,
 } from '../../src/repositories/insights.repository.js';
-import type { RefreshTokenKey } from '../../src/lib/auth/tokens.js';
-import type { RefreshTokensRepository } from '../../src/repositories/refresh-tokens.repository.js';
-import {
-  createEmailTakenError,
-  createUsernameTakenError,
-  type UsersRepository,
-} from '../../src/repositories/users.repository.js';
+import { storedUsers } from './test-auth.js';
 
-// ── Accounts ─────────────────────────────────────────────────────────────────
-
-const accounts = new Map<string, UserRow>();
-
-export const memoryUsersRepository: UsersRepository = {
-  async findUserById(id) {
-    return accounts.get(id);
-  },
-  async findUserByUsername(username) {
-    return [...accounts.values()].find((u) => u.username === username);
-  },
-  async findUserByEmail(email) {
-    return [...accounts.values()].find((u) => u.email === email);
-  },
-  async findUserByLogin(login) {
-    return [...accounts.values()].find((u) => u.username === login || u.email === login);
-  },
-  async createUser(input) {
-    const all = [...accounts.values()];
-    if (all.some((u) => u.username === input.username)) throw createUsernameTakenError();
-    if (all.some((u) => u.email === input.email)) throw createEmailTakenError();
-    const now = new Date();
-    // The better-auth columns (#130) get the database's defaults, as the old sign-up leaves them.
-    const user: UserRow = {
-      id: randomUUID(),
-      ...input,
-      name: '',
-      emailVerified: false,
-      image: null,
-      displayUsername: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    accounts.set(user.id, user);
-    return user;
-  },
-};
-
-/** Forget every account. */
-export function clearUsers(): void {
-  accounts.clear();
-}
+export { clearUsers } from './test-auth.js';
 
 // ── Admin accounts ───────────────────────────────────────────────────────────
 
@@ -94,38 +47,6 @@ export const memoryAdminUsersRepository: AdminUsersRepository = {
 /** Forget every admin (also: "the admin was deleted"). */
 export function clearAdmins(): void {
   admins.clear();
-}
-
-// ── Refresh tokens ───────────────────────────────────────────────────────────
-
-let logins: RefreshTokenRow[] = [];
-
-const findLogin = ({ userId, tokenId }: RefreshTokenKey, now: Date) =>
-  logins.find((r) => r.userId === userId && r.tokenId === tokenId && r.expiresAt > now);
-
-export const memoryRefreshTokensRepository: RefreshTokensRepository = {
-  async insert(key, expiresAt) {
-    logins.push({ ...key, expiresAt });
-  },
-  async renew(key, { newTokenId, now, expiresAt }) {
-    const row = findLogin(key, now);
-    if (!row) return undefined;
-    Object.assign(row, { tokenId: newTokenId, expiresAt });
-    return accounts.get(key.userId)?.username;
-  },
-  async remove({ userId, tokenId }) {
-    const before = logins.length;
-    logins = logins.filter((r) => r.userId !== userId || r.tokenId !== tokenId);
-    return logins.length < before;
-  },
-  async removeExpiredTokens(userId, now) {
-    logins = logins.filter((row) => row.userId !== userId || row.expiresAt > now);
-  },
-};
-
-/** The logins now stored. */
-export function savedLogins(): RefreshTokenRow[] {
-  return logins;
 }
 
 // ── Finished games ───────────────────────────────────────────────────────────
@@ -162,10 +83,17 @@ function rowsOf(userId: string): GameRow[] {
 }
 
 /** The result of a saved game for this user (Postgres does this in SQL). */
-function outcomeIn(game: GameRow, userId: string): Exclude<ResultFilter, 'all'> {
+function outcomeIn(game: GameRow, userId: string): Exclude<ResultFilter, 'all'> | 'aborted' {
+  if (game.endReason === 'aborted') return 'aborted';
   if (game.winner === null) return 'draw';
   const myColor = game.whiteUserId === userId ? 'white' : 'black';
   return game.winner === myColor ? 'win' : 'loss';
+}
+
+/** People or the computer: a bot game has a bot color (Postgres does this in SQL). */
+function matchesOpponent(game: GameRow, opponent: OpponentFilter): boolean {
+  if (opponent === 'all') return true;
+  return (game.botColor !== null) === (opponent === 'bot');
 }
 
 export const memoryGamesRepository: GamesRepository = {
@@ -174,9 +102,10 @@ export const memoryGamesRepository: GamesRepository = {
     saved.push({ game, moves: gameMoves });
   },
 
-  async listSavedGamesOf(userId, { result, limit, offset }) {
+  async listSavedGamesOf(userId, { result, opponent, limit, offset }) {
     const matching = rowsOf(userId)
       .filter((g) => result === 'all' || outcomeIn(g, userId) === result)
+      .filter((g) => matchesOpponent(g, opponent))
       .sort((a, b) => b.endedAt.getTime() - a.endedAt.getTime()); // newest first
     return { rows: matching.slice(offset, offset + limit), total: matching.length };
   },
@@ -189,8 +118,10 @@ export const memoryGamesRepository: GamesRepository = {
     return { game, moves: found.moves.map((m) => ({ ...m, promotion: m.promotion ?? null })) };
   },
 
-  async getStatsOf(userId) {
-    const mine = rowsOf(userId);
+  async getStatsOf(userId, opponent) {
+    const mine = rowsOf(userId).filter(
+      (g) => matchesOpponent(g, opponent) && g.endReason !== 'aborted' && !g.assisted,
+    );
     const wins = mine.filter((g) => outcomeIn(g, userId) === 'win').length;
     const draws = mine.filter((g) => g.winner === null).length;
     return { played: mine.length, wins, losses: mine.length - wins - draws, draws };
@@ -225,7 +156,7 @@ function seatsOf(game: GameRow): string[] {
 export const memoryInsightsRepository: InsightsRepository = {
   async getTotals(now) {
     const since = (days: number) => new Date(now.getTime() - days * DAY_MS);
-    const users = [...accounts.values()];
+    const users = storedUsers();
     const games = saved.map(({ game }) => toRow(game));
     const inLast = (days: number) => games.filter((g) => g.startedAt >= since(days));
     const players = (list: GameRow[]) => new Set(list.flatMap(seatsOf));
@@ -293,7 +224,7 @@ export const memoryInsightsRepository: InsightsRepository = {
       entry.games++;
       for (const id of seatsOf(row)) entry.players.add(id);
     }
-    for (const user of accounts.values()) {
+    for (const user of storedUsers()) {
       if (user.createdAt >= from) at(startOf(user.createdAt)).signups++;
     }
     return [...byStart.values()]

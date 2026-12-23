@@ -99,8 +99,11 @@ export function createGame(creator: Player, colorChoice: ColorChoice): Game {
  * Start a game against the computer (GitHub issue #60): the player in their chosen seat, the bot
  * in the other, already active. The bot loop (services/bot-player.service.ts) hears the update
  * and plays the bot's moves; if the bot is White it moves first.
- *   503 TOO_MANY_LIVE_GAMES  as createGame (a bot game takes a slot like any other)
- * The strength is checked by the caller (engine/strength.ts, resolveBotStrength).
+ *   409 BOT_GAME_LIMIT  the player already has an active bot game (details.gameId: that game)
+ *   503 BOT_BUSY        MAX_BOT_GAMES bot games are being played, or the server holds
+ *                       MAX_LIVE_GAMES games (a bot game takes a slot like any other)
+ * The strength is checked by the caller (engine/strength.ts, resolveBotStrength), and whether
+ * bot games are on (services/bots.service.ts, #62).
  */
 export function createBotGame(
   player: Player,
@@ -108,7 +111,7 @@ export function createBotGame(
   strength: BotStrength,
   engine: string | null,
 ): Game {
-  requireLiveGameSlot();
+  requireBotGameSlot(player.playerId);
   const game = addWaitingGame(player, colorChoice);
   const botColor: Color = game.white ? 'black' : 'white';
   game[botColor] = botPlayer(strength);
@@ -122,6 +125,51 @@ export function createBotGame(
   });
   emitGameUpdated(game);
   return game;
+}
+
+/**
+ * The player's active bot game, if any (deadlines checked first, so a game whose time ran out
+ * doesn't count). One at a time per player (#62): the lobby offers "Continue" for it.
+ */
+export function findActiveBotGameOf(playerId: string): Game | undefined {
+  const now = Date.now();
+  for (const game of games.values()) {
+    if (!game.bot || getColorOf(game, playerId) === undefined) continue;
+    if (endGameIfTimeIsUp(game, now)) emitGameUpdated(game);
+    if (game.status === 'active') return game;
+  }
+  return undefined;
+}
+
+/** Bot games being played right now (MAX_BOT_GAMES). */
+export function countActiveBotGames(): number {
+  let count = 0;
+  for (const game of games.values()) if (game.bot && game.status === 'active') count++;
+  return count;
+}
+
+/** The checks before a bot game is created; see createBotGame. */
+function requireBotGameSlot(playerId: string): void {
+  const current = findActiveBotGameOf(playerId);
+  if (current) {
+    throw new ConflictError('You are already playing the computer: finish that game first', {
+      code: 'BOT_GAME_LIMIT',
+      details: { gameId: current.gameId },
+    });
+  }
+  const botGames = countActiveBotGames();
+  if (botGames >= env.MAX_BOT_GAMES || games.size >= env.MAX_LIVE_GAMES) {
+    logger.warn('bot game refused: server busy', {
+      botGames,
+      botLimit: env.MAX_BOT_GAMES,
+      liveGames: games.size,
+      liveLimit: env.MAX_LIVE_GAMES,
+    });
+    throw new ServiceUnavailableError(
+      'The computer is busy with other games. Try again in a moment.',
+      { code: 'BOT_BUSY' },
+    );
+  }
 }
 
 /** 503 TOO_MANY_LIVE_GAMES when the server already holds MAX_LIVE_GAMES games. */
