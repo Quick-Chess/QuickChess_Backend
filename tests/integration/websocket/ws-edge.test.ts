@@ -139,11 +139,13 @@ async function playing() {
 
 describe('heartbeat', () => {
   it('a connection that answers pings stays open', async () => {
-    await start(40);
+    // 250 ms, not 40: a client must answer each ping within one interval, and under the full
+    // suite's load a 40 ms window was sometimes missed during setup (#155). 4 rounds are watched.
+    await start(250);
     const { white } = await playing();
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(white.ws.readyState).toBe(WebSocket.OPEN);
-  });
+  }, 15_000);
 
   it('a connection that stops answering is ended', async () => {
     await start(40);

@@ -59,6 +59,14 @@ export type SpawnEngine = () => EngineProcess;
 
 export interface UciEngineOptions {
   hashMb: number;
+  /** How long the UCI handshake may take; default HANDSHAKE_TIMEOUT_MS (#155). */
+  handshakeTimeoutMs?: number;
+  /**
+   * Run the process below normal OS priority, so engine thinking never slows human games
+   * (default true). The real-process tests turn it off: on a machine busy with the test run, a
+   * low-priority child can be starved past its deadlines (#155).
+   */
+  lowPriority?: boolean;
   /** Called once when the process dies (exit, garbage, deadline), with the reason. */
   onDead?: (reason: string) => void;
 }
@@ -115,7 +123,7 @@ export class UciEngine {
     this.process.stdout?.on('data', (chunk) => {
       if (!this.splitter.push(chunk.toString())) this.die('output line too long');
     });
-    if (this.process.pid !== undefined) {
+    if (this.process.pid !== undefined && options.lowPriority !== false) {
       try {
         setPriority(this.process.pid, LOW_PRIORITY);
       } catch {
@@ -132,7 +140,7 @@ export class UciEngine {
         this.handshake = undefined;
         this.kill('handshake timed out');
         reject(new EngineFailedError('handshake timed out'));
-      }, HANDSHAKE_TIMEOUT_MS);
+      }, this.options.handshakeTimeoutMs ?? HANDSHAKE_TIMEOUT_MS);
       this.handshake = {
         stage: 'uci',
         resolve: () => {
