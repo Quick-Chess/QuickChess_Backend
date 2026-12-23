@@ -2232,3 +2232,26 @@ Step 71 (#130) put better-auth next to the old login; this step moves every play
   database, and it can't say the other seat is a real player, because account deletion sets
   that id to null).
 - The frontend refuses such games too (Quick-Chess/QuickChess_Frontend#58).
+
+## Step 84 — Stockfish in production (GitHub issue #63, epic #16)
+
+- **Official release builds, pinned.** `scripts/install-stockfish.sh` installs one Stockfish
+  version (19), the official Linux `universal` build for x86-64 or ARM64, and refuses a download
+  whose SHA-256 isn't the one written in the script. _Alternatives:_ the distribution's package
+  (old versions, different on every image), building from source (a compiler on the server,
+  minutes of build), the AVX2 build (faster, but fails on an older CPU). The universal build is
+  slower than the CPU-specific ones, but bot games cap think time anyway.
+- **Versioned and read-only:** `/opt/stockfish/<version>/`, `chmod a-w`; `STOCKFISH_PATH` names
+  the version, so an upgrade installs beside the old one and a rollback is one line of `.env`.
+  The script is idempotent: a second run only checks the install.
+- **Upgrades go through a pull request** (version + checksums), so the **Engine tests** workflow
+  installs and tests the new binary before a server sees it. It is not a required check: it
+  downloads from GitHub and would block unrelated PRs when that fails.
+- **The real-engine suite is opt-in** (`STOCKFISH_PATH`): the required checks keep using the
+  stand-in engine, which needs no download.
+- **Capacity is measured, not guessed:** `scripts/load/bot-load.ts` compares the human move round
+  trip with and without full bot games; the target is under 50 ms added at p95. Results and the
+  chosen `BOT_*` values go in [docs/bot-capacity.md](docs/bot-capacity.md). Bot games stay off
+  until it has run on the production instance type.
+- **Licence:** Stockfish is GPLv3, run unmodified as a separate program and not distributed
+  ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); credited in the README and the app.

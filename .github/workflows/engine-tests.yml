@@ -1,0 +1,57 @@
+# Engine tests (GitHub issue #63): install the pinned Stockfish with scripts/install-stockfish.sh
+# (download + SHA-256 check, as on the server) and run the real-engine suite (tests/engine)
+# against it. Not one of the required pull request checks: it runs when the engine code or the
+# install script changes, every night (a new runner image can break the binary), and by hand
+# (Actions → Engine tests → Run workflow).
+
+name: Engine tests
+
+on:
+  pull_request:
+    paths:
+      - 'src/engine/**'
+      - 'scripts/install-stockfish.sh'
+      - 'tests/engine/**'
+      - 'tests/scripts/**'
+      - '.github/workflows/engine-tests.yml'
+  schedule:
+    - cron: '30 21 * * *' # 03:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stockfish:
+    name: Real Stockfish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the pinned Stockfish (as on the server)
+        id: stockfish
+        run: |
+          path=$(bash scripts/install-stockfish.sh --prefix "$RUNNER_TEMP/stockfish" | tail -n 1)
+          echo "Installed: $path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: The script's own tests (checksum refusal, install, re-run)
+        run: npm test -- tests/scripts
+
+      - name: Real-engine suite
+        env:
+          STOCKFISH_PATH: ${{ steps.stockfish.outputs.path }}
+        run: npm run test:engine

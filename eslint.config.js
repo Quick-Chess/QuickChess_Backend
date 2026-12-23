@@ -33,6 +33,11 @@ export default tseslint.config(
     files: ['src/lib/logger/console-logger.ts', 'tests/setup-env.ts'],
     rules: { 'no-console': 'off' },
   },
+  {
+    // The load test (#63) prints its report for a person, not log lines.
+    files: ['scripts/load/**/*.ts'],
+    rules: { 'no-console': 'off' },
+  },
 
   // The admin dashboard runs in the browser.
   {

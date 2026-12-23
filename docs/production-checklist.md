@@ -39,6 +39,44 @@ Things to verify on a production server. Deploys are automatic on every merge to
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).
 
+## Games against the computer
+
+Bot games (epic #16) need Stockfish on the server. They stay off (`BOT_GAMES_ENABLED=false`)
+until it is installed and the load test has set the capacity limits. The step-by-step run on
+EC2, with every command, is in GitHub issue #63.
+
+- [ ] **Install the pinned release:** in the backend folder, `sudo bash scripts/install-stockfish.sh`.
+      It picks the official Linux build for the CPU (x86-64 or ARM64), refuses a download whose
+      SHA-256 isn't the pinned one, checks the engine answers UCI, installs it read-only under
+      `/opt/stockfish/<version>/`, and prints the engine's path on its last line. Running it again
+      only checks the install.
+- [ ] **`.env`:** `STOCKFISH_PATH=<the printed path>`, then the capacity values from
+      [bot-capacity.md](bot-capacity.md) (`BOT_ENGINE_POOL_SIZE`, `MAX_BOT_GAMES`,
+      `BOT_MAX_MOVETIME_MS`). The other `BOT_*` variables keep their defaults
+      ([.env.example](../.env.example)). Never `BOT_ENGINE=fake` or `BOT_FAKE_LINE`: test database
+      only, and refused in production.
+- [ ] **Switch on:** `BOT_GAMES_ENABLED=true`, then the deploy's reload
+      (`GIT_COMMIT=$(cat .deployed-commit) pm2 reload chess-api --update-env && pm2 save`). The
+      reload ends the games in progress, so do it at a quiet time.
+- [ ] **Check the engine:**
+  - `curl -fsS http://127.0.0.1:3000/bots` shows `"enabled":true` and the engine's name;
+  - `pm2 logs chess-api --nostream | grep -E 'engine started|engine did not start'`;
+  - in the app, the lobby shows **Play vs computer**.
+
+  An engine status in `/health/ready` and on the admin page comes with #95.
+
+- [ ] **Switch off:** `BOT_GAMES_ENABLED=false` and the same reload. The lobby hides the card,
+      and `POST /games/bot` answers `503 BOT_UNAVAILABLE`. Nothing else changes, and the frontend
+      needs no deploy.
+- [ ] **Upgrade Stockfish:**
+  1. In a pull request, change `VERSION` and both checksums in the script (from the release's
+     asset list); the **Engine tests** workflow installs and tests the new version.
+  2. After the merge, run the script on the server, point `STOCKFISH_PATH` at the new path and
+     reload.
+  3. Remove the old `/opt/stockfish/<version>` after a day.
+- [ ] **Licence:** Stockfish is GPLv3, installed unmodified and run as a separate program, and
+      not distributed ([THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
+
 ## Automatic deploys
 
 GitHub issue #116, the same approach as AthletiQ_Backend. On every push to `main`,
