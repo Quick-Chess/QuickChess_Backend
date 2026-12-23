@@ -71,6 +71,13 @@
       "when": 1797969012797,
       "tag": "0009_bot_games",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798046307203,
+      "tag": "0010_free_toad",
+      "breakpoints": true
     }
   ]
 }

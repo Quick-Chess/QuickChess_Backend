@@ -117,9 +117,9 @@ describe('default app', () => {
       expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
     });
 
-    it('a page served by the backend itself is allowed (the admin dashboard)', async () => {
+    it("the backend's own origin is allowed", async () => {
       const res = await supertest(app)
-        .post('/admin/logout')
+        .post('/auth/logout')
         .set('Host', 'api.example.com')
         .set('Origin', 'https://api.example.com');
       expect(res.status).not.toBe(403);

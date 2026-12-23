@@ -35,6 +35,11 @@ export interface StoredUser {
   username: string;
   email: string;
   createdAt: Date;
+  /** The admin plugin's fields (GitHub issue #133). */
+  role?: string;
+  banned?: boolean | null;
+  banReason?: string | null;
+  banExpires?: Date | null;
 }
 
 /** The stored users. */
@@ -51,7 +56,10 @@ export function storedSessions(): { id: string; userId: string; expiresAt: Date 
  * A user and a signed-in session for them, without the sign-up route (no bcrypt, so tests stay
  * fast). Returns the Cookie header a browser would send: `qc.session_token=<token>.<signature>`.
  */
-export async function createUserWithSession(username: string): Promise<{
+export async function createUserWithSession(
+  username: string,
+  { role = 'user' }: { role?: 'user' | 'admin' } = {},
+): Promise<{
   userId: string;
   sessionId: string;
   cookie: string;
@@ -64,6 +72,7 @@ export async function createUserWithSession(username: string): Promise<{
       name: username,
       email: `${username}@example.com`,
       emailVerified: false,
+      role, // the admin plugin's field (GitHub issue #133)
     },
     { method: 'email-password' },
   );

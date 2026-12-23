@@ -14,7 +14,8 @@
  * the switch-over always has one, so running this late or twice deletes nothing it shouldn't.
  * Their games go too (moves with them, ON DELETE CASCADE): left alone they would stay as games
  * with no players. Their logins (refresh_tokens, sessions) go with the user (CASCADE).
- * Never touched: admin_users (#133 moves admins), logs and insight_snapshots.
+ * Never touched: logs and insight_snapshots. Admins (users with role 'admin' since #133) always
+ * have an `accounts` row, so they are never among them.
  *
  * All in one transaction (all or nothing). The dry run runs the same deletes and rolls back, so
  * its counts are exact.

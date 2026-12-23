@@ -84,7 +84,7 @@ describe('reserved usernames', () => {
     }
   });
 
-  it('the admin script’s rules (signupSchema) still accept them', () => {
+  it('the default admin’s rules (signupSchema, #133) still accept them', () => {
     expect(signupSchema.parse({ username: 'Admin', ...details }).username).toBe('admin');
   });
 

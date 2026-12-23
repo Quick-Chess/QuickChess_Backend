@@ -1,6 +1,6 @@
 /**
- * Moving the clock for session expiry (GitHub issue #131). better-auth and jose read the time with
- * `new Date()`, so spying on Date.now is not enough. Only Date is faked: real timers keep running,
+ * Moving the clock for session expiry (GitHub issue #131) and bans (#133). better-auth reads the
+ * time with `new Date()`, so spying on Date.now is not enough. Only Date is faked: real timers keep running,
  * so supertest, sockets and the WebSocket heartbeat still work. Call jest.useRealTimers() after.
  */
 import { jest } from '@jest/globals';

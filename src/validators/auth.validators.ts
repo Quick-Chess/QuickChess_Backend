@@ -18,8 +18,8 @@ export const isEmail = (value: string) => EMAIL.test(value);
 /**
  * Usernames players can't choose (GitHub issue #130): names that look official or like the
  * system, so nobody can pass as staff, and names kept for features (guest play). Checked on the
- * lowercase username, at sign-up only: admin accounts (#133) are created by a script and may use
- * them. Each line is one rule.
+ * lowercase username, at sign-up only: the default admin (#133, from ADMIN_USERNAME) is created by
+ * the server and may use them. Each line is one rule.
  */
 export const RESERVED_USERNAMES: readonly RegExp[] = [
   /^guest/, // guest, guest_123, guest-1 (kept for guest play)
@@ -71,7 +71,7 @@ export const signupSchema = z.object({
 
 /**
  * A player signing up through better-auth (src/auth/auth.ts, GitHub issue #130): the same rules,
- * and the username may not be reserved. (Not used by the admin script, which may use them.)
+ * and the username may not be reserved. (The default admin is checked with signupSchema, so it may use them.)
  */
 export const playerSignupSchema = signupSchema.extend({
   username: username.refine((value) => !isReservedUsername(value), 'This username is reserved'),

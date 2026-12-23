@@ -1,23 +1,28 @@
-/** Admin controllers (HTTP layer): the dashboard (public/admin/). */
+/**
+ * Admin controllers (HTTP layer): the admin API, for the admin area of the website (frontend
+ * #153). Every route is behind requireAdmin. Signing in and out goes through better-auth
+ * (/api/auth), like players (GitHub issue #133).
+ */
 import type { RequestHandler } from 'express';
-import { clearAdminCookie, setAdminCookie } from '../lib/auth/admin-cookie.js';
-import { loginAdmin } from '../services/admin-auth.service.js';
+import { getAdmin } from '../middlewares/require-admin.js';
+import * as adminUsersService from '../services/admin-users.service.js';
 import { getLiveGameStats } from '../services/games.service.js';
 import { countPlayersInGames } from '../websocket/ws-server.js';
 import * as logsDashboardService from '../services/logs-dashboard.service.js';
-import { logFiltersSchema, logListSchema } from '../validators/admin.validators.js';
-import { loginSchema } from '../validators/auth.validators.js';
+import {
+  banUserSchema,
+  logFiltersSchema,
+  logListSchema,
+  userListSchema,
+  usernameParamSchema,
+} from '../validators/admin.validators.js';
 
-/** POST /admin/login { login, password } → 204 + the admin cookie */
-export const login: RequestHandler = async (req, res) => {
-  setAdminCookie(res, await loginAdmin(loginSchema.parse(req.body)));
-  res.status(204).end();
-};
-
-/** POST /admin/logout → 204: the admin cookie is removed */
-export const logout: RequestHandler = (_req, res) => {
-  clearAdminCookie(res);
-  res.status(204).end();
+/**
+ * GET /admin/session → 200 { username, role }: the dashboard asks which screen to show. The
+ * answer comes from requireAdmin: 401 (sign-in form), 403 NOT_AN_ADMIN (not an admin), or this.
+ */
+export const getSession: RequestHandler = (_req, res) => {
+  res.json(getAdmin(res));
 };
 
 /** GET /admin/logs?range&level&service&search&before&limit → 200 { entries, hasMore }, newest first */
@@ -38,4 +43,35 @@ export const getLiveStats: RequestHandler = (_req, res) => {
     games: getLiveGameStats(),
     playersInGames: countPlayersInGames(),
   });
+};
+
+// ── Users (GitHub issue #133) ────────────────────────────────────────────────
+
+/** GET /admin/users?search&page&pageSize → 200 { users, total, page, pageSize }, newest first */
+export const listUsers: RequestHandler = async (req, res) => {
+  res.json(await adminUsersService.listUsers(req.headers, userListSchema.parse(req.query)));
+};
+
+/** POST /admin/users/:username/ban { reason, days? } → 200 { user }: banned, signed out */
+export const banUser: RequestHandler = async (req, res) => {
+  const { username } = usernameParamSchema.parse(req.params);
+  const user = await adminUsersService.banUser(
+    req.headers,
+    username,
+    banUserSchema.parse(req.body),
+  );
+  res.json({ user });
+};
+
+/** POST /admin/users/:username/unban → 200 { user } */
+export const unbanUser: RequestHandler = async (req, res) => {
+  const { username } = usernameParamSchema.parse(req.params);
+  res.json({ user: await adminUsersService.unbanUser(req.headers, username) });
+};
+
+/** POST /admin/users/:username/end-sessions → 204: signed out everywhere */
+export const endUserSessions: RequestHandler = async (req, res) => {
+  const { username } = usernameParamSchema.parse(req.params);
+  await adminUsersService.endUserSessions(req.headers, username);
+  res.status(204).end();
 };

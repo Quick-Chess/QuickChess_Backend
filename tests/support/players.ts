@@ -20,3 +20,9 @@ export async function createTestPlayer(name = `player${++created}`): Promise<Tes
   const { userId, sessionId, cookie } = await createUserWithSession(name);
   return { playerId: userId, name, cookie, sessionId };
 }
+
+/** A signed-in admin (role 'admin', GitHub issue #133): a player who may also use /admin. */
+export async function createTestAdmin(name = `admin${++created}`): Promise<TestPlayer> {
+  const { userId, sessionId, cookie } = await createUserWithSession(name, { role: 'admin' });
+  return { playerId: userId, name, cookie, sessionId };
+}

@@ -1,27 +1,23 @@
 /**
- * More small paths (#120): refreshing (always 401 since #131), creating an
- * admin, forgetting players not seen for a week, the database's foreign keys, and the database
- * client's own checks.
+ * More small paths (#120): refreshing (always 401 since #131), forgetting players not seen for a
+ * week, the database's foreign keys, and the database client's own checks. (Creating the admin:
+ * tests/unit/services/default-admin.service.test.ts, #133.)
  */
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { getTableConfig } from 'drizzle-orm/pg-core';
 import { createApp } from '../../src/app.js';
 import { checkDatabaseConnection } from '../../src/db/client.js';
 import { accounts, games, moves, sessions, users } from '../../src/db/schema/index.js';
-import { checkLoginPassword } from '../../src/lib/auth/password.js';
-import { createAdmin } from '../../src/services/admin-auth.service.js';
 import {
   APP_VERSIONS_WINDOW_MS,
   clearLiveMetrics,
   readPlayerActivity,
   recordPlayerSeen,
 } from '../../src/services/insights/live-metrics.js';
-import { clearAdmins, memoryAdminUsersRepository } from '../support/memory-repositories.js';
 import { request } from '../support/request.js';
 
 afterEach(() => {
   clearLiveMetrics();
-  clearAdmins();
 });
 
 describe('auth', () => {
@@ -29,13 +25,6 @@ describe('auth', () => {
     const res = await request(createApp()).post('/auth/refresh');
     expect(res.status).toBe(401);
     expect(res.body.error.code).toBe('MISSING_TOKEN');
-  });
-
-  it('creating an admin stores a password hash, never the password', async () => {
-    await createAdmin({ username: 'root', email: 'root@example.com', password: 'a-long-password' });
-    const admin = await memoryAdminUsersRepository.findAdminByLogin('root');
-    expect(admin?.passwordHash).not.toBe('a-long-password');
-    await expect(checkLoginPassword('a-long-password', admin)).resolves.toBe(admin);
   });
 });
 

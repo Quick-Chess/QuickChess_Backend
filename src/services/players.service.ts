@@ -69,6 +69,8 @@ export interface PlayerSession {
   player: Player;
   /** For GET /me. */
   user: PublicUser;
+  /** 'user' or 'admin' (the admin plugin, GitHub issue #133): requireAdmin checks it. */
+  role: string;
   /** better-auth's session id: its WebSocket connections close when it ends. */
   sessionId: string;
   /** When the session ends unless it is used again (ms since 1970). */
@@ -91,16 +93,28 @@ export interface ReadSessionOptions {
    *   HTTP requests, which can set the cookie, renew sessions. (PR #163 review)
    */
   fresh?: boolean;
+  /**
+   * For the admin routes (requireAdmin, GitHub issues #133, #8): read the database, not the
+   * 5-minute cookie cache, so a signed-out, banned or demoted admin session is refused at once.
+   * Admin requests are few, so the extra read costs little. Unlike `fresh`, it is still renewed
+   * (HTTP can set the cookie).
+   */
+  uncached?: boolean;
 }
 
 /** The session the request's cookies belong to, or undefined (none, expired or ended). */
 export async function readPlayerSession(
   headers: IncomingHttpHeaders,
-  { fresh = false }: ReadSessionOptions = {},
+  { fresh = false, uncached = false }: ReadSessionOptions = {},
 ): Promise<PlayerSession | undefined> {
+  const query = fresh
+    ? { disableCookieCache: true, disableRefresh: true }
+    : uncached
+      ? { disableCookieCache: true }
+      : {};
   const { headers: responseHeaders, response } = await getAuth().api.getSession({
     headers: fromNodeHeaders(headers),
-    query: fresh ? { disableCookieCache: true, disableRefresh: true } : {},
+    query,
     returnHeaders: true,
   });
   if (!response) return undefined;
@@ -111,6 +125,7 @@ export async function readPlayerSession(
   return {
     player: { playerId: user.id, name },
     user: { username: name, email: user.email, createdAt: user.createdAt },
+    role: user.role ?? 'user',
     sessionId: session.id,
     expiresAt: session.expiresAt.getTime(),
     setCookies: responseHeaders.getSetCookie(),

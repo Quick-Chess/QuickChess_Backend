@@ -207,16 +207,16 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                                                         |
-| ------ | ---------------------------------------------------------------------------------------------- |
-| `4000` | The game left server memory (after its last `game_state`): don't reconnect to it               |
-| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                  |
-| `4403` | The game exists, but you don't play in it: don't retry                                         |
-| `4404` | No such game (never existed, or already removed): don't retry                                  |
-| `4409` | The connection's session ended while connected (signed out, expired): check over HTTP, sign in |
-| `4429` | Too many messages, or too many connections: don't retry                                        |
-| `1001` | Server shutting down (reconnect when it is back)                                               |
-| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later    |
+| Code   | Reason                                                                                                 |
+| ------ | ------------------------------------------------------------------------------------------------------ |
+| `4000` | The game left server memory (after its last `game_state`): don't reconnect to it                       |
+| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                          |
+| `4403` | The game exists, but you don't play in it: don't retry                                                 |
+| `4404` | No such game (never existed, or already removed): don't retry                                          |
+| `4409` | The connection's session ended while connected (signed out, expired, banned): check over HTTP, sign in |
+| `4429` | Too many messages, or too many connections: don't retry                                                |
+| `1001` | Server shutting down (reconnect when it is back)                                                       |
+| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later            |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
@@ -255,7 +255,12 @@ connection stays open (GitHub issue #2):
   the account's other sessions, and their connections close at once with `4409` (reason
   `Signed in on another device`), also mid-game. The page shows that and its sign-in; the new
   device opens the running game and plays on. If the old device reconnects, it gets the same
-  close (not `4401`). Any other ended session (later a ban) closes with `Session ended`.
+  close (not `4401`).
+- **Banned** (GitHub issue #133): an admin's ban deletes the account's sessions, and their
+  connections close at once with `4409` (reason `Account suspended`), also mid-game. The page
+  shows that; signing in again answers `403 BANNED_USER` with the reason. A banned player in a
+  game loses it by the 60-second disconnect rule. Any other ended session (an admin's "end
+  sessions") closes with `Session ended`.
 - **Only those end a connection whose game is waiting or in play:** after it opens, the session
   is not checked again until the game ends.
 - **Expired:** when the session's end time passes, the heartbeat (every 10 seconds) reads the

@@ -14,6 +14,9 @@
  *                                                 renewed by use (see SESSION below)
  *   one device per account                        signing in (or up) ends the user's other
  *                                                 sessions (the session hooks below)
+ *   admins and bans                               the admin plugin (GitHub issue #133): users.role
+ *                                                 'admin' may use the dashboard; a banned user
+ *                                                 can't sign in, and banning ends their sessions
  *
  * Every setting is passed in explicitly: better-auth would otherwise read BETTER_AUTH_* from
  * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
@@ -22,7 +25,7 @@
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
-import { username } from 'better-auth/plugins';
+import { admin, username } from 'better-auth/plugins';
 import { env } from '../config/env.js';
 import { getDb, type Database } from '../db/client.js';
 import { accounts, sessions, users, verifications } from '../db/schema/index.js';
@@ -87,6 +90,55 @@ function omitFields(source: FieldMap, fields: readonly string[]): FieldMap {
 
 const normalizeUsername = (value: string) => value.trim().toLowerCase();
 
+/** The role that may use the admin dashboard (users.role, GitHub issue #133). */
+export const ADMIN_ROLE = 'admin';
+
+/**
+ * Every HTTP route of the admin plugin (GitHub issue #133), answered with 404. The dashboard uses
+ * this server's own admin API instead (routes/admin.routes.ts: requireAdmin, our error format,
+ * usernames rather than ids), which calls the plugin's functions on the server
+ * (services/admin-users.service.ts: listUsers, banUser, unbanUser, revokeUserSessions; disabledPaths
+ * only blocks HTTP). The rest is never used: impersonation (an admin is a normal player), creating,
+ * changing or deleting users and passwords, roles (the one admin comes from .env,
+ * services/default-admin.service.ts), and session tokens.
+ */
+const ADMIN_PLUGIN_PATHS = [
+  '/admin/list-users',
+  '/admin/ban-user',
+  '/admin/unban-user',
+  '/admin/revoke-user-sessions',
+  '/admin/set-role',
+  '/admin/get-user',
+  '/admin/create-user',
+  '/admin/update-user',
+  '/admin/remove-user',
+  '/admin/set-user-password',
+  '/admin/list-user-sessions',
+  '/admin/revoke-user-session',
+  '/admin/impersonate-user',
+  '/admin/stop-impersonating',
+  '/admin/has-permission',
+];
+
+/** "Your account is suspended until 2 Jan 2027: cheating" — the sign-in refusal of a banned user. */
+export function describeBan({
+  banReason,
+  banExpires,
+}: {
+  banReason?: string | null;
+  banExpires?: Date | string | null;
+}): string {
+  const until = banExpires
+    ? ` until ${new Date(banExpires).toLocaleDateString('en-GB', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })}`
+    : '';
+  return `Your account is suspended${until}${banReason ? `: ${banReason}` : ''}`;
+}
+
 const DAY_SECONDS = 24 * 60 * 60;
 
 /**
@@ -140,7 +192,7 @@ export function createAuth(database: AuthDatabase) {
     // token; the new session's token), which page JavaScript could read, and nothing in the app
     // uses them yet. Turned back on with the features that need them, their tokens removed
     // like sign-in's (the hook below). (PR #163 review)
-    disabledPaths: ['/update-user', '/list-sessions', '/change-password'],
+    disabledPaths: ['/update-user', '/list-sessions', '/change-password', ...ADMIN_PLUGIN_PATHS],
 
     database,
     advanced: {
@@ -193,12 +245,17 @@ export function createAuth(database: AuthDatabase) {
           },
         },
         delete: {
-          after: async (session) => {
-            emitSessionEnded({
-              userId: session.userId,
-              sessionId: session.id,
-              reason: takeSessionEndReason(session.token, session.expiresAt),
-            });
+          after: async (session, context) => {
+            let reason = takeSessionEndReason(session.token, session.expiresAt);
+            // Banning (the admin plugin, #133) marks the user banned, then deletes their
+            // sessions: their game connections are told "Account suspended".
+            if (reason === 'ended') {
+              const store =
+                context?.context.internalAdapter ?? (await self.auth?.$context)?.internalAdapter;
+              const user = await store?.findUserById(session.userId);
+              if (user && 'banned' in user && user.banned === true) reason = 'banned';
+            }
+            emitSessionEnded({ userId: session.userId, sessionId: session.id, reason });
           },
         },
       },
@@ -225,6 +282,12 @@ export function createAuth(database: AuthDatabase) {
         usernameNormalization: normalizeUsername,
         usernameValidator: hasUsernameFormat,
         validationOrder: { username: 'post-normalization' },
+      }),
+      // Admins and bans (GitHub issue #133): users.role, banned, banReason, banExpires. Its HTTP
+      // routes are off (ADMIN_PLUGIN_PATHS); the admin API behind requireAdmin calls its
+      // functions. Impersonation is off, so sessions need no impersonatedBy column.
+      admin({
+        bannedUserMessage: (user) => describeBan(user),
       }),
     ],
 
@@ -316,10 +379,11 @@ export function createAuth(database: AuthDatabase) {
   return auth;
 }
 
-/** The part of better-auth's internal adapter the session hook uses. */
+/** The part of better-auth's internal adapter the session hooks use. */
 interface SessionStore {
   listSessions(userId: string): Promise<{ token: string; expiresAt: Date }[]>;
   deleteSession(token: string): Promise<void>;
+  findUserById(userId: string): Promise<object | null>;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

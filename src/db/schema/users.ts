@@ -11,6 +11,9 @@
  * better-auth keeps the password in `accounts`, not here. passwordHash belonged to the old login
  * and is unused since the switch-over (#131): empty for every account better-auth creates. The
  * column is dropped in #137.
+ *
+ * role, banned, banReason and banExpires are better-auth's admin plugin fields (GitHub issue #133):
+ * who may use the admin API (/admin), and who may not sign in.
  */
 import { boolean, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
@@ -33,6 +36,15 @@ export const users = pgTable(
     // better-auth's username plugin field for a display form; sign-up sets it to the username.
     // QuickChess shows `username`.
     displayUsername: text(),
+    // 'user' or 'admin' (the admin plugin, #133). Only 'admin' may use the dashboard (/admin);
+    // an admin is a normal player as well.
+    role: text().notNull().default('user'),
+    // A banned user can't sign in (403 BANNED_USER); banning also ends their sessions (#133).
+    banned: boolean().notNull().default(false),
+    // Why, as the admin wrote it: shown in the dashboard and in the sign-in refusal.
+    banReason: text(),
+    // When the ban ends by itself; null = until an admin lifts it.
+    banExpires: timestamp({ withTimezone: true }),
     // timestamptz: an exact moment, independent of the server's time zone.
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp({ withTimezone: true })

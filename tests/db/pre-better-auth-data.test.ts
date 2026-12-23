@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { getDb } from '../../src/db/client.js';
 import { deletePreBetterAuthData } from '../../src/db/pre-better-auth-data.js';
-import { adminUsers, games, moves, users } from '../../src/db/schema/index.js';
+import { games, moves, users } from '../../src/db/schema/index.js';
 import { finishedGame, moveRows } from '../support/db-rows.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
@@ -47,7 +47,7 @@ async function insertBetterAuthAccount(name: string) {
   return { id: user!.id, name };
 }
 
-/** Old and new accounts, their games (one shared), a bot game, an admin, a session and a log. */
+/** Old and new accounts, their games (one shared), a bot game, an admin (#133), a session and a log. */
 async function seed() {
   const old = await insertOldAccount('olduser');
   const alice = await insertBetterAuthAccount('alice');
@@ -59,9 +59,9 @@ async function seed() {
   await getDb()
     .insert(moves)
     .values([...moveRows(oldVsAlice.id, 2), ...moveRows(aliceVsBob.id, 2)]);
-  await getDb()
-    .insert(adminUsers)
-    .values({ username: 'root', email: 'root@example.com', passwordHash: 'h' });
+  // An admin (#133): a better-auth account with role 'admin'.
+  const root = await insertBetterAuthAccount('root');
+  await database.query(`update users set role = 'admin' where id = $1`, [root.id]);
   await database.query(
     `insert into sessions (token, expires_at, user_id) values ('t-alice', now() + interval '1 day', $1)`,
     [alice.id],
@@ -82,13 +82,13 @@ describe('deletePreBetterAuthData', () => {
     const left = await database.query<{ username: string }>(
       'select username from users order by username',
     );
-    expect(left.map((row) => row.username)).toEqual([alice.name, bob.name]);
+    expect(left.map((row) => row.username)).toEqual([alice.name, bob.name, 'root']);
     const gamesLeft = await database.query<{ id: string }>('select id from games');
     expect(gamesLeft).toEqual([{ id: aliceVsBob.id }]);
     expect(await count('moves')).toBe(2); // only the remaining game's
-    // Never touched: admins, better-auth's own rows, logs.
-    expect(await count('admin_users')).toBe(1);
-    expect(await count('accounts')).toBe(2);
+    // Never touched: the admin, better-auth's own rows, logs.
+    expect(await count(`users where role = 'admin'`)).toBe(1);
+    expect(await count('accounts')).toBe(3);
     expect(await count('sessions')).toBe(1);
     expect(await count('logs')).toBe(1);
   });
@@ -99,7 +99,7 @@ describe('deletePreBetterAuthData', () => {
     const result = await deletePreBetterAuthData(database.sqlClient, { dryRun: true });
 
     expect(result).toEqual({ deleted: { games: 2, users: 1 }, dryRun: true });
-    expect(await count('users')).toBe(3);
+    expect(await count('users')).toBe(4);
     expect(await count('games')).toBe(3);
   });
 
@@ -110,7 +110,7 @@ describe('deletePreBetterAuthData', () => {
     const again = await deletePreBetterAuthData(database.sqlClient, { dryRun: false });
 
     expect(again.deleted).toEqual({ games: 0, users: 0 });
-    expect(await count('users')).toBe(2);
+    expect(await count('users')).toBe(3);
   });
 
   it('all or nothing: a failing step rolls back the earlier ones', async () => {
@@ -127,6 +127,6 @@ describe('deletePreBetterAuthData', () => {
     );
 
     expect(await count('games')).toBe(3);
-    expect(await count('users')).toBe(3);
+    expect(await count('users')).toBe(4);
   });
 });
