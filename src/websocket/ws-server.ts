@@ -14,7 +14,9 @@
  *        the game      (not in memory → closed with GAME_NOT_FOUND)
  *        the seat      (not one of its players → closed with NOT_A_PLAYER)
  *        the limit     (too many connections → closed with TOO_MANY_REQUESTS)
- *      then sends 'authenticated', 'game_state' and 'opponent_presence'; nothing to send first
+ *      then sends 'authenticated', 'game_state' and 'opponent_presence'; nothing to send first.
+ *      Messages that arrive during the check (up to MAX_HELD_MESSAGES) are held and handled
+ *      after that, in order; a refused connection drops them
  *   3. from then on the server pushes 'game_state' whenever the game changes, and
  *      'opponent_presence' when the opponent connects or disconnects
  *   4. browser sends game actions (move, resign, draw offers, rematch), all on this game
@@ -50,7 +52,7 @@ import {
 } from '../services/players.service.js';
 import { onSessionEnded } from '../services/session-events.js';
 import { buildPlayerView } from '../game/clock.js';
-import type { Game } from '../game/types.js';
+import type { Game, Player } from '../game/types.js';
 import { recordRateLimited } from '../services/insights/live-metrics.js';
 import { GameRooms, type Connection } from './game-rooms.js';
 import { MessageRateLimiter, type MessageLimits } from './message-rate-limiter.js';
@@ -63,6 +65,14 @@ export const WEBSOCKET_PATH = '/ws/games';
 
 /** Messages are small JSON objects; anything bigger is refused (the connection is closed). */
 const MAX_MESSAGE_BYTES = 16 * 1024;
+
+/**
+ * Messages kept while the session is being checked (a database read since GitHub issue #131).
+ * The page already shows the game from HTTP and may send a move before 'authenticated' arrives,
+ * e.g. right after a reload; refusing it would undo that move on the page. A real page sends one
+ * or two; more than this gets NOT_AUTHENTICATED, as before.
+ */
+const MAX_HELD_MESSAGES = 10;
 
 /** Messages per connection (GitHub issue #1): see message-rate-limiter.ts and .env.example. */
 const MESSAGE_LIMITS: MessageLimits = {
@@ -155,6 +165,7 @@ export function attachWebSocketServer(
       socket,
       gameId,
       isAlive: true,
+      heldMessages: [],
       rateLimiter: new MessageRateLimiter(MESSAGE_LIMITS, Date.now()),
     };
     connections.set(socket, connection);
@@ -272,8 +283,12 @@ export function attachWebSocketServer(
     // First, before any other work: junk and unauthenticated messages count too.
     if (!allowMessage(connection)) return;
 
-    // The session and seat are still being checked: clients must wait for 'authenticated'.
+    // The session and seat are still being checked: keep the message for then (connectToGame).
     if (!connection.player) {
+      if (connection.heldMessages.length < MAX_HELD_MESSAGES) {
+        connection.heldMessages.push({ data, isBinary });
+        return;
+      }
       send(connection, {
         type: 'error',
         code: 'NOT_AUTHENTICATED',
@@ -282,6 +297,11 @@ export function attachWebSocketServer(
       return;
     }
 
+    runMessage(connection, connection.player, data, isBinary);
+  }
+
+  /** Parse a message from an accepted connection and run its game action. */
+  function runMessage(connection: Connection, player: Player, data: RawData, isBinary: boolean) {
     const message = parseMessage(data, isBinary);
     if (!message.success) {
       send(connection, {
@@ -294,7 +314,7 @@ export function attachWebSocketServer(
     }
 
     try {
-      runGameAction(connection.player.playerId, connection.gameId, message.data);
+      runGameAction(player.playerId, connection.gameId, message.data);
     } catch (error) {
       if (error instanceof AppError && error.isOperational) {
         send(connection, { type: 'error', code: error.code, message: error.message });
@@ -379,6 +399,15 @@ export function attachWebSocketServer(
       type: 'opponent_presence',
       connected: isOpponentPresent(connection.gameId, session.player.playerId),
     });
+
+    // What the page sent meanwhile, in order, now that the state above went first. (A refused
+    // connection returned earlier and closed; its held messages go with it.)
+    const held = connection.heldMessages;
+    connection.heldMessages = [];
+    for (const { data, isBinary } of held) {
+      if (connection.socket.readyState !== WebSocket.OPEN) break;
+      runMessage(connection, session.player, data, isBinary);
+    }
   }
 
   /**

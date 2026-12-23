@@ -6,7 +6,7 @@
  * id is in the URL it was opened with), and is in that game's room once its session and seat
  * were checked.
  */
-import type { WebSocket } from 'ws';
+import type { RawData, WebSocket } from 'ws';
 import type { Player } from '../game/types.js';
 import type { MessageRateLimiter } from './message-rate-limiter.js';
 
@@ -21,10 +21,21 @@ export interface Connection {
   player?: Player;
   /** Set with `player`: the better-auth session it was opened with (GitHub issue #131). */
   session?: ConnectionSession;
+  /**
+   * Messages that arrived while the session was still being checked, handled in order once
+   * 'authenticated' is sent and dropped if the connection is refused (ws-server.ts). Empty after.
+   */
+  heldMessages: HeldMessage[];
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */
   isAlive: boolean;
   /** How many messages this connection may still send (GitHub issue #1). */
   rateLimiter: MessageRateLimiter;
+}
+
+/** A message as `ws` delivered it, kept until the connection is accepted. */
+export interface HeldMessage {
+  data: RawData;
+  isBinary: boolean;
 }
 
 /** The session behind a connection. */

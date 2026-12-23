@@ -162,19 +162,96 @@ describe('messages', () => {
     await start();
   });
 
-  it('before "authenticated": NOT_AUTHENTICATED', async () => {
-    const alice = await createTestPlayer();
-    const gameId = await createGame(alice);
-    const release = holdSessionChecks();
-    const client = await connect(gameId, alice);
-    client.ws.send(JSON.stringify({ type: 'resign' }));
-    const error = await client.waitFor('error');
-    expect(error).toMatchObject({
-      code: 'NOT_AUTHENTICATED',
-      message: "Wait for 'authenticated' before sending messages",
+  // The session check reads the database (#131), so a page that shows the game from HTTP can
+  // send a move before 'authenticated' (e.g. right after a reload). Refusing it undid the move
+  // on the page (seen in the end-to-end check); it is held and runs once the check succeeds.
+  describe('before "authenticated" (the session is still being checked)', () => {
+    /** Alice (white) and Bob in a started game; Alice opens a connection whose check is held. */
+    async function connectWhileChecking() {
+      const alice = await createTestPlayer();
+      const bob = await createTestPlayer();
+      const gameId = await createGame(alice);
+      await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+      const release = holdSessionChecks();
+      const client = await connect(gameId, alice);
+      return { client, release, gameId };
+    }
+
+    it('a move is held, then made after the state: no error, the next state has it', async () => {
+      const { client, release } = await connectWhileChecking();
+      client.ws.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(client.messages).toEqual([]); // nothing answered while the check runs
+      expect(gamesService.makeMove).not.toHaveBeenCalled();
+
+      release();
+      await client.waitFor('opponent_presence');
+      for (let i = 0; i < 100 && client.messages.length < 5; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+
+      expect(client.messages.map((m) => m.type)).toEqual([
+        'authenticated',
+        'game_state', // the state before the move
+        'opponent_presence',
+        'game_state', // after the held move
+      ]);
+      const [before, after] = client.messages.filter((m) => m.type === 'game_state');
+      expect(before).toMatchObject({ game: { moves: [] } });
+      expect(after).toMatchObject({
+        game: { moves: [expect.objectContaining({ from: 'e2', to: 'e4' })] },
+      });
     });
-    release();
-    await client.waitFor('authenticated'); // the check then finishes normally
+
+    it('held messages run in the order they came', async () => {
+      const { client, release } = await connectWhileChecking();
+      const calls: string[] = [];
+      replaced.offerDraw = () => void calls.push('offerDraw');
+      replaced.declineDraw = () => void calls.push('declineDraw');
+      replaced.resign = () => void calls.push('resign');
+      for (const type of ['offer_draw', 'decline_draw', 'resign']) {
+        client.ws.send(JSON.stringify({ type }));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      release();
+      for (let i = 0; i < 100 && calls.length < 3; i++) await new Promise((r) => setTimeout(r, 10));
+
+      expect(calls).toEqual(['offerDraw', 'declineDraw', 'resign']);
+    });
+
+    it('past 10 held messages: NOT_AUTHENTICATED for the rest, the first 10 still run', async () => {
+      const { client, release } = await connectWhileChecking();
+      let resigns = 0;
+      replaced.resign = () => void resigns++;
+      for (let i = 0; i < 11; i++) client.ws.send(JSON.stringify({ type: 'resign' }));
+
+      const error = await client.waitFor('error');
+      expect(error).toMatchObject({
+        code: 'NOT_AUTHENTICATED',
+        message: "Wait for 'authenticated' before sending messages",
+      });
+      release();
+      await client.waitFor('authenticated');
+      for (let i = 0; i < 100 && resigns < 10; i++) await new Promise((r) => setTimeout(r, 10));
+      expect(resigns).toBe(10);
+      expect(client.messages.filter((m) => m.type === 'error')).toHaveLength(1);
+    });
+
+    it('a refused connection drops what it held: nothing runs', async () => {
+      const alice = await createTestPlayer();
+      const gameId = await createGame(alice);
+      const release = holdSessionChecks();
+      const client = await connect(gameId); // no cookie: the check refuses it
+      client.ws.send(JSON.stringify({ type: 'resign' }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+
+      release();
+
+      expect((await client.closed).code).toBe(4401);
+      expect(gamesService.resign).not.toHaveBeenCalled();
+      expect(client.messages).toEqual([]);
+    });
   });
 
   it('a player who leaves while the session is being checked: nothing more happens', async () => {

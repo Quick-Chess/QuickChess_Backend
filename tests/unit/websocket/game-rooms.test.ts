@@ -13,6 +13,7 @@ function newConnection(gameId: string, playerId: string): Connection {
     gameId,
     player: { playerId, name: playerId },
     isAlive: true,
+    heldMessages: [],
     rateLimiter: {} as MessageRateLimiter,
   };
 }
