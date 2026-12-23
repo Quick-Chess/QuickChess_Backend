@@ -10,13 +10,13 @@ import type { Response } from 'supertest';
 import { createApp } from '../../../src/app.js';
 import { env } from '../../../src/config/env.js';
 import { hashPassword } from '../../../src/lib/auth/password.js';
-import { createAccessToken, createAdminToken } from '../../../src/lib/auth/tokens.js';
+import { createAdminToken } from '../../../src/lib/auth/tokens.js';
 import {
   clearAdmins,
   clearUsers,
   memoryAdminUsersRepository,
-  memoryUsersRepository,
 } from '../../support/memory-repositories.js';
+import { createTestPlayer } from '../../support/players.js';
 import { request } from '../../support/request.js';
 
 jest.setTimeout(20_000);
@@ -91,11 +91,10 @@ describe('POST /admin/login', () => {
   });
 
   it("a player's username and password don't work here (separate accounts)", async () => {
-    await memoryUsersRepository.createUser({
-      username: 'alice',
-      email: 'alice@example.com',
-      passwordHash,
-    });
+    await request(app)
+      .post('/auth/signup')
+      .send({ username: 'alice', email: 'alice@example.com', password: admin.password })
+      .expect(201);
 
     const res = await login({ login: 'alice', password: admin.password });
 
@@ -143,32 +142,33 @@ describe('routes that need an admin (requireAdmin)', () => {
   });
 
   it.each(PROTECTED_ROUTES)(
-    "%s with a player's access token as the admin cookie → 401 (even with the admin's id in it)",
+    "%s with a player's session (as itself or as the admin cookie) → 401",
     async (url) => {
-      // The id is a real admin's, so only the token's kind (its audience) can refuse it.
-      const { id } = (await memoryAdminUsersRepository.findAdminByLogin(admin.username))!;
-      const playerToken = await createAccessToken({ userId: id, username: admin.username });
+      const player = await createTestPlayer();
+      const sessionValue = player.cookie.replace('qc.session_token=', '');
 
-      const res = await request(app).get(url).set('Cookie', `qc_admin=${playerToken}`);
+      const asSession = await request(app).get(url).set('Cookie', player.cookie);
+      const asAdmin = await request(app).get(url).set('Cookie', `qc_admin=${sessionValue}`);
 
-      expect(res.status).toBe(401);
-      expect(res.body.error.code).toBe('ADMIN_LOGIN_REQUIRED');
+      for (const res of [asSession, asAdmin]) {
+        expect(res.status).toBe(401);
+        expect(res.body.error.code).toBe('ADMIN_LOGIN_REQUIRED');
+      }
     },
   );
 
-  it("and the other way: an admin token is not a player's session (even with a player's id)", async () => {
-    // The id is a real player's, so only the token's kind (its audience) can refuse it.
-    const player = await memoryUsersRepository.createUser({
-      username: 'alice',
-      email: 'alice@example.com',
-      passwordHash,
-    });
-    const adminToken = await createAdminToken(player.id);
+  it("and the other way: an admin's cookie is not a player's session (even with a player's id)", async () => {
+    // The id is a real player's, so only the kind of credential can refuse it.
+    const player = await createTestPlayer();
+    const adminToken = await createAdminToken(player.playerId);
+    const adminCookie = await loginAsAdmin();
 
-    const res = await request(app).get('/me').set('Cookie', `qc_access=${adminToken}`);
+    for (const cookie of [adminCookie, `qc.session_token=${adminToken}`]) {
+      const res = await request(app).get('/me').set('Cookie', cookie);
 
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('INVALID_TOKEN');
+      expect(res.status).toBe(401);
+      expect(res.body.error.code).toBe('MISSING_TOKEN');
+    }
   });
 
   it('an admin deleted after logging in is locked out at once', async () => {

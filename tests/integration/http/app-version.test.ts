@@ -74,7 +74,8 @@ describe('minimum app version from the User-Agent (#145)', () => {
       });
     expect(signup.status).toBe(201);
     expect(signup.body.tokens).toBeUndefined();
-    expect(String(signup.headers['set-cookie'])).toContain('qc_access=');
+    expect(signup.body.token).toBeUndefined();
+    expect(String(signup.headers['set-cookie'])).toContain('qc.session_token=');
   });
 
   it('a browser User-Agent is never affected', async () => {

@@ -1,7 +1,7 @@
 /**
  * Admin accounts: the `admin_users` table (src/db/schema/admin-users.ts).
  *
- * Like users.repository.ts: Postgres here, replaced by an in-memory version in tests; the app
+ * Like the other repositories: Postgres here, replaced by an in-memory version in tests; the app
  * calls it through getAdminUsersRepository().
  */
 import { eq, or } from 'drizzle-orm';

@@ -1,13 +1,14 @@
 /** Rows for the repositories' database tests (#119): accounts and finished games. */
-import type { NewGameRow, NewMoveRow } from '../../src/db/schema/index.js';
-import { postgresUsersRepository } from '../../src/repositories/users.repository.js';
+import { getDb } from '../../src/db/client.js';
+import { users, type NewGameRow, type NewMoveRow } from '../../src/db/schema/index.js';
 
+/** A `users` row (better-auth creates them in the app; the tests only need the row). */
 export async function createAccount(name: string) {
-  return postgresUsersRepository.createUser({
-    username: name,
-    email: `${name}@example.com`,
-    passwordHash: 'hash',
-  });
+  const [user] = await getDb()
+    .insert(users)
+    .values({ username: name, email: `${name}@example.com`, name })
+    .returning();
+  return user!;
 }
 
 let next = 0;

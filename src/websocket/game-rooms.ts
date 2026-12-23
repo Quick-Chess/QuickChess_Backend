@@ -6,7 +6,7 @@
  * id is in the URL it was opened with), and is in that game's room once its session and seat
  * were checked.
  */
-import type { WebSocket } from 'ws';
+import type { RawData, WebSocket } from 'ws';
 import type { Player } from '../game/types.js';
 import type { MessageRateLimiter } from './message-rate-limiter.js';
 
@@ -19,15 +19,38 @@ export interface Connection {
   gameId: string;
   /** Set once the session cookie and the seat have been checked ('authenticated' was sent). */
   player?: Player;
+  /** Set with `player`: the better-auth session it was opened with (GitHub issue #131). */
+  session?: ConnectionSession;
   /**
-   * Set with `player`: when the access token runs out (ms since 1970). After that the
-   * connection is closed with TOKEN_EXPIRED (GitHub issue #2).
+   * Messages that arrived while the session was still being checked, handled in order once
+   * 'authenticated' is sent and dropped if the connection is refused (ws-server.ts). Empty after.
    */
-  sessionExpiresAt?: number;
+  heldMessages: HeldMessage[];
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */
   isAlive: boolean;
   /** How many messages this connection may still send (GitHub issue #1). */
   rateLimiter: MessageRateLimiter;
+}
+
+/** A message as `ws` delivered it, kept until the connection is accepted. */
+export interface HeldMessage {
+  data: RawData;
+  isBinary: boolean;
+}
+
+/** The session behind a connection. */
+export interface ConnectionSession {
+  /** better-auth's session id: the connection closes when that session ends. */
+  id: string;
+  /**
+   * When the session ends unless it is used (ms since 1970). Sessions are renewed by use, so
+   * after this time the session is read again before the connection is closed (ws-server.ts).
+   */
+  expiresAt: number;
+  /** The connection request's Cookie header, to read the session again. Kept in memory only. */
+  cookie: string;
+  /** A second read is under way (at most one at a time). */
+  checking: boolean;
 }
 
 export class GameRooms {

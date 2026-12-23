@@ -24,8 +24,6 @@ Object.assign(process.env, {
   // Set so that a developer's .env (USE_TEST_DATABASE=true) can't add it: both set = refused.
   USE_TEST_DATABASE: 'false',
   JWT_SECRET: 'test-only-jwt-secret-at-least-32-characters',
-  ACCESS_TOKEN_TTL: '15m',
-  REFRESH_TOKEN_TTL: '7d',
   BETTER_AUTH_SECRET: 'test-only-better-auth-secret-at-least-32-chars',
   BETTER_AUTH_URL: 'http://localhost:3000',
 });

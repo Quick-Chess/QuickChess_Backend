@@ -8,9 +8,9 @@
  *
  * It is also better-auth's `user` model (GitHub issue #130, src/auth/auth.ts): name,
  * emailVerified, image (better-auth's own fields) and displayUsername (its username plugin).
- * better-auth keeps the password in `accounts`, not here. Until the switch-over (#131) the old
- * login still uses passwordHash, so it stays, but may be empty: accounts created through
- * better-auth have none. It is removed after the switch-over (#137).
+ * better-auth keeps the password in `accounts`, not here. passwordHash belonged to the old login
+ * and is unused since the switch-over (#131): empty for every account better-auth creates. The
+ * column is dropped in #137.
  */
 import { boolean, index, pgTable, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 

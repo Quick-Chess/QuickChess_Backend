@@ -45,10 +45,9 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 400    | `VALIDATION_ERROR`        | Input failed a zod schema                                                                         |
 | 400    | `INVALID_JSON`            | Body is not valid JSON                                                                            |
 | 400    | `MALFORMED_URL`           | URL has broken encoding (e.g. `%E0`)                                                              |
-| 401    | `MISSING_TOKEN`           | No session cookie (not logged in)                                                                 |
-| 401    | `INVALID_TOKEN`           | Token unknown, expired or fake                                                                    |
-| 401    | `TOKEN_EXPIRED`           | Access token expired: `POST /auth/refresh`, then try again                                        |
-| 401    | `INVALID_CREDENTIALS`     | Login: wrong username/email or password                                                           |
+| 401    | `MISSING_TOKEN`           | No session, or it expired or ended: sign in again (#131)                                          |
+| 401    | `SIGNED_IN_ELSEWHERE`     | The session was ended by a sign-in on another device (one device per account)                     |
+| 401    | `INVALID_CREDENTIALS`     | `/auth/login`: wrong username/email or password                                                   |
 | 403    | `NOT_A_PLAYER`            | Cancelling a game you are not in                                                                  |
 | 403    | `FORBIDDEN_ORIGIN`        | POST/DELETE from a page whose origin isn't allowed (CSRF check)                                   |
 | 404    | `ROUTE_NOT_FOUND`         | No route for this method + URL                                                                    |
@@ -69,12 +68,11 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 503    | `BOT_BUSY`                | `POST /games/bot` at `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games; `Retry-After: 30` (#62) |
 
 **better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
-`{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`). Unused by the app until the
-switch-over (#131), which decides how the frontend reads them. Its own codes include
-`INVALID_USERNAME_OR_PASSWORD` / `INVALID_EMAIL_OR_PASSWORD` (401),
-`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422), `USERNAME_IS_ALREADY_TAKEN`, `PASSWORD_TOO_SHORT` and
-`EMAIL_PASSWORD_SIGN_UP_DISABLED` (400), `INVALID_ORIGIN` (403, a cookie request from a page
-other than the website). A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
+`{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`); the frontend reads them
+from FE #123 on. Its own codes include `INVALID_USERNAME_OR_PASSWORD` /
+`INVALID_EMAIL_OR_PASSWORD` (401), `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422),
+`USERNAME_IS_ALREADY_TAKEN` and `PASSWORD_TOO_SHORT` (400), `INVALID_ORIGIN` (403, a cookie
+request from a page other than the website). A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
 shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.ts`:
 
 | Status | Code                | When                                                                                                                                                       |
@@ -91,6 +89,15 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
 `DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED`,
 `NO_REMATCH_OFFER` and `NOT_ALLOWED_IN_BOT_GAME` (409: a rematch message in a game against the
 computer, #61). See [WebSocket](websocket.md) for those and the close codes.
+
+A connection whose session ends closes with `4409` (`TOKEN_EXPIRED` in `protocol.ts`) and an
+`info` log: `websocket closed: signed out` at once on sign-out, `websocket closed: signed in on
+another device` at once when the account signs in elsewhere (with auth's `signed in on another
+device: other sessions ended`), or `websocket closed: session expired` when it ran out. A player in a game may finish it: a session that runs out while its
+game is waiting or being played is read again only when the game finishes (PR #163 review), so
+that log then comes right after the game. `websocket session check failed` is an `error` when
+the check on connect fails (the connection closes with `1011`, the server goes on) and a
+`warn` when a later check fails (the connection stays; the next heartbeat tries again).
 
 ## Logs
 

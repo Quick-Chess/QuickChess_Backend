@@ -59,7 +59,7 @@ Games in progress live in server memory; accounts and finished games are stored 
 - **Real time:** [`ws`](https://github.com/websockets/ws) WebSocket server on the same port
 - **Chess rules:** [chess.js](https://github.com/jhlywa/chess.js)
 - **Database:** PostgreSQL (hosted on [Neon](https://neon.tech)), with [Drizzle ORM](https://orm.drizzle.team) and the `pg` driver
-- **Auth:** bcrypt password hashes, JWT access and refresh tokens in httpOnly cookies
+- **Auth:** [better-auth](https://www.better-auth.com) sessions in an httpOnly cookie, bcrypt password hashes
 - **Quality:** Jest, ESLint, Prettier, GitHub Actions
 
 ## How it fits together
@@ -208,10 +208,8 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 | `BOT_FAKE_LINE`                 | not set                                                               | not set                                  | Optional. `BOT_ENGINE=fake` only (end-to-end tests): the bot's moves in order while legal, e.g. `e7e5,d8h4` (Fool's mate)        |
 | `USE_TEST_DATABASE`             | `true`                                                                | **never set**                            | `true`: use the shared, public test database (no logs saved in it, small connection pool)                                        |
 | `DATABASE_URL`                  | not set (or your own DB)                                              | Neon production                          | PostgreSQL connection string. Contains a password. Not together with `USE_TEST_DATABASE=true`                                    |
-| `JWT_SECRET`                    | 64 random hex characters                                              | a different random value                 | Signs login tokens. At least 32 characters                                                                                       |
-| `ACCESS_TOKEN_TTL`              | `15m`                                                                 | `15m`                                    | Lifetime of the access token (number + `s`/`m`/`h`/`d`)                                                                          |
-| `REFRESH_TOKEN_TTL`             | `7d`                                                                  | `7d`                                     | How long a user can stay away before being logged out                                                                            |
-| `BETTER_AUTH_SECRET`            | 64 random hex characters                                              | a different random value                 | Signs better-auth's cookies and tokens (`/api/auth`, #130). At least 32 characters, not the same as `JWT_SECRET`                 |
+| `JWT_SECRET`                    | 64 random hex characters                                              | a different random value                 | Signs the admin dashboard's login token (until #133). At least 32 characters                                                     |
+| `BETTER_AUTH_SECRET`            | 64 random hex characters                                              | a different random value                 | Signs better-auth's session cookies: every player's sign-in (#131). At least 32 characters, not the same as `JWT_SECRET`         |
 | `BETTER_AUTH_URL`               | `http://localhost:3000`                                               | `https://chess-api.quadtekk.in`          | This backend's public address (an origin: no path, no trailing slash); better-auth builds its links with it                      |
 
 **Optional:**

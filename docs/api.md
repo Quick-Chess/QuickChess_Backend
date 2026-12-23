@@ -8,10 +8,10 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | ------------------------- | ------------------ | -------------------------------------------------------------- |
 | `GET /health`             | —                  | `200 { status: "ok", uptimeSeconds }`                          |
 | `GET /app/version`        | —                  | `200 { android: { minVersion, latestUrl } }`                   |
-| `POST /auth/signup`       | — (sets it)        | `201 { user }`                                                 |
-| `POST /auth/login`        | — (sets it)        | `200 { user }`                                                 |
-| `POST /auth/refresh`      | a user (renews it) | `204`                                                          |
-| `POST /auth/logout`       | — (removes it)     | `204`                                                          |
+| `POST /auth/signup`       | — (sets it)        | `201 { user }` (temporary, #161)                               |
+| `POST /auth/login`        | — (sets it)        | `200 { user }` (temporary, #161)                               |
+| `POST /auth/refresh`      | —                  | always `401 MISSING_TOKEN` (temporary, #161)                   |
+| `POST /auth/logout`       | — (removes it)     | `204` (temporary, #161)                                        |
 | `GET /me`                 | a user             | `200 { user }`                                                 |
 | `POST /games`             | a user             | `201 { ...game, yourColor }`                                   |
 | `GET /bots`               | —                  | `200` the bot catalogue ([below](#games-against-the-computer)) |
@@ -51,17 +51,21 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 
 **better-auth: `/api/auth/*` (GitHub issue #130, epic #138)**
 
-The new sign-in system runs next to `/auth`, which the app still uses until the switch-over
-(#131). Its routes are better-auth's own ([docs](https://better-auth.com/docs)), for example
-`POST /api/auth/sign-in/username` `{ username, password }`, `POST /api/auth/sign-in/email`
-`{ email, password }`, `GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are
-bcrypt, as on `/auth`; usernames follow the same rules. `POST /api/auth/sign-up/email` is **off**
-(`400 EMAIL_PASSWORD_SIGN_UP_DISABLED`) until #131; it will take `{ username, email, password }`
-and refuse reserved usernames. Only the website's origin (`CORS_ORIGINS`) may use its cookie
+Every session is a better-auth session since GitHub issue #131. Its routes are better-auth's own
+([docs](https://better-auth.com/docs)): `POST /api/auth/sign-up/email`
+`{ username, email, password }` (reserved usernames refused), `POST /api/auth/sign-in/username`
+`{ username, password }`, `POST /api/auth/sign-in/email` `{ email, password }`,
+`GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are bcrypt. Sign-up and
+sign-in answer `{ user }` (sign-in also `redirect: false`) and set the cookie; better-auth's
+`token` field and `user.id` are removed from these bodies (an after-hook in `auth/auth.ts`), so
+page JavaScript never sees the session token or an id there. `GET /api/auth/get-session` answers `{ session, user }`
+without the session token, the session id and the user id (`session.token`, `session.id`,
+`session.userId`, `user.id`), or `null` with no session. Only the website's origin (`CORS_ORIGINS`) may use its cookie
 sessions; the Android app's page runs there too. Bodies are JSON (sign-up and email
 sign-in also take form bodies), at most 100 kB (`413 PAYLOAD_TOO_LARGE`). Every route that takes a
 password refuses one over 72 bytes. `POST /api/auth/update-user` is switched off (404): players
-can't rename themselves. Its errors have their own shape: see
+can't rename themselves. `GET /api/auth/list-sessions` and `POST /api/auth/change-password` are
+switched off too (404): they answer with session tokens in the body, and nothing uses them yet. Its errors have their own shape: see
 [Errors and logs](errors-and-logs.md).
 
 **Sessions (who is calling)**
@@ -69,32 +73,41 @@ can't rename themselves. Its errors have their own shape: see
 The website and the **Android app** use the cookies below (see
 [The Android app](#the-android-app)).
 
-- **The tokens are in httpOnly cookies**, set by sign-up and login, removed by
-  `POST /auth/logout`: `qc_access` and `qc_refresh`. Page JavaScript can't read them, so an
-  XSS bug can't steal them; the browser sends them with every request (HTTP and the WebSocket
-  connection request). They are never in a response body. Attributes: `HttpOnly; SameSite=Lax; Path=/; Secure` (browsers accept
-  `Secure` on `http://localhost` too).
+- **The session is an httpOnly cookie**, set by sign-up and sign-in, removed by sign-out:
+  `qc.session_token` (the session id, signed; its row is in the `sessions` table) and
+  `qc.session_data` (a signed copy of the session for 5 minutes, so most requests skip the
+  database). Page JavaScript can't read them; the browser sends them with every request (HTTP
+  and the WebSocket connection request). Attributes: `HttpOnly; SameSite=Lax; Path=/; Secure`
+  (browsers accept `Secure` on `http://localhost` too).
+- **Lifetime:** 7 days, renewed by use (at most once a day the expiry moves 7 days ahead and the
+  cookie is set again). So only 7 days without using the app signs a user out. There is no
+  separate renewal call.
 - **One player per browser**, as all tabs share the cookies: a browser is one user at a time.
   To play yourself, use two browsers or a private window.
 - **Passwords:** 8 characters to 72 bytes (bcrypt uses only the first 72 bytes: 72 letters,
   digits or symbols, fewer for other alphabets).
-- **Login:** `{ login, password }`, login = username or email. It gives
-  two signed JWTs:
-  - **Access token**, 15 minutes (`ACCESS_TOKEN_TTL`): user id and username. Requests are
-    checked with it alone, no database call.
-  - **Refresh token**, 7 days (`REFRESH_TOKEN_TTL`): valid only with its row in the
-    `refresh_tokens` table (one row per device).
-- **Renewal:** a request with an expired access token gets `401 TOKEN_EXPIRED` (the WebSocket
-  closes with `4409`, also when the token runs out while it is open). The page then calls `POST /auth/refresh`, which sets two new cookies and
-  starts the 7 days again, and repeats the request. So only 7 days without using the app logs a
-  user out. A refresh token works once: each renewal replaces it.
-- **Logout** deletes that device's row; other devices stay logged in. The user's open WebSocket
-  connections are closed with `4409`: this browser's can't renew (→ login page), other devices
-  renew and reconnect.
+- **One device per account** (PR #163): signing in or up ends the account's other sessions,
+  on any device (website, Home Screen app, Android app). The old device's game connections close
+  at once (`4409`, reason `Signed in on another device`) and its next request gets
+  `401 SIGNED_IN_ELSEWHERE` (`Signed in on another device`), so it can say why it was signed out.
+  A game in progress goes on: the new device opens it and plays (the 1-minute "away" rule covers
+  the switch).
+- **Sign-out** deletes the session row; its WebSocket connections close (`4409`, `Signed out`). Because of the 5-minute `qc.session_data`
+  copy, a copied cookie pair can still pass HTTP checks for up to 5 minutes after sign-out; the
+  WebSocket always reads the database. Only HTTP requests renew a session (a WebSocket can't
+  deliver the new cookie).
+- **The temporary `/auth/*` routes** (until the frontend moves to `/api/auth`, GitHub issue
+  #161) keep their old bodies and error codes: `POST /auth/signup` `{ username, email, password }`
+  → `201 { user }` (`409 USERNAME_TAKEN` / `EMAIL_TAKEN`); `POST /auth/login`
+  `{ login, password }`, login = username or email (an email address signs in by email; a
+  username may contain `@` without being one) → `200 { user }` (`401 INVALID_CREDENTIALS`, for
+  every refusal); `POST /auth/logout` → `204` (the cookies are removed even if ending the
+  session fails); `POST /auth/refresh` → always `401 MISSING_TOKEN`, so an old page
+  that tries to renew goes to its login screen.
 - **Players in a game** are `{ name }` (the username). Account ids are never sent to browsers:
   the server tells a page which side it plays with `yourColor`.
-- **Errors:** no cookie → `401 MISSING_TOKEN`; access token expired (refresh token present) →
-  `401 TOKEN_EXPIRED`; anything else no good → `401 INVALID_TOKEN`.
+- **Errors:** no session (no cookie, an expired or deleted session, or a bad signature) →
+  `401 MISSING_TOKEN`: sign in again.
 - **Calls from another domain** (frontend at `chess.example.com`, API at
   `chess-api.example.com`): list the frontend in `CORS_ORIGINS`; the browser must call with
   `credentials: 'include'`. `*` is not accepted.
