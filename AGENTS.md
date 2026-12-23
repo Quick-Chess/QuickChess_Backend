@@ -49,6 +49,7 @@ game/              pure chess domain: types, chess-rules.ts (the ONLY chess.js u
 engine/            the bot's Stockfish (#59): child processes over UCI behind the Engine interface;
                    lazy pool, move-before-hint queue, deadlines, crash-loop guard; BOT_ENGINE=fake in tests.
                    The bot's moves: services/bot-player.service.ts (#60), always through makeMove
+                   (draw answers through acceptDraw/declineDraw; retry once, then abortBotGame, #61)
 lib/               auth (JWT, cookies, passwords, origins), errors, logger, request context
 config/env.ts      the ONLY place that reads process.env (zod-validated, fails fast at start)
 public/admin/      static admin dashboard (logs, live stats), served at /admin

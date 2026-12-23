@@ -66,15 +66,36 @@ new `game_state` to **both** players; the browser does not update its board unti
 
 ## Bot games
 
-GitHub issue #60. In a game against the computer (`game.bot` is set, see [api.md](api.md)):
+GitHub issues #60 and #61. In a game against the computer (`game.bot` is set, see
+[api.md](api.md)):
 
 - The bot's moves arrive as ordinary `game_state` messages, at the earliest 400 ms after your
-  move (its thinking time counts on its clock). If the bot plays White, it makes the first move.
-- `opponent_presence` always says `connected: true`, and the bot never gets a reconnect
-  countdown.
-- When the game ends, the last `game_state` is followed straight away by the close with `4000`:
-  there is no rematch with the bot.
-- More bot-game rules (the away limit, draw offers, aborted games) come with #61.
+  move. If the bot plays White, it makes the first move.
+- **Its clock** runs like a person's, from your move until its move is played (waiting for a free
+  engine counts too). It thinks for at most its level's time, never more than time left / 30
+  (plus 80 % of the increment), and never less than 50 ms. Short of time, it skips the 400 ms
+  pace. If it still runs out of time (an overloaded server), you win on time (`timeout`).
+- **Presence.** `opponent_presence` always says `connected: true`, and the bot never gets a
+  reconnect countdown. Your own away limit is **5 minutes** instead of 1
+  (`BOT_ABANDON_TIMEOUT_MS`; `game.disconnectMsLeft` counts it down). Your clock keeps running
+  meanwhile; not back in time, you lose (`disconnected`).
+- **Opening move.** If you play White and don't move within 60 seconds, the game ends
+  `aborted` (no winner, not counted) instead of `no_first_move`. The same if the bot plays White
+  and never manages to move.
+- **When the computer fails.** A crash, a hang, a busy engine or a wrong answer is retried once
+  (the bot's clock keeps running). If the retry fails too, the game ends `aborted`, with
+  `result.abortedBecause: "engine_failure"`: show "The computer had a problem; this game won't
+  count". `result.abortedBecause` is `"no_first_move"` for the opening-move case; it is only in
+  live games (past games show `aborted` alone).
+- **Draw offers.** `offer_draw` works as with a person; the bot's answer (`accept_draw` or
+  `decline_draw` on its side) arrives as a normal `game_state`, usually within 1 second and
+  always within about 2. It accepts only when it isn't better (its evaluation at most +0.3
+  pawns) and each side has at most 13 points of pieces left (queen 9, rook 5, bishop or knight 3;
+  pawns not counted). Another offer within 5 moves of a declined one is declined at once. On its
+  own turn the bot answers your offer before it moves. It never offers a draw and never resigns.
+- **No rematch.** `offer_rematch`, `accept_rematch` and `decline_rematch` get
+  `NOT_ALLOWED_IN_BOT_GAME` ("Play again" creates a new bot game). When the game ends, the last
+  `game_state` is followed straight away by the close with `4000`.
 
 ## Game endings
 
@@ -93,7 +114,8 @@ which). Any further action gets `GAME_OVER`.
 | `fifty_move_rule`       | `null`         | Automatic: 50 moves each without a capture or pawn move                 |
 | `draw_agreed`           | `null`         | One side offered, the other accepted                                    |
 | `no_first_move`         | Black          | White didn't play the opening move within 60 seconds                    |
-| `disconnected`          | the other side | A player had no connection to the game for 1 minute                     |
+| `disconnected`          | the other side | A player had no connection to the game for 1 minute (bot games: 5)      |
+| `aborted`               | `null`         | Bot games only: no opening move, or the computer failed (not counted)   |
 
 Automatic draws end the game at once; nobody has to claim them.
 

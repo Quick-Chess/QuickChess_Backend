@@ -89,6 +89,10 @@ const envSchema = z.object({
   BOT_QUEUE_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).default(3000),
   // The longest any search may think; longer requests are capped.
   BOT_MAX_MOVETIME_MS: z.coerce.number().int().min(50).max(10_000).default(1500),
+  // Bot games (#61): a player away from their bot game this long loses it ('disconnected'). It
+  // replaces the 60-second rule of games between people, so switching tabs during practice
+  // doesn't lose the game; the player's clock keeps running meanwhile.
+  BOT_ABANDON_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3_600_000).default(300_000),
   // Fake engine only (end-to-end tests, #60): the bot's moves in order, as long as they are
   // legal, then the first legal move. "e7e5,d8h4" mates a player who opens f3, g4 (Fool's mate).
   BOT_FAKE_LINE: z

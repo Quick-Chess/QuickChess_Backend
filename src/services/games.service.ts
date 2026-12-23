@@ -7,7 +7,8 @@
  *     CREATOR_AWAY_TIMEOUT_MS; removeStaleWaitingGames() (server.ts, every few hours) is a
  *     safety net for any left over
  *   - finished games: when the rematch window ends (REMATCH_WINDOW_MS, or earlier when a
- *     player leaves; see closeFinishedGame). They are saved to the database when they finish
+ *     player leaves; see closeFinishedGame). A bot game has no rematch window: it leaves right
+ *     after its final update (#61). They are saved to the database when they finish
  *     (game-records.service.ts); "past games" are read from there.
  */
 import { randomInt } from 'node:crypto';
@@ -36,6 +37,7 @@ import {
   type Game,
   type GameResult,
   type GameSummary,
+  type AbortCause,
   type GameView,
   type MoveRequest,
   type Player,
@@ -471,6 +473,7 @@ function requireOpponentDrawOffer(game: Game, color: Color): void {
  * Record which players have the game open (at least one WebSocket connection in its room).
  * Called by the WebSocket layer whenever that may have changed.
  *   - active game: a player who goes away gets DISCONNECT_TIMEOUT_MS to come back, or loses
+ *     (in a bot game BOT_ABANDON_TIMEOUT_MS, #61; the bot itself is always present)
  *   - waiting game: a creator who goes away gets CREATOR_AWAY_TIMEOUT_MS, or the game is removed
  * Coming back cancels the countdown.
  * Does not emit (the caller sends the state). Returns true if browsers must be sent the new
@@ -494,12 +497,17 @@ export function syncPresence(game: Game, present: Record<Color, boolean>): boole
       game.disconnectDeadline[color] = null;
       changed = true;
     } else if (!isPresent && deadline === null) {
-      game.disconnectDeadline[color] = now + DISCONNECT_TIMEOUT_MS;
+      game.disconnectDeadline[color] = now + awayLimitMs(game);
       changed = true;
     }
   }
   if (changed) scheduleGameTimer(game);
   return changed;
+}
+
+/** How long a player may be away from an active game before they lose it. */
+function awayLimitMs(game: Game): number {
+  return game.bot ? env.BOT_ABANDON_TIMEOUT_MS : DISCONNECT_TIMEOUT_MS;
 }
 
 function syncCreatorPresence(game: Game, present: Record<Color, boolean>, now: number): void {
@@ -517,13 +525,19 @@ function syncCreatorPresence(game: Game, present: Record<Color, boolean>, now: n
 
 /**
  * The checks every rematch action starts with: those of verifyPlayerInGame, then
- * 409 GAME_NOT_FINISHED (only a finished game can be played again).
+ * 409 NOT_ALLOWED_IN_BOT_GAME (no rematch with the computer, #61: "Play again" creates a new bot
+ * game) and 409 GAME_NOT_FINISHED (only a finished game can be played again).
  */
 function verifyPlayerInFinishedGame(
   gameId: string,
   playerId: string,
 ): { game: Game; color: Color } {
   const { game, color } = verifyPlayerInGame(gameId, playerId);
+  if (game.bot) {
+    throw new ConflictError('There is no rematch against the computer: start a new game', {
+      code: 'NOT_ALLOWED_IN_BOT_GAME',
+    });
+  }
   if (endGameIfTimeIsUp(game, Date.now())) emitGameUpdated(game);
   if (game.status !== 'finished') {
     throw new ConflictError('The game is not over yet', { code: 'GAME_NOT_FINISHED' });
@@ -599,8 +613,13 @@ function startRematch(finishedGame: Game): Game {
 /** Per finished game in memory: the timer that ends its rematch window. */
 const rematchWindowTimers = new Map<string, NodeJS.Timeout>();
 
+/**
+ * A finished game stays in memory for REMATCH_WINDOW_MS. A bot game has no rematch (#61): it is
+ * closed on the next tick, after the caller has sent its final state.
+ */
 function startRematchWindow(game: Game): void {
-  const timer = setTimeout(() => closeFinishedGame(game.gameId), REMATCH_WINDOW_MS);
+  const windowMs = game.bot ? 0 : REMATCH_WINDOW_MS;
+  const timer = setTimeout(() => closeFinishedGame(game.gameId), windowMs);
   timer.unref();
   rematchWindowTimers.set(game.gameId, timer);
 }
@@ -637,10 +656,11 @@ export function closeFinishedGame(gameId: string): void {
  *   waiting game:
  *   - the creator's away deadline (not back within 1 min → the game is removed)
  *   active game:
- *   - the first-move deadline, before White's opening move (missed → White loses)
- *   - a disconnected player's deadline (not back within 1 min → they lose)
+ *   - the first-move deadline, before White's opening move (missed → White loses; a bot game
+ *     is aborted)
+ *   - a disconnected player's deadline (not back within 1 min, 5 in a bot game → they lose)
  *   - the moment the running clock reaches zero (game lost on time)
- * Finished games have none (their rematch window has its own timer).
+ * Finished games have none (their rematch window has its own timer; a bot game has none).
  */
 const gameTimers = new Map<string, NodeJS.Timeout>();
 
@@ -686,8 +706,10 @@ function scheduleGameTimer(game: Game): void {
 
 /**
  * If a deadline has passed at `now`, finish the game:
- *   - opening move not played in time → White loses ('no_first_move')
- *   - a player disconnected for DISCONNECT_TIMEOUT_MS → they lose ('disconnected')
+ *   - opening move not played in time → White loses ('no_first_move'); in a bot game nobody
+ *     wins: 'aborted' (#61)
+ *   - a player disconnected for DISCONNECT_TIMEOUT_MS (bot games: BOT_ABANDON_TIMEOUT_MS) → they
+ *     lose ('disconnected')
  *   - running clock at zero → that side loses on time, or it is a draw if the opponent has no
  *     way to checkmate (e.g. only a king left)
  * If several passed (e.g. the server was busy), the one that passed first decides.
@@ -718,12 +740,36 @@ function endGameIfTimeIsUp(game: Game, now: number): boolean {
 
   const loser = first.loser;
   const winner = getOppositeColor(loser);
-  if (first.reason === 'timeout' && !canCheckmate(game.fen, winner)) {
+  if (first.reason === 'no_first_move' && game.bot) {
+    logger.info('bot game aborted: no opening move', { gameId: game.gameId });
+    finishGame(game, abortedResult('no_first_move'), now);
+  } else if (first.reason === 'timeout' && !canCheckmate(game.fen, winner)) {
     finishGame(game, { winner: null, reason: 'timeout' }, now);
   } else {
     finishGame(game, { winner, reason: first.reason }, now);
   }
   return true;
+}
+
+function abortedResult(cause: AbortCause): GameResult {
+  return { winner: null, reason: 'aborted', abortedBecause: cause };
+}
+
+/**
+ * End a bot game without a result (#61): the computer failed twice in a row on the same move
+ * (bot-player.service.ts). The player sees why (result.abortedBecause); the game is saved as
+ * 'aborted' and isn't counted. Does nothing if the game is not an active bot game any more.
+ */
+export function abortBotGame(gameId: string, cause: AbortCause): void {
+  const game = games.get(gameId);
+  if (!game?.bot || game.status !== 'active') return;
+  const now = Date.now();
+  if (endGameIfTimeIsUp(game, now)) {
+    emitGameUpdated(game); // a deadline passed first: that result stands
+    return;
+  }
+  finishGame(game, abortedResult(cause), now);
+  emitGameUpdated(game);
 }
 
 function finishGame(game: Game, result: GameResult, now: number): void {
@@ -739,7 +785,7 @@ function finishGame(game: Game, result: GameResult, now: number): void {
   cancelGameTimer(game.gameId);
   // Into the database, by the save rules (in the background).
   saveFinishedGame(game);
-  // The game stays in memory only for the rematch window.
+  // The game stays in memory only for the rematch window (none for a bot game).
   startRematchWindow(game);
 }
 

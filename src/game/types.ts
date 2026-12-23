@@ -23,8 +23,8 @@ export type GameStatus = 'waiting' | 'active' | 'finished';
  *              tab closed, or the page hidden — another tab or app — during the game)
  * Draw:     stalemate, insufficient_material, threefold_repetition, fifty_move_rule,
  *            draw_agreed, timeout (when the side with time left cannot checkmate)
- * No result: aborted (bot games only: the computer failed, or the player never made the opening
- *            move; not counted. Used from GitHub issue #61; the value exists since #153)
+ * No result: aborted (bot games only, GitHub issue #61: the computer failed twice in a row, or
+ *            the opening move was not played within 60 s; no winner, not counted)
  */
 export type GameEndReason =
   | 'checkmate'
@@ -40,10 +40,18 @@ export type GameEndReason =
   | 'aborted';
 
 export interface GameResult {
-  /** null = a draw (see `reason`). */
+  /** null = a draw (see `reason`), or no result ('aborted'). */
   winner: Color | null;
   reason: GameEndReason;
+  /**
+   * Only with 'aborted' (#61), so the page can say why: the computer had a problem, or the
+   * opening move was not played in time. Live games only: past games keep the reason alone.
+   */
+  abortedBecause?: AbortCause;
 }
+
+/** Why a bot game was aborted (#61). */
+export type AbortCause = 'engine_failure' | 'no_first_move';
 
 /**
  * How long White has for the opening move once both players are in; missing it loses.

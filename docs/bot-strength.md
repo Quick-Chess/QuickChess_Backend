@@ -24,7 +24,7 @@ Stockfish's `UCI_Elo` starts at 1320, so levels 1–3 use `Skill Level` plus a d
 ## Per move
 
 - **Clock budget** (#61): the think time is `min(level or custom think time, time left / 30 + 0.8 × increment)`, never below 50 ms and never above `BOT_MAX_MOVETIME_MS`. A bot short on time plays faster rather than losing on time.
-- **Human pace:** the bot's move is shown no sooner than 400 ms after the player's move. Fast searches wait the difference, counted on the bot's clock, because instant replies feel broken.
+- **Human pace:** the bot's move is shown no sooner than 400 ms after the player's move. Fast searches wait the difference, counted on the bot's clock, because instant replies feel broken. In time trouble the wait is at most time left / 30 (#61), so the pace never makes the bot lose on time.
 
 ## Calibration
 
