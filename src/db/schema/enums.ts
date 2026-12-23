@@ -20,6 +20,7 @@ const END_REASONS = [
   'threefold_repetition',
   'fifty_move_rule',
   'draw_agreed',
+  'aborted', // bot games: no result, not counted (GitHub issues #153, #61)
 ] as const satisfies readonly GameEndReason[];
 
 // Compile-time check the other way round: every GameEndReason is in the list. A new ending

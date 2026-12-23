@@ -184,3 +184,71 @@ describe('one saved game and the stats', () => {
     expect(saved?.game).toMatchObject({ whiteUserId: null, whiteName: 'alice' });
   });
 });
+
+describe('bot games (GitHub issue #60)', () => {
+  const BOT = { id: null, name: 'Stockfish · Level 5' };
+  const botColumns = {
+    botColor: 'black',
+    botLevel: 5,
+    botElo: 1650,
+    botMovetimeMs: 400,
+    engineVersion: 'Stockfish 17',
+  } as const;
+
+  it('saves and reads a bot game: the bot side has no account, the bot details come back', async () => {
+    const game = finishedGame(alice, BOT, {
+      ...botColumns,
+      takebackCount: 2,
+      hintsUsed: 1,
+      hintPlies: [7],
+      assisted: true,
+      endReason: 'aborted',
+      winner: null,
+    });
+    await games.insertFinishedGame(game, moveRows(game.id, 2));
+    const saved = await games.findSavedGameOf(alice.id, game.id);
+    expect(saved?.game).toMatchObject({
+      ...botColumns,
+      blackUserId: null,
+      blackName: 'Stockfish · Level 5',
+      botCharacterId: null,
+      takebackCount: 2,
+      hintsUsed: 1,
+      hintPlies: [7],
+      assisted: true,
+      endReason: 'aborted',
+    });
+    expect(
+      (await games.listSavedGamesOf(alice.id, { result: 'all', limit: 5, offset: 0 })).total,
+    ).toBe(1);
+  });
+
+  it('a game between two people gets the defaults: no bot, no takebacks, no hints', async () => {
+    const game = finishedGame(alice, bob);
+    await games.insertFinishedGame(game, []);
+    expect((await games.findSavedGameOf(alice.id, game.id))?.game).toMatchObject({
+      botColor: null,
+      botLevel: null,
+      botElo: null,
+      botMovetimeMs: null,
+      engineVersion: null,
+      botCharacterId: null,
+      takebackCount: 0,
+      hintsUsed: 0,
+      hintPlies: [],
+      assisted: false,
+    });
+  });
+
+  it('refuses bot details on a game without a bot side (games_bot_columns_check)', async () => {
+    const game = finishedGame(alice, bob, { botLevel: 3 });
+    await expect(games.insertFinishedGame(game, [])).rejects.toThrow();
+    expect(await database.query('select id from games')).toEqual([]);
+  });
+
+  it('refuses an account in the bot’s seat (games_bot_seat_check)', async () => {
+    const game = finishedGame(alice, bob, botColumns); // the bot is Black, but bob is there
+    await expect(games.insertFinishedGame(game, [])).rejects.toThrow();
+    expect(await database.query('select id from games')).toEqual([]);
+  });
+});

@@ -22,6 +22,8 @@ export type GameStatus = 'waiting' | 'active' | 'finished';
  *              tab closed, or the page hidden — another tab or app — during the game)
  * Draw:     stalemate, insufficient_material, threefold_repetition, fifty_move_rule,
  *            draw_agreed, timeout (when the side with time left cannot checkmate)
+ * No result: aborted (bot games only: the computer failed, or the player never made the opening
+ *            move; not counted. Used from GitHub issue #61; the value exists since #153)
  */
 export type GameEndReason =
   | 'checkmate'
@@ -33,7 +35,8 @@ export type GameEndReason =
   | 'insufficient_material'
   | 'threefold_repetition'
   | 'fifty_move_rule'
-  | 'draw_agreed';
+  | 'draw_agreed'
+  | 'aborted';
 
 export interface GameResult {
   /** null = a draw (see `reason`). */

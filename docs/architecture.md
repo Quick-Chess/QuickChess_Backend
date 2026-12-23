@@ -129,6 +129,18 @@ than 7 days is deleted every night, and new migrations are applied to it after a
 
 Games in progress live in memory only.
 
+**Bot games** (columns from #153, used from #60) are saved in `games` too: `bot_color` says which side the computer played,
+its side has no user id and keeps the display name ("Stockfish · Level 5"), and `bot_level`,
+`bot_elo`, `bot_movetime_ms` and `engine_version` record how it played. `takeback_count`,
+`hints_used`, `hint_plies` and `assisted` are for takebacks and hints (#94, #142).
+`bot_character_id` is for the named opponents (#141). Two check constraints keep them honest:
+a game without `bot_color` has no bot details, and the bot's seat never has an account. Games
+saved before the migration read as games between two people.
+
+**A migration whose columns the code reads goes in its own pull request first** (#153): the
+End-to-end check runs against the shared test database, which is migrated only after a merge to
+`main`. Only-adding migrations are safe to ship ahead of the code that uses them.
+
 | Command               | What it does                                                                                                                       |
 | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run db:generate` | after changing `src/db/schema/`: writes a new SQL file in `drizzle/`                                                               |

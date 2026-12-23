@@ -64,6 +64,13 @@
       "when": 1797878038364,
       "tag": "0008_better_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797969012797,
+      "tag": "0009_bot_games",
+      "breakpoints": true
     }
   ]
 }

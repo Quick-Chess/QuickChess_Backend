@@ -140,6 +140,17 @@ function toRow(game: NewGameRow): GameRow {
     blackUserId: game.blackUserId ?? null,
     winner: game.winner ?? null,
     rematchOf: game.rematchOf ?? null,
+    // The column defaults, as Postgres fills them (#60).
+    botColor: game.botColor ?? null,
+    botLevel: game.botLevel ?? null,
+    botElo: game.botElo ?? null,
+    botMovetimeMs: game.botMovetimeMs ?? null,
+    engineVersion: game.engineVersion ?? null,
+    botCharacterId: game.botCharacterId ?? null,
+    takebackCount: game.takebackCount ?? 0,
+    hintsUsed: game.hintsUsed ?? 0,
+    hintPlies: game.hintPlies ?? [],
+    assisted: game.assisted ?? false,
   };
 }
 

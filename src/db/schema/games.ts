@@ -4,11 +4,19 @@
  * Live games run in server memory; a game is written here once, when it ends, with its moves
  * (see moves.ts). An account's win/loss record = its rows by white_user_id / black_user_id,
  * with `winner`. Each side also keeps the username it played under.
+ *
+ * Bot games (GitHub issues #153, #60): `bot_color` is set, the bot's side has no user id, and its name
+ * is the display label ("Stockfish · Level 5"). For games between two people every bot column is
+ * null (a check constraint), so games saved before #60 read as human games.
  */
+import { sql } from 'drizzle-orm';
 import {
+  boolean,
+  check,
   index,
   integer,
   pgTable,
+  smallint,
   text,
   timestamp,
   uuid,
@@ -42,6 +50,22 @@ export const games = pgTable(
     // The game this one was a rematch of (null if none, or if that game wasn't saved).
     rematchOf: text().references((): AnyPgColumn => games.id, { onDelete: 'set null' }),
 
+    // Bot games (#153, used from #60). bot_color null = a game between two people.
+    botColor: colorEnum(),
+    botLevel: smallint(), // 1–8, or null for a custom Elo
+    botElo: smallint(), // the approximate Elo shown; null for full strength
+    botMovetimeMs: integer(), // the think time chosen, before the clock budget
+    engineVersion: text(), // e.g. "Stockfish 17": traces strength changes after an upgrade
+    botCharacterId: text(), // the named opponent (#141); null until characters exist
+    takebackCount: smallint().notNull().default(0), // #94
+    hintsUsed: smallint().notNull().default(0), // #142
+    hintPlies: smallint()
+      .array()
+      .notNull()
+      .default(sql`'{}'::smallint[]`), // the plies hinted
+    // Any takeback or hint: not counted in the player's record (#94, #142).
+    assisted: boolean().notNull().default(false),
+
     createdAt: timestamp({ withTimezone: true }).notNull(), // the link was created
     startedAt: timestamp({ withTimezone: true }).notNull(), // both players were in
     endedAt: timestamp({ withTimezone: true }).notNull(),
@@ -52,6 +76,16 @@ export const games = pgTable(
     index('games_black_user_id_idx').on(table.blackUserId),
     // Insights (#106): games per hour/day and the totals over the last 30 days.
     index('games_started_at_idx').on(table.startedAt),
+    // A human game has no bot details at all.
+    check(
+      'games_bot_columns_check',
+      sql`${table.botColor} is not null or (${table.botLevel} is null and ${table.botElo} is null and ${table.botMovetimeMs} is null and ${table.engineVersion} is null and ${table.botCharacterId} is null)`,
+    ),
+    // The bot's side is never an account.
+    check(
+      'games_bot_seat_check',
+      sql`${table.botColor} is null or (${table.botColor} = 'white' and ${table.whiteUserId} is null) or (${table.botColor} = 'black' and ${table.blackUserId} is null)`,
+    ),
   ],
 );
 

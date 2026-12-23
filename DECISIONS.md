@@ -2102,3 +2102,10 @@ version for the minimum app version (426 / 4426, #100) and Insights.
 - **The clock budget of #61 lives here too** (`thinkBudgetMs`): `min(think time, time left / 30 + 0.8 × increment)`, from 50 ms to `BOT_MAX_MOVETIME_MS`. Every level uses this one formula. A test plays 150 full-budget moves in 10+0 without running out of time.
 - **Human pace:** a reply never shows sooner than 400 ms after the player's move (`humanPaceDelayMs`). The wait counts on the bot's clock.
 - **Validation** throws `EngineRequestError`, naming the field and its range.
+
+## Step 76 — The bot-game columns ship before the bot code (GitHub issue #153, for #60)
+
+- **Expand first.** Migration `0009_bot_games` goes in its own pull request, ahead of #60's code. The End-to-end check runs against the shared test database, which `test-db-migrate.yml` migrates only after a merge to `main`. A pull request whose code reads new columns (Drizzle's `select()` lists every column in the schema) therefore can't pass E2E together with its migration.
+- **Safe to ship alone:** it only adds nullable or defaulted columns, two check constraints that existing rows satisfy (`bot_color` null), and the enum value `aborted`, which nothing produces until #61. Today's code never reads or writes the new columns.
+- **All of the bot epic's columns at once:** #60's, plus #141's `bot_character_id` and #142's `hints_used`, `hint_plies` and `assisted`, as the epic decided. Later bot issues then need no migration.
+- **Rule for later:** a migration whose columns the code reads ships in its own pull request first (`docs/architecture.md`).
