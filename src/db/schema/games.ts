@@ -47,7 +47,8 @@ export const games = pgTable(
     finalFen: text().notNull(), // the final position
     moveCount: integer().notNull(), // for the past-games list, without reading the moves
 
-    // The game this one was a rematch of (null if none, or if that game wasn't saved).
+    // The game this one was a rematch of (null if none, or if that game wasn't saved). Only games
+    // from before GitHub issue #177 have one: rematch was removed, new games leave it empty.
     rematchOf: text().references((): AnyPgColumn => games.id, { onDelete: 'set null' }),
 
     // Bot games (#153, used from #60). bot_color null = a game between two people.

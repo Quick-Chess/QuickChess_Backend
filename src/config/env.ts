@@ -50,8 +50,8 @@ const envSchema = z.object({
   // The port the HTTP server listens on (on all of the machine's addresses).
   PORT: z.coerce.number().int().min(1).max(65535),
 
-  // How many games the server holds at once: waiting, being played, or finished and still in
-  // their rematch window. At the limit, creating a game is refused (503 TOO_MANY_LIVE_GAMES).
+  // How many games the server holds at once: waiting or being played (a finished game leaves
+  // memory at once, #177). At the limit, creating a game is refused (503 TOO_MANY_LIVE_GAMES).
   MAX_LIVE_GAMES: z.coerce.number().int().min(1),
 
   // WebSocket limits (GitHub issue #1), per connection: each message spends one of

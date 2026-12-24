@@ -17,11 +17,6 @@
  *   { type: 'offer_draw' }           offer a draw (open until answered or the next move)
  *   { type: 'accept_draw' }          accept the opponent's draw offer
  *   { type: 'decline_draw' }         decline the opponent's draw offer
- *   { type: 'offer_rematch' }        after the end: offer another game to the same opponent
- *   { type: 'accept_rematch' }       accept it: a new game starts (colors swapped);
- *                                    game.rematch.nextGameId tells both browsers its id, and
- *                                    they connect again to /ws/games/<nextGameId>
- *   { type: 'decline_rematch' }      decline it
  *   { type: 'takeback' }             bot games only (#94): on your turn, take back the bot's last
  *                                    move and yours before it; while the bot thinks, take back
  *                                    your last move. Clocks aren't restored.
@@ -46,14 +41,15 @@
  *
  * A connection that can't be used closes with a code from CLOSE_CODES instead of an 'error'
  * message: a bad session, a game that doesn't exist, a seat that isn't yours. When the game leaves
- * server memory (rematch window over, rematch started, cancelled, removed) the connection is
- * closed with GAME_ENDED, after the last 'game_state'.
+ * server memory (it ended, or a waiting game was cancelled or removed) the connection is closed
+ * with GAME_ENDED, after the last 'game_state' (GitHub issue #177: a finished game is read only
+ * from the database, so a new connection to it gets GAME_NOT_FOUND).
  *
  * The session is checked when the connection opens (GitHub issues #2, #131). While its game is
  * waiting or in play only a sign-out closes it: "Log out" on that device, or a sign-in on another
  * device (one device per account), at once, with TOKEN_EXPIRED and the reason "Signed out" or
- * "Signed in on another device". A session that runs out during the game is read again when the
- * game ends ("Session expired").
+ * "Signed in on another device". A session that runs out during the game doesn't close the
+ * connection: it closes with GAME_ENDED when the game ends.
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
@@ -76,9 +72,6 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('offer_draw') }),
   z.object({ type: z.literal('accept_draw') }),
   z.object({ type: z.literal('decline_draw') }),
-  z.object({ type: z.literal('offer_rematch') }),
-  z.object({ type: z.literal('accept_rematch') }),
-  z.object({ type: z.literal('decline_rematch') }),
   z.object({ type: z.literal('takeback') }),
   z.object({ type: z.literal('request_hint') }),
 ]);
@@ -105,16 +98,19 @@ export const CLOSE_CODES = {
    */
   SERVER_ERROR: 1011,
   /**
-   * The game left server memory: rematch window over, rematch started (connect to
-   * game.rematch.nextGameId), cancelled, or removed. Sent after the last 'game_state'.
-   * Don't reconnect to this game.
+   * The game left server memory: it ended (GitHub issue #177), or a waiting game was cancelled
+   * or removed. Sent after the last 'game_state'. Don't reconnect to this game: a finished one
+   * is in past games.
    */
   GAME_ENDED: 4000,
   /** No session cookie, or its session is unknown, expired or ended: sign in again. */
   AUTH_FAILED: 4401,
   /** The game exists, but you are not one of its players. Don't reconnect. */
   NOT_A_PLAYER: 4403,
-  /** No such game in server memory (never existed, or already removed). Don't reconnect. */
+  /**
+   * No such game in server memory (never existed, finished, or removed). Don't reconnect. A
+   * finished game is read from the database (past games), not looked up here.
+   */
   GAME_NOT_FOUND: 4404,
   /**
    * The session this connection was opened with ended while connected (GitHub issues #2, #131):

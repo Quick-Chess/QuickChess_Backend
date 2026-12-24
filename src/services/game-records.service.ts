@@ -2,9 +2,9 @@
  * Saving finished games to the database: the game row + every move (with the clock after
  * each move).
  *
- * Called once, when a game finishes. The game stays in memory for the rematch window, so
- * saving runs in the background: the players never wait for the database, and a failed save
- * is logged and does not affect the game. Shutdown waits for saves still running.
+ * Called once, when a game finishes; the game leaves server memory at the same time (GitHub
+ * issue #177). Saving runs in the background: the players never wait for the database, and a
+ * failed save is logged and does not affect the game. Shutdown waits for saves still running.
  *
  * Also the reading side: an account's past games (the list and one game for the replay) and
  * its win/loss record.
@@ -92,7 +92,7 @@ export function saveFinishedGame(game: Game): void {
     blackMsLeft: game.clock.blackMs,
     finalFen: game.fen,
     moveCount: game.moves.length,
-    rematchOf: game.rematchOf,
+    // rematch_of stays empty: there is no rematch since GitHub issue #177 (old games keep theirs).
     botColor: bot?.color ?? null,
     botLevel: bot?.strength.level ?? null,
     botElo: bot?.strength.elo ?? null,

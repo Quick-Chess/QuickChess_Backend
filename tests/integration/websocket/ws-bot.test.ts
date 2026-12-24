@@ -2,7 +2,7 @@
  * A bot game over a real WebSocket (GitHub issue #60): the player connects, plays, and receives
  * the bot's moves as ordinary game_state messages, until the bot mates them (the scenario of the
  * end-to-end test in QuickChess_E2E#14, with BOT_FAKE_LINE's script). And the bot-game rules
- * (#61) as a browser sees them: a draw answer as a normal game_state, no rematch messages. And
+ * (#61) as a browser sees them: a draw answer as a normal game_state. And
  * hints (#142): request_hint → the new count in game_state, then 'hint' to that connection only.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
@@ -157,7 +157,7 @@ describe('a bot game over the WebSocket', () => {
       moves: [{ san: 'f3' }, { san: 'e5' }, { san: 'g4' }, { san: 'Qh4#' }],
     });
 
-    // No rematch with the bot: the finished game closes right after its final state.
+    // Like every game (GitHub issue #177): the connection closes right after the final state.
     expect(await client.closed).toBe(CLOSE_CODES.GAME_ENDED);
     // Nothing sent to the browser carries the bot's id or engine output.
     const everything = JSON.stringify(client.received);
@@ -175,7 +175,7 @@ describe('a bot game over the WebSocket', () => {
     });
   });
 
-  it('a draw offer gets its answer as a normal game_state; rematch messages are refused (#61)', async () => {
+  it('a draw offer gets its answer as a normal game_state (#61)', async () => {
     const alice = await createTestPlayer();
     const strength = resolveBotStrength(
       { level: 1 },
@@ -200,11 +200,6 @@ describe('a bot game over the WebSocket', () => {
         (m.game as { drawOffer: unknown }).drawOffer === null,
     );
     expect(answered.game).toMatchObject({ status: 'active' });
-
-    client.send({ type: 'offer_rematch' });
-    expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
-      code: 'NOT_ALLOWED_IN_BOT_GAME',
-    });
   });
 
   it('a takeback over the WebSocket, then the game goes on to the end; the saved game has the final line (#94)', async () => {

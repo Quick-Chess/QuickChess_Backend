@@ -4,30 +4,22 @@ import { Chess } from 'chess.js';
 import {
   WAITING_GAME_TTL_MS,
   acceptDraw,
-  acceptRematch,
   cancelWaitingGame,
   clearGames,
-  closeFinishedGame,
   createGame,
   declineDraw,
-  declineRematch,
   getGame,
   joinGame,
   listCurrentGamesOf,
   makeMove,
   offerDraw,
-  offerRematch,
   removeStaleWaitingGames,
   resign,
   syncPresence,
   getGameView,
 } from '../../../src/services/games.service.js';
 import { onGameRemoved, onGameUpdated } from '../../../src/services/game-events.js';
-import {
-  CREATOR_AWAY_TIMEOUT_MS,
-  REMATCH_WINDOW_MS,
-  type Player,
-} from '../../../src/game/types.js';
+import { CREATOR_AWAY_TIMEOUT_MS, type Player } from '../../../src/game/types.js';
 
 /** A new player (the games service only needs an id and a name). */
 const newPlayer = (): Player => {
@@ -317,13 +309,14 @@ describe('clocks', () => {
 
   it('running out of time â†’ the opponent wins on time, and both players are told', () => {
     const { gameId, bob } = gameWithLowWhiteClock();
+    const live = getGame(gameId); // read now: a finished game leaves memory (#177)
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.status));
 
     jest.advanceTimersByTime(LOW_WHITE_MS);
     stop();
 
-    const game = getGameView(getGame(gameId));
+    const game = getGameView(live);
     expect(game).toMatchObject({
       status: 'finished',
       result: { winner: 'black', reason: 'timeout' },
@@ -332,9 +325,9 @@ describe('clocks', () => {
     expect(game.endedAt).toBeInstanceOf(Date);
     expect(updates).toEqual(['finished']);
 
-    // No more moves.
+    // No more moves: the game has left memory (#177).
     expect(() => makeMove(gameId, bob.playerId, { from: 'g8', to: 'e7' })).toThrow(
-      expect.objectContaining({ code: 'GAME_OVER', statusCode: 409 }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
   });
 
@@ -349,6 +342,7 @@ describe('clocks', () => {
 
   it('a move that arrives after time ran out (before the timer ran) is refused: GAME_OVER', () => {
     const { gameId, alice } = gameWithLowWhiteClock();
+    const game = getGame(gameId);
 
     // Move the clock past the flag without running timers, as if the timer were late.
     jest.setSystemTime(Date.now() + LOW_WHITE_MS + 500);
@@ -356,7 +350,7 @@ describe('clocks', () => {
     expect(() => makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' })).toThrow(
       expect.objectContaining({ code: 'GAME_OVER' }),
     );
-    expect(getGame(gameId).result).toEqual({ winner: 'black', reason: 'timeout' });
+    expect(game.result).toEqual({ winner: 'black', reason: 'timeout' });
   });
 
   it("moving in time cancels the old flag timer (the mover doesn't lose later)", () => {
@@ -382,10 +376,11 @@ function play(gameId: string, alice: Player, bob: Player, list: string[]): void 
 describe('game endings by moves', () => {
   it('checkmate finishes the game: the mover wins, clocks stop, deadline cleared', () => {
     const { gameId, alice, bob } = activeGame();
+    const live = getGame(gameId);
 
     play(gameId, alice, bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4']);
 
-    const game = getGameView(getGame(gameId));
+    const game = getGameView(live);
     expect(game).toMatchObject({
       status: 'finished',
       result: { winner: 'black', reason: 'checkmate' },
@@ -398,21 +393,22 @@ describe('game endings by moves', () => {
 
   it('threefold repetition finishes the game as a draw', () => {
     const { gameId, alice, bob } = activeGame();
+    const game = getGame(gameId);
 
     play(gameId, alice, bob, ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8']);
 
-    expect(getGame(gameId)).toMatchObject({
+    expect(game).toMatchObject({
       status: 'finished',
       result: { winner: null, reason: 'threefold_repetition' },
     });
   });
 
-  it('a finished game refuses further moves with GAME_OVER', () => {
+  it('a finished game refuses further moves with GAME_NOT_FOUND: it has left memory (#177)', () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4']);
 
     expect(() => makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
-      expect.objectContaining({ code: 'GAME_OVER', statusCode: 409 }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
   });
 });
@@ -424,10 +420,10 @@ describe('resign', () => {
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.status));
 
-    resign(gameId, bob.playerId);
+    const game = resign(gameId, bob.playerId);
     stop();
 
-    expect(getGame(gameId)).toMatchObject({
+    expect(game).toMatchObject({
       status: 'finished',
       result: { winner: 'white', reason: 'resignation' },
     });
@@ -437,9 +433,10 @@ describe('resign', () => {
   it("works on the opponent's turn and before any move", () => {
     const { gameId, alice } = activeGame();
 
-    resign(gameId, alice.playerId);
-
-    expect(getGame(gameId).result).toEqual({ winner: 'black', reason: 'resignation' });
+    expect(resign(gameId, alice.playerId).result).toEqual({
+      winner: 'black',
+      reason: 'resignation',
+    });
   });
 
   it('refused when not a player, before the game starts, or after it ended', () => {
@@ -455,8 +452,9 @@ describe('resign', () => {
     );
 
     resign(gameId, alice.playerId);
+    // After the end the game has left memory (#177).
     expect(() => resign(gameId, bob.playerId)).toThrow(
-      expect.objectContaining({ code: 'GAME_OVER' }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
   });
 });
@@ -597,13 +595,14 @@ describe("White's opening move (60 seconds)", () => {
 
   it('White not moving in 60 s â†’ White loses, players told', () => {
     const { gameId } = activeGame();
+    const live = getGame(gameId);
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.result?.reason ?? ''));
 
     jest.advanceTimersByTime(60_000);
     stop();
 
-    expect(getGameView(getGame(gameId))).toMatchObject({
+    expect(getGameView(live)).toMatchObject({
       status: 'finished',
       result: { winner: 'black', reason: 'no_first_move' },
       firstMoveMsLeft: null,
@@ -633,130 +632,29 @@ describe("White's opening move (60 seconds)", () => {
 
   it('an action arriving after the deadline (before the timer ran) is refused: GAME_OVER', () => {
     const { gameId, alice } = activeGame();
+    const game = getGame(gameId);
 
     jest.setSystemTime(Date.now() + 60_500); // time passes, the timer has not run yet
 
     expect(() => makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
       expect.objectContaining({ code: 'GAME_OVER' }),
     );
-    expect(getGame(gameId).result).toEqual({ winner: 'black', reason: 'no_first_move' });
+    expect(game.result).toEqual({ winner: 'black', reason: 'no_first_move' });
   });
 
-  it('a game that ended early leaves only the rematch window timer behind', () => {
+  it('a game that ended early leaves no deadline timer behind (only the removal on the next tick)', () => {
     const { gameId, alice } = activeGame();
 
-    resign(gameId, alice.playerId);
+    const game = resign(gameId, alice.playerId);
 
-    expect(jest.getTimerCount()).toBe(1);
-    expect(getGame(gameId).result?.reason).toBe('resignation');
+    expect(game.result?.reason).toBe('resignation');
+    expect(jest.getTimerCount()).toBe(1); // the game-removed event (see "a finished game leaves memory")
+    jest.advanceTimersByTime(1);
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 
-describe('rematch', () => {
-  /** A finished game: alice (White) resigned. */
-  function finishedGame() {
-    const g = activeGame();
-    resign(g.gameId, g.alice.playerId);
-    return g;
-  }
-
-  it('offer â†’ accept: a new active game, same players, colors swapped', () => {
-    const { gameId, alice, bob } = finishedGame();
-
-    expect(offerRematch(gameId, alice.playerId).rematch.offeredBy).toBe('white');
-    const old = acceptRematch(gameId, bob.playerId);
-
-    const nextGameId = old.rematch.nextGameId!;
-    expect(nextGameId).toEqual(expect.any(String));
-    expect(old.rematch.offeredBy).toBeNull();
-    expect(old.status).toBe('finished');
-    // Players as browsers see them: the name, no id.
-    expect(getGameView(getGame(nextGameId))).toMatchObject({
-      status: 'active',
-      moves: [],
-      firstMoveMsLeft: expect.any(Number),
-    });
-    expect(getGameView(getGame(nextGameId)).white).toEqual({ name: bob.name });
-    expect(getGameView(getGame(nextGameId)).black).toEqual({ name: alice.name });
-    expect(getGame(nextGameId).white?.playerId).toBe(bob.playerId);
-  });
-
-  it("the rematch starts on a fresh board, not the finished game's", () => {
-    const { gameId, alice, bob } = activeGame();
-    play(gameId, alice, bob, ['e2e4', 'e7e5']);
-    resign(gameId, alice.playerId);
-    offerRematch(gameId, alice.playerId);
-    const { nextGameId } = acceptRematch(gameId, bob.playerId).rematch;
-
-    // Bob is White now; e2-e4 is legal only from the starting position.
-    const game = makeMove(nextGameId!, bob.playerId, { from: 'e2', to: 'e4' });
-
-    expect(game.moves.map((m) => m.san)).toEqual(['e4']);
-  });
-
-  it('both offering = accepting', () => {
-    const { gameId, alice, bob } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-
-    expect(offerRematch(gameId, bob.playerId).rematch.nextGameId).toEqual(expect.any(String));
-  });
-
-  it('once started, the finished game is gone: offering or accepting again → GAME_NOT_FOUND (no second game)', () => {
-    const { gameId, alice, bob } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-    const { rematch } = acceptRematch(gameId, bob.playerId);
-
-    expect(rematch).toMatchObject({ nextGameId: expect.any(String), closed: true });
-    expect(() => getGame(gameId)).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
-    expect(() => offerRematch(gameId, alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
-    );
-    expect(() => acceptRematch(gameId, alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
-    );
-    expect(listCurrentGamesOf(alice.playerId)).toHaveLength(1); // only the new game
-  });
-
-  it('decline â†’ declinedBy is set; a new offer clears it', () => {
-    const { gameId, alice, bob } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-
-    expect(declineRematch(gameId, bob.playerId).rematch).toEqual({
-      offeredBy: null,
-      declinedBy: 'black',
-      nextGameId: null,
-      closed: false,
-    });
-    expect(offerRematch(gameId, alice.playerId).rematch).toMatchObject({
-      offeredBy: 'white',
-      declinedBy: null,
-    });
-  });
-
-  it('errors: offering twice, nothing to answer, game not over, not a player', () => {
-    const { gameId, alice } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-    expect(() => offerRematch(gameId, alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'REMATCH_ALREADY_OFFERED', statusCode: 409 }),
-    );
-    expect(() => acceptRematch(gameId, alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'NO_REMATCH_OFFER' }),
-    );
-    expect(() => declineRematch(gameId, alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'NO_REMATCH_OFFER' }),
-    );
-    expect(() => offerRematch(gameId, newPlayer().playerId)).toThrow(
-      expect.objectContaining({ code: 'NOT_A_PLAYER' }),
-    );
-
-    const active = activeGame();
-    expect(() => offerRematch(active.gameId, active.alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FINISHED' }),
-    );
-  });
-});
-
-describe('rematch window (1 minute in memory after the game ends)', () => {
+describe('a finished game leaves memory at once (GitHub issue #177)', () => {
   beforeEach(() => {
     jest.useFakeTimers();
   });
@@ -764,89 +662,81 @@ describe('rematch window (1 minute in memory after the game ends)', () => {
     jest.useRealTimers();
   });
 
-  /** A finished game: alice (White) resigned. */
-  function finishedGame() {
+  /** Ends the game one way; returns what the call returned (the finished game). */
+  const endings: [string, (g: ReturnType<typeof activeGame>) => void][] = [
+    ['resignation', (g) => resign(g.gameId, g.alice.playerId)],
+    ['checkmate', (g) => play(g.gameId, g.alice, g.bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4'])],
+    [
+      'draw agreed',
+      (g) => {
+        play(g.gameId, g.alice, g.bob, ['e2e4', 'e7e5', 'g1f3', 'b8c6']);
+        offerDraw(g.gameId, g.alice.playerId);
+        acceptDraw(g.gameId, g.bob.playerId);
+      },
+    ],
+    [
+      'timeout',
+      (g) => {
+        play(g.gameId, g.alice, g.bob, ['e2e4']);
+        jest.advanceTimersByTime(10 * 60 * 1000); // black's clock runs out
+      },
+    ],
+    [
+      'a player away for a minute',
+      (g) => {
+        play(g.gameId, g.alice, g.bob, ['e2e4']);
+        syncPresence(getGame(g.gameId), { white: true, black: false });
+        jest.advanceTimersByTime(60_000);
+      },
+    ],
+  ];
+
+  it.each(endings)(
+    '%s: the final update (the result), then out of memory, then game-removed',
+    (_, end) => {
+      const g = activeGame();
+      const events: string[] = [];
+      const stopUpdates = onGameUpdated((game) => {
+        if (game.status === 'finished') events.push(`result, in memory: ${hasGame(game.gameId)}`);
+      });
+      const stopRemovals = onGameRemoved((id) => events.push(`removed ${id === g.gameId}`));
+
+      end(g);
+      expect(() => getGame(g.gameId)).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
+
+      jest.advanceTimersByTime(1); // the removal comes on the next tick (a 0 ms timer: about 1 ms)
+      stopUpdates();
+      stopRemovals();
+      expect(events).toEqual(['result, in memory: false', 'removed true']);
+      expect(jest.getTimerCount()).toBe(0); // nothing left behind
+    },
+  );
+
+  it('a finished game is not listed, counted or joinable: the slot is free at once', () => {
     const g = activeGame();
     resign(g.gameId, g.alice.playerId);
-    return g;
-  }
 
-  it('the game stays until the window ends, then is removed; the players get rematch.closed', () => {
-    const { gameId } = finishedGame();
-    const updates: { closed: boolean; inMemory: boolean }[] = [];
-    const stop = onGameUpdated((game) =>
-      updates.push({ closed: game.rematch.closed, inMemory: hasGame(game.gameId) }),
+    expect(listCurrentGamesOf(g.alice.playerId)).toEqual([]);
+    expect(() => joinGame(g.gameId, g.bob)).toThrow(
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
+    expect(() => resign(g.gameId, g.bob.playerId)).toThrow(
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
+    );
+  });
 
-    jest.advanceTimersByTime(REMATCH_WINDOW_MS - 1);
-    expect(getGame(gameId).rematch.closed).toBe(false);
+  it('clearGames cancels a pending game-removed event', () => {
+    const g = activeGame();
+    resign(g.gameId, g.alice.playerId);
+    const removed: string[] = [];
+    const stop = onGameRemoved((id) => removed.push(id));
 
+    clearGames();
     jest.advanceTimersByTime(1);
     stop();
 
-    expect(() => getGame(gameId)).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
-    expect(updates).toEqual([{ closed: true, inMemory: false }]);
-  });
-
-  it('an open rematch offer is dropped when the window closes', () => {
-    const { gameId, alice } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-    let last: { offeredBy: unknown; closed: boolean } | undefined;
-    const stop = onGameUpdated((game) => (last = { ...game.rematch }));
-
-    jest.advanceTimersByTime(REMATCH_WINDOW_MS);
-    stop();
-
-    expect(last).toMatchObject({ offeredBy: null, closed: true });
-  });
-
-  it('closeFinishedGame (a player left) ends the window early and cancels its timer', () => {
-    const { gameId, alice } = finishedGame();
-    const sent: boolean[] = [];
-    const stop = onGameUpdated((game) => sent.push(game.rematch.closed));
-
-    closeFinishedGame(gameId);
-    stop();
-
-    expect(sent).toEqual([true]);
-    expect(() => offerRematch(gameId, alice.playerId)).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
-    );
     expect(jest.getTimerCount()).toBe(0);
-    jest.advanceTimersByTime(REMATCH_WINDOW_MS); // the old timer must not fire again
-  });
-
-  it('closeFinishedGame ignores games that are not finished, or already gone', () => {
-    const { gameId } = activeGame();
-    const sent: unknown[] = [];
-    const stop = onGameUpdated((game) => sent.push(game));
-
-    closeFinishedGame(gameId);
-    closeFinishedGame('ABCDEFGH');
-    stop();
-
-    expect(getGame(gameId).status).toBe('active');
-    expect(sent).toEqual([]);
-  });
-
-  it('a rematch started inside the window is a normal game; only the old one is removed', () => {
-    const { gameId, alice, bob } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-    const nextGameId = acceptRematch(gameId, bob.playerId).rematch.nextGameId!;
-    makeMove(nextGameId, bob.playerId, { from: 'e2', to: 'e4' }); // bob is White now
-
-    jest.advanceTimersByTime(REMATCH_WINDOW_MS);
-
-    expect(() => getGame(gameId)).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
-    expect(getGame(nextGameId).status).toBe('active');
-  });
-
-  it('clearGames cancels the window timers too', () => {
-    finishedGame();
-
-    clearGames();
-
-    expect(jest.getTimerCount()).toBe(0);
+    expect(removed).toEqual([]);
   });
 });
 
@@ -870,14 +760,14 @@ describe('a connected player who stops moving', () => {
 
   it('is not ended early: only their clock running out ends the game (on time)', () => {
     const { gameId, alice } = activeGame();
-    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    const game = makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
 
     const TEN_MIN = 600_000;
     jest.advanceTimersByTime(TEN_MIN - 1); // Black thinks almost all of their 10 minutes
-    expect(getGame(gameId).status).toBe('active');
+    expect(game.status).toBe('active');
 
     jest.advanceTimersByTime(1);
-    expect(getGame(gameId).result).toEqual({ winner: 'white', reason: 'timeout' });
+    expect(game.result).toEqual({ winner: 'white', reason: 'timeout' });
   });
 });
 
@@ -999,10 +889,11 @@ describe('listCurrentGamesOf', () => {
 
   it('a game whose deadline passed is finished first, so it is left out', () => {
     const { gameId, alice } = activeGame();
+    const game = getGame(gameId);
     jest.setSystemTime(Date.now() + 60_500); // White missed the opening move; no timer ran
 
     expect(listCurrentGamesOf(alice.playerId)).toEqual([]);
-    expect(getGame(gameId).result).toEqual({ winner: 'black', reason: 'no_first_move' });
+    expect(game.result).toEqual({ winner: 'black', reason: 'no_first_move' });
   });
 });
 
@@ -1085,16 +976,6 @@ describe('a waiting game whose creator is away (1 minute, then removed)', () => 
 
     expect(getGame(gameId).status).toBe('active');
   });
-
-  it('a rematch starts active, with no creator-away minute', () => {
-    const { gameId, alice } = activeGame();
-    resign(gameId, alice.playerId);
-    offerRematch(gameId, alice.playerId);
-    const old = acceptRematch(gameId, getGame(gameId).black!.playerId);
-    const rematch = getGame(old.rematch.nextGameId!);
-
-    expect(rematch).toMatchObject({ status: 'active', creatorAwayDeadline: null });
-  });
 });
 
 describe('cancelWaitingGame', () => {
@@ -1136,15 +1017,6 @@ describe('cancelWaitingGame', () => {
 });
 
 describe('removeStaleWaitingGames', () => {
-  it('finished games are not its job (the rematch window removes them)', () => {
-    const { gameId, alice } = activeGame();
-    resign(gameId, alice.playerId);
-
-    removeStaleWaitingGames(Date.now() + 365 * 24 * 60 * 60 * 1000);
-
-    expect(getGame(gameId).status).toBe('finished');
-  });
-
   it('removes games nobody joined in time, keeps the rest', () => {
     const alice = newPlayer();
     const bob = newPlayer();
@@ -1178,7 +1050,7 @@ describe('the game-removed event', () => {
     jest.useFakeTimers();
     events = [];
     const stopUpdates = onGameUpdated((game) =>
-      events.push(`updated ${game.gameId}${game.rematch.closed ? ' closed' : ''}`),
+      events.push(`updated ${game.gameId} ${game.status}`),
     );
     const stopRemovals = onGameRemoved((gameId) => events.push(`removed ${gameId}`));
     stopListening = () => {
@@ -1190,14 +1062,6 @@ describe('the game-removed event', () => {
     stopListening();
     jest.useRealTimers();
   });
-
-  /** A finished game: alice (White) resigned. Events before this point are dropped. */
-  function finishedGame() {
-    const g = activeGame();
-    resign(g.gameId, g.alice.playerId);
-    events = [];
-    return g;
-  }
 
   it('a cancelled waiting game', () => {
     const alice = newPlayer();
@@ -1228,41 +1092,21 @@ describe('the game-removed event', () => {
     expect(getGame(activeId).status).toBe('active');
   });
 
-  it('the rematch window ending: after the last update', () => {
-    const { gameId } = finishedGame();
-
-    jest.advanceTimersByTime(REMATCH_WINDOW_MS);
-
-    expect(events).toEqual([`updated ${gameId} closed`, `removed ${gameId}`]);
-  });
-
-  it('a player leaving the finished game (closeFinishedGame): after the last update', () => {
-    const { gameId } = finishedGame();
-
-    closeFinishedGame(gameId);
-
-    expect(events).toEqual([`updated ${gameId} closed`, `removed ${gameId}`]);
-  });
-
-  it('a rematch: the old game is removed after the update with nextGameId; the new one stays', () => {
-    const { gameId, alice, bob } = finishedGame();
-    offerRematch(gameId, alice.playerId);
-    events = [];
-    let nextGameIdInUpdate: string | null = null;
-    const stop = onGameUpdated((game) => (nextGameIdInUpdate = game.rematch.nextGameId));
-
-    const nextGameId = acceptRematch(gameId, bob.playerId).rematch.nextGameId!;
-    stop();
-
-    expect(nextGameIdInUpdate).toBe(nextGameId);
-    expect(events).toEqual([`updated ${gameId} closed`, `removed ${gameId}`]);
-    expect(getGame(nextGameId).status).toBe('active');
-  });
-
-  it('not for games that stay in memory: joined, finished, or closeFinishedGame on an active one', () => {
+  it('a game that ends: after its last update (the result), on the next tick (#177)', () => {
     const { gameId, alice } = activeGame();
-    closeFinishedGame(gameId);
-    resign(gameId, alice.playerId); // finished: in memory for the rematch window
+    events = [];
+
+    resign(gameId, alice.playerId);
+    expect(events).toEqual([`updated ${gameId} finished`]);
+
+    jest.advanceTimersByTime(1);
+    expect(events).toEqual([`updated ${gameId} finished`, `removed ${gameId}`]);
+  });
+
+  it('not for games that stay in memory: joined, or being played', () => {
+    const { gameId, alice, bob } = activeGame();
+    play(gameId, alice, bob, ['e2e4']);
+    jest.advanceTimersByTime(1);
 
     expect(events.filter((event) => event.startsWith('removed'))).toEqual([]);
   });

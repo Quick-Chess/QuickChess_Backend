@@ -45,10 +45,11 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   result), `bot`, `takebacks`, `assisted` (takebacks or hints were used: show a badge) and
   `hintsUsed` (#142). `/me/past-games/:id` also has `hintPlies`: the plies (moves played before
   it) at which each hint was shown, for the replay.
-- **Finished games leave memory after the rematch window**: 1 minute, or as soon as either
-  player has no connection to the game, or a rematch starts, whichever comes first. The players get a last
-  `game_state` with `rematch.closed: true`. After that the game id gives `404 GAME_NOT_FOUND`
-  on `/games/:id`; saved games are in `/me/past-games`.
+- **A finished game leaves memory the moment it ends** (GitHub issue #177): the players get its
+  last `game_state` (the result), then their connections close with `4000`. From then on the
+  game id gives `404 GAME_NOT_FOUND` on `/games/:id` and on join; the game is read only from
+  the database, at `/me/past-games/:id`. There is no rematch (a past game saved before #177 may
+  still have `rematchOf`).
 
 **better-auth: `/api/auth/*` (GitHub issue #130, epic #138)**
 
@@ -123,10 +124,10 @@ The website and the **Android app** use the cookies below (see
 - `POST /games` body: `{ "color": "white" | "black" | "random" }` (optional; default `random`,
   decided by the server at creation). The creator takes that seat; the other stays empty.
 - **Live game limit:** the server holds at most `MAX_LIVE_GAMES` games at once (from `.env`):
-  waiting, being played, and finished ones still in their rematch window, which keeps the slot
-  for a rematch. At the limit, `POST /games` answers `503 TOO_MANY_LIVE_GAMES` ("Too many live
-  games are being played. Wait for some time to start a new game."). Joining a waiting game and
-  accepting a rematch still work. A slot is free again once a game leaves memory.
+  waiting and being played (a finished game leaves memory at once, #177). At the limit,
+  `POST /games` answers `503 TOO_MANY_LIVE_GAMES` ("Too many live games are being played. Wait
+  for some time to start a new game."). Joining a waiting game still works. A slot is free again
+  once a game leaves memory.
 - A **game** looks like this:
   ```json
   {
@@ -141,8 +142,6 @@ The website and the **Android app** use the cookies below (see
     "clock": { "whiteMs": 600000, "blackMs": 600000, "running": null },
     "drawOffer": null,
     "result": null,
-    "rematch": { "offeredBy": null, "declinedBy": null, "nextGameId": null, "closed": false },
-    "rematchOf": null,
     "bot": null,
     "takebacks": 0,
     "hintsUsed": 0,
@@ -178,7 +177,7 @@ The website and the **Android app** use the cookies below (see
 ## Games against the computer
 
 GitHub issue #62. Bot games are on when `BOT_GAMES_ENABLED=true` and the engine runs (Stockfish
-installed, #63). The rules of play (the bot's clock, draw answers, aborted games, no rematch) are
+installed, #63). The rules of play (the bot's clock, draw answers, aborted games) are
 in [websocket.md](websocket.md#bot-games).
 
 **`GET /bots`** (public, `Cache-Control: public, max-age=300`; `max-age=30` while unavailable)
@@ -262,11 +261,12 @@ max-age=10`):
     (`website` / `home-screen` / `android`), `inGames`, `accounts` (`total`, `new24h`,
     `new7d`, `new30d`), `active` (played a saved game: `last24h`, `last7d`, `last30d`),
     `returning7d` (active in the last 7 days and played before);
-  - `games`: `live`, `waiting`, `inRematchWindow`, `maxLiveGames`,
+  - `games`: `live`, `waiting`, `maxLiveGames`,
     `startedSinceServerStart`, `finishedSinceServerStart`, `started` (24 h / 7 d / 30 d),
     `results30d` (`white` / `black` / `draw`), `endReasons30d` (by `GameEndReason`),
     `length30d` (`averageMoves`, `medianMoves` in half-moves, `averageMinutes`,
-    `medianMinutes`, over games with a move; `null` without), `rematchRate30d` (0–1 or `null`);
+    `medianMinutes`, over games with a move; `null` without), `rematchRate30d` (0–1 or `null`;
+    only games saved before #177 can be rematches, so it falls to 0);
   - `server`: `version`, `commit` (`GIT_COMMIT`, or `null`), `nodeVersion`, `startedAt`,
     `uptimeSeconds`, `memory` (`rssMb`, `heapUsedMb`, `heapTotalMb`), `eventLoopDelayMs`
     (`p50`, `p99`, `max`, last minute), `database` (`status` `up`/`down`, `queryMs`),

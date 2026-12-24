@@ -40,37 +40,36 @@ real message is **never** sent to the client; it is logged with its stack trace.
 
 ## Codes used so far
 
-| Status | Code                      | When                                                                                                                                                                               |
-| ------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR`        | Input failed a zod schema                                                                                                                                                          |
-| 400    | `INVALID_JSON`            | Body is not valid JSON                                                                                                                                                             |
-| 400    | `MALFORMED_URL`           | URL has broken encoding (e.g. `%E0`)                                                                                                                                               |
-| 401    | `MISSING_TOKEN`           | No session, or it expired or ended: sign in again (#131)                                                                                                                           |
-| 401    | `SIGNED_IN_ELSEWHERE`     | The session was ended by a sign-in on another device (one device per account)                                                                                                      |
-| 401    | `INVALID_CREDENTIALS`     | `/auth/login`: wrong username/email or password                                                                                                                                    |
-| 401    | `ADMIN_LOGIN_REQUIRED`    | `/admin/*` without a session (#133)                                                                                                                                                |
-| 403    | `NOT_AN_ADMIN`            | `/admin/*` with the session of an account whose role isn't `admin` (#133)                                                                                                          |
-| 403    | `TARGET_IS_ADMIN`         | Banning, unbanning or ending the sessions of another admin (#133)                                                                                                                  |
-| 403    | `BANNED_USER`             | Sign-in (`/api/auth`, and the temporary `/auth/login`) by a banned account with the right password; the message gives the reason and end date (#133). A wrong password stays `401` |
-| 403    | `NOT_A_PLAYER`            | Cancelling a game you are not in                                                                                                                                                   |
-| 403    | `FORBIDDEN_ORIGIN`        | POST/DELETE from a page whose origin isn't allowed (CSRF check)                                                                                                                    |
-| 404    | `ROUTE_NOT_FOUND`         | No route for this method + URL                                                                                                                                                     |
-| 404    | `GAME_NOT_FOUND`          | No game with this id (or it was removed)                                                                                                                                           |
-| 404    | `USER_NOT_FOUND`          | Admin API: no account with this username (#133)                                                                                                                                    |
-| 409    | `USERNAME_TAKEN`          | Sign-up: username already used                                                                                                                                                     |
-| 409    | `EMAIL_TAKEN`             | Sign-up: email already registered                                                                                                                                                  |
-| 409    | `GAME_FULL`               | Joining a game that already has two players                                                                                                                                        |
-| 409    | `GAME_NOT_WAITING`        | Cancelling a game someone has already joined                                                                                                                                       |
-| 409    | `BOT_GAME_LIMIT`          | `POST /games/bot` while you have an active bot game; `details: { gameId }` (#62)                                                                                                   |
-| 409    | `NOT_ALLOWED_IN_BOT_GAME` | A rematch message in a game against the computer (#61)                                                                                                                             |
-| 426    | `UPGRADE_REQUIRED`        | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`                                                                                                       |
-| 429    | `RATE_LIMITED`            | Too many Insights requests (30/min), or bot games started (30/hour, #62); `Retry-After`                                                                                            |
-| 413    | `PAYLOAD_TOO_LARGE`       | Body over 100 kb                                                                                                                                                                   |
-| 415    | `UNSUPPORTED_ENCODING`    | Body is compressed in a way the server can't read                                                                                                                                  |
-| 500    | `INTERNAL_ERROR`          | A bug or an unexpected failure                                                                                                                                                     |
-| 503    | `TOO_MANY_LIVE_GAMES`     | Creating a game while the server holds `MAX_LIVE_GAMES` games                                                                                                                      |
-| 503    | `BOT_UNAVAILABLE`         | `POST /games/bot` while bot games are off (`BOT_GAMES_ENABLED`) or the engine can't run (#62)                                                                                      |
-| 503    | `BOT_BUSY`                | `POST /games/bot` at `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games; `Retry-After: 30` (#62)                                                                                  |
+| Status | Code                   | When                                                                                                                                                                               |
+| ------ | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `VALIDATION_ERROR`     | Input failed a zod schema                                                                                                                                                          |
+| 400    | `INVALID_JSON`         | Body is not valid JSON                                                                                                                                                             |
+| 400    | `MALFORMED_URL`        | URL has broken encoding (e.g. `%E0`)                                                                                                                                               |
+| 401    | `MISSING_TOKEN`        | No session, or it expired or ended: sign in again (#131)                                                                                                                           |
+| 401    | `SIGNED_IN_ELSEWHERE`  | The session was ended by a sign-in on another device (one device per account)                                                                                                      |
+| 401    | `INVALID_CREDENTIALS`  | `/auth/login`: wrong username/email or password                                                                                                                                    |
+| 401    | `ADMIN_LOGIN_REQUIRED` | `/admin/*` without a session (#133)                                                                                                                                                |
+| 403    | `NOT_AN_ADMIN`         | `/admin/*` with the session of an account whose role isn't `admin` (#133)                                                                                                          |
+| 403    | `TARGET_IS_ADMIN`      | Banning, unbanning or ending the sessions of another admin (#133)                                                                                                                  |
+| 403    | `BANNED_USER`          | Sign-in (`/api/auth`, and the temporary `/auth/login`) by a banned account with the right password; the message gives the reason and end date (#133). A wrong password stays `401` |
+| 403    | `NOT_A_PLAYER`         | Cancelling a game you are not in                                                                                                                                                   |
+| 403    | `FORBIDDEN_ORIGIN`     | POST/DELETE from a page whose origin isn't allowed (CSRF check)                                                                                                                    |
+| 404    | `ROUTE_NOT_FOUND`      | No route for this method + URL                                                                                                                                                     |
+| 404    | `GAME_NOT_FOUND`       | No live game with this id: never existed, removed, or finished (a finished game is only in past games, #177)                                                                       |
+| 404    | `USER_NOT_FOUND`       | Admin API: no account with this username (#133)                                                                                                                                    |
+| 409    | `USERNAME_TAKEN`       | Sign-up: username already used                                                                                                                                                     |
+| 409    | `EMAIL_TAKEN`          | Sign-up: email already registered                                                                                                                                                  |
+| 409    | `GAME_FULL`            | Joining a game that already has two players                                                                                                                                        |
+| 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                                                                                                                       |
+| 409    | `BOT_GAME_LIMIT`       | `POST /games/bot` while you have an active bot game; `details: { gameId }` (#62)                                                                                                   |
+| 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`                                                                                                       |
+| 429    | `RATE_LIMITED`         | Too many Insights requests (30/min), or bot games started (30/hour, #62); `Retry-After`                                                                                            |
+| 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                                                                                                                                   |
+| 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                                                                                                                                  |
+| 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                                                                                                                     |
+| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                                                                                                                      |
+| 503    | `BOT_UNAVAILABLE`      | `POST /games/bot` while bot games are off (`BOT_GAMES_ENABLED`) or the engine can't run (#62)                                                                                      |
+| 503    | `BOT_BUSY`             | `POST /games/bot` at `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games; `Retry-After: 30` (#62)                                                                                  |
 
 **better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
 `{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`); the frontend reads them
@@ -91,9 +90,9 @@ top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
 `INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`, `NOT_A_PLAYER`,
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
-`DRAW_ALREADY_OFFERED`, `NO_DRAW_OFFER`, `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED`,
-`NO_REMATCH_OFFER` and `NOT_ALLOWED_IN_BOT_GAME` (409: a rematch message in a game against the
-computer, #61), and for takebacks (#94): `NOT_A_BOT_GAME` (409, a game between people),
+`DRAW_ALREADY_OFFERED` and `NO_DRAW_OFFER` (the rematch codes went with the rematch, #177;
+`GAME_OVER` is only for an action that arrives just after a deadline passed, before the game's
+timer ended it), and for takebacks (#94): `NOT_A_BOT_GAME` (409, a game between people),
 `TAKEBACK_NOT_AVAILABLE` (409, no move of the player's to take back) and `TAKEBACK_TOO_SOON` (429,
 one a second), and for hints (#142): `HINT_LIMIT_REACHED` (409, all 3 used) and
 `HINT_NOT_AVAILABLE` (409, with `details: { retryable }`: not the player's move, one already

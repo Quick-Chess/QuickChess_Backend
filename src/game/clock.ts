@@ -122,8 +122,6 @@ export function buildGameView(game: Game, now: number): GameView {
     },
     drawOffer: game.drawOffer,
     result: game.result,
-    rematch: game.rematch,
-    rematchOf: game.rematchOf,
     bot: buildBotView(game.bot),
     takebacks: game.takebacks,
     hintsUsed: game.hintsUsed,

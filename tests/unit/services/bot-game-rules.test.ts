@@ -1,6 +1,6 @@
 /**
  * The rules of a game against the computer (GitHub issue #61), with the FakeEngine: draw
- * answers, the away limit, the aborted opening, no rematch, the out-of-time log, and the bot's
+ * answers, the away limit, the aborted opening, the end of the game, the out-of-time log, and the bot's
  * clock over a long game. The timing rules run on jest's fake timers.
  */
 import { randomUUID } from 'node:crypto';
@@ -29,15 +29,12 @@ import {
 } from '../../../src/services/bot-player.service.js';
 import {
   abortBotGame,
-  acceptRematch,
   clearGames,
   createGame,
   createBotGame,
-  declineRematch,
   findGame,
   makeMove,
   offerDraw,
-  offerRematch,
   resign,
   syncPresence,
 } from '../../../src/services/games.service.js';
@@ -252,32 +249,18 @@ describe('draw offers: the bot answers by its evaluation', () => {
   });
 });
 
-describe('no rematch with the computer', () => {
-  it('rematch messages → 409 NOT_ALLOWED_IN_BOT_GAME', () => {
-    const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    for (const action of [offerRematch, acceptRematch, declineRematch]) {
-      expect(() => action(game.gameId, player.playerId)).toThrow(
-        expect.objectContaining({ statusCode: 409, code: 'NOT_ALLOWED_IN_BOT_GAME' }),
-      );
-    }
-    resign(game.gameId, player.playerId);
-    expect(() => offerRematch(game.gameId, player.playerId)).toThrow(
-      expect.objectContaining({ code: 'NOT_ALLOWED_IN_BOT_GAME' }),
-    );
-  });
-
-  it('a finished bot game leaves memory right after its final state (no 60 s window)', async () => {
+describe('the end of a bot game', () => {
+  // Like every game since GitHub issue #177: out of memory at once, "removed" on the next tick.
+  it('leaves memory at once; the removed event follows its final state', async () => {
     const removed: string[] = [];
     const stop = onGameRemoved((gameId) => removed.push(gameId));
     const player = newPlayer();
     const game = createBotGame(player, 'white', LEVEL_1, null);
     resign(game.gameId, player.playerId);
-    expect(findGame(game.gameId)).toBe(game); // the final state goes out first
-    await pause(20);
     expect(findGame(game.gameId)).toBeUndefined();
+    expect(removed).toEqual([]); // the final state goes out first
+    await pause(20);
     expect(removed).toEqual([game.gameId]);
-    expect(game.rematch.closed).toBe(true);
     stop();
   });
 });

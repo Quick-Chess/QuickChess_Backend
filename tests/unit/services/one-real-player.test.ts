@@ -19,8 +19,6 @@ import {
   createGame,
   findGame,
   joinGame,
-  offerRematch,
-  resign,
 } from '../../../src/services/games.service.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
@@ -79,24 +77,19 @@ describe('the computer never takes a player seat', () => {
 });
 
 describe('the safety net when a game starts', () => {
-  it('a rematch that would seat the computer is refused and removed; the error is logged', () => {
-    const alice = newPlayer();
-    const bob = newPlayer();
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
-    resign(game.gameId, alice.playerId);
-    offerRematch(game.gameId, bob.playerId);
-    // A bug elsewhere put the computer in a person's seat after the game.
+  it('a join that would start a game with the computer in a seat is refused and removed; the error is logged', () => {
+    const game = createGame(newPlayer(), 'white');
+    // A bug elsewhere put the computer in the waiting creator's seat.
     findGame(game.gameId)!.white = { ...THE_COMPUTER };
 
     const removed: string[] = [];
     const stop = onGameRemoved((id) => removed.push(id));
-    expect(() => offerRematch(game.gameId, BOT_PLAYER_ID)).toThrow(InternalError);
+    expect(() => joinGame(game.gameId, newPlayer())).toThrow(InternalError);
     stop();
 
-    // The refused rematch was removed again: it never exists.
-    expect(removed).toHaveLength(1);
-    expect(findGame(removed[0]!)).toBeUndefined();
+    // The refused game was removed: it never starts.
+    expect(removed).toEqual([game.gameId]);
+    expect(findGame(game.gameId)).toBeUndefined();
     expect(logs.some((l) => l.message === 'a game without one real player was refused')).toBe(true);
   });
 });
@@ -116,7 +109,6 @@ describe('saving', () => {
       fen: '4k3/8/8/8/8/8/8/4K3 w - - 0 1',
       moves: [],
       result: { winner: null, reason: 'stalemate' },
-      rematchOf: null,
       createdAt: new Date('2026-12-01T00:00:00Z'),
       startedAt: new Date('2026-12-01T00:00:01Z'),
       endedAt: new Date('2026-12-01T00:01:00Z'),
