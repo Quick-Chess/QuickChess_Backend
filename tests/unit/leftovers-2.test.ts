@@ -1,11 +1,10 @@
 /**
- * More small paths (#120): refreshing (always 401 since #131), forgetting players not seen for a
- * week, the database's foreign keys, and the database client's own checks. (Creating the admin:
+ * More small paths (#120): forgetting players not seen for a week, the database's foreign keys,
+ * and the database client's own checks. (Creating the admin:
  * tests/unit/services/default-admin.service.test.ts, #133.)
  */
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { getTableConfig } from 'drizzle-orm/pg-core';
-import { createApp } from '../../src/app.js';
 import { checkDatabaseConnection } from '../../src/db/client.js';
 import { accounts, games, moves, sessions, users } from '../../src/db/schema/index.js';
 import {
@@ -18,14 +17,6 @@ import { request } from '../support/request.js';
 
 afterEach(() => {
   clearLiveMetrics();
-});
-
-describe('auth', () => {
-  it('refreshing on the website without a refresh cookie → 401 MISSING_TOKEN', async () => {
-    const res = await request(createApp()).post('/auth/refresh');
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('MISSING_TOKEN');
-  });
 });
 
 describe('players seen', () => {

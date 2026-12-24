@@ -12,22 +12,21 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 - **Frontend:** [Quick-Chess/QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend) (Next.js static export + React; its zod schemas in `src/entities/*/model` mirror this repo's types by hand, see FE #39). End-to-end tests: [Quick-Chess/QuickChess_E2E](https://github.com/Quick-Chess/QuickChess_E2E).
 - **Production:** API at `https://chess-api.quadtekk.in` (Node on AWS EC2 behind nginx, Neon Postgres); frontend at `https://chess.quadtekk.in` (AWS Amplify). **Every merge to `main` deploys automatically** (`.github/workflows/deploy.yml` → `scripts/deploy.sh`: build, migrate, `pm2 reload chess-api`, health check, rollback; GitHub issue #116, [docs/production-checklist.md](docs/production-checklist.md#automatic-deploys)).
 - **Live games are in memory.** A restart, so **every deploy**, ends every game in progress (issues #4, #53–#55). This is accepted until #4 is done: deploys don't wait for games (DECISIONS.md Step 72). Finished games are saved to the database.
-- **In progress:** better-auth for every login and session (epic #138: every session is better-auth's since #131; next the frontend's own client (FE #123), removing the `/auth` wrappers (#161); admins are better-auth users since #133, their dashboard moves into the frontend (FE #153)) and Play vs computer (epic #16). Check their issues before changing auth or the game flow.
+- **In progress:** better-auth for every login and session (epic #138: every session is better-auth's since #131, and its routes are the only way to sign up, in and out since #161; admins are better-auth users since #133, their dashboard moves into the frontend (FE #153)) and Play vs computer (epic #16). Check their issues before changing auth or the game flow.
 
 ## Commands
 
-| Command                                  | What it does                                                                   |
-| ---------------------------------------- | ------------------------------------------------------------------------------ |
-| `npm ci`                                 | Install (Node 22+)                                                             |
-| `npm run dev`                            | Start with reload (`tsx watch src/server.ts`) on `PORT` (3000)                 |
-| `npm run check`                          | Everything CI checks except the build: typecheck, lint, format check, tests    |
-| `npm test` / `npm test -- tests/unit/x`  | Jest (ESM, `--experimental-vm-modules`); a path or `-t "name"` narrows it      |
-| `npm run build` / `npm start`            | Compile to `dist/` (`tsconfig.build.json`) / run it                            |
-| `npm run lint:fix` / `npm run format`    | Fix lint / format with Prettier                                                |
-| `npm run db:generate`                    | After editing `src/db/schema/`: generate a migration in `drizzle/` (commit it) |
-| `npm run db:migrate`                     | Apply migrations (your own Postgres only; never the shared test DB)            |
-| `npm run db:cleanup-test`                | The nightly test-DB cleanup (run by a workflow, not by hand)                   |
-| `npm run db:delete-pre-better-auth-data` | One-off on production after #131's deploy (`--dry-run` first); removed in #161 |
+| Command                                 | What it does                                                                   |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `npm ci`                                | Install (Node 22+)                                                             |
+| `npm run dev`                           | Start with reload (`tsx watch src/server.ts`) on `PORT` (3000)                 |
+| `npm run check`                         | Everything CI checks except the build: typecheck, lint, format check, tests    |
+| `npm test` / `npm test -- tests/unit/x` | Jest (ESM, `--experimental-vm-modules`); a path or `-t "name"` narrows it      |
+| `npm run build` / `npm start`           | Compile to `dist/` (`tsconfig.build.json`) / run it                            |
+| `npm run lint:fix` / `npm run format`   | Fix lint / format with Prettier                                                |
+| `npm run db:generate`                   | After editing `src/db/schema/`: generate a migration in `drizzle/` (commit it) |
+| `npm run db:migrate`                    | Apply migrations (your own Postgres only; never the shared test DB)            |
+| `npm run db:cleanup-test`               | The nightly test-DB cleanup (run by a workflow, not by hand)                   |
 
 **Setup:** `cp .env.example .env`, keep `USE_TEST_DATABASE=true`, set `BETTER_AUTH_SECRET` (32+ random characters) and the default admin (`ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: created at startup if missing), `npm run dev`. The frontend dev server (port 5173) proxies `/api` and `/ws` here.
 
@@ -39,8 +38,8 @@ src/server.ts      start: DB check → log saving → createApp → HTTP server 
 src/app.ts         middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
                    → checkAppVersion → /api/auth/* (json + form, 100 kb, then better-auth) → json (100 kb)
                    → routes → notFound → errorHandler
-auth/auth.ts       better-auth (epic #138): the one instance, /api/auth; foundation only (#130), the
-                   app still signs in through /auth until the switch-over (#131); sign-up off until then
+auth/auth.ts       better-auth (epic #138): the one instance, /api/auth; every sign-up, sign-in, session
+                   and sign-out (#131; the old /auth/* wrappers were removed in #161)
 routes/ → controllers/ → services/ → repositories/ → db/
           (HTTP only,    (rules,       (SQL behind an interface;
            zod parse)     no req/res)   swapped for in-memory fakes in tests)
@@ -56,11 +55,11 @@ drizzle/           generated SQL migrations (never edit an applied one)
 tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, real WebSocket clients)
 ```
 
-**HTTP routes:** `/health`, `/health/ready` · `/api/auth/*` (better-auth: `sign-up/email`, `sign-in/username`, `sign-in/email`, `get-session`, `sign-out`) · `/auth/signup|login|refresh|logout` (temporary wrappers around better-auth until the frontend moves, #161) · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/app/version` · `/insights/summary|trends` (logged-in players, #106) · `/admin/session|live|logs|logs/summary|users` and `POST /admin/users/:username/ban|unban|end-sessions` (the admin API, `requireAdmin`: role `admin`, #133; used by the frontend's admin area, FE #153). Details: [docs/api.md](docs/api.md).
+**HTTP routes:** `/health`, `/health/ready` · `/api/auth/*` (better-auth: `sign-up/email`, `sign-in/username`, `sign-in/email`, `get-session`, `sign-out`) · `/games` (POST create, `GET /:id` public, `POST /:id/join`, `DELETE /:id` cancel a waiting game) · `/me`, `/me/games`, `/me/stats`, `/me/past-games`, `/me/past-games/:id` · `/app/version` · `/insights/summary|trends` (logged-in players, #106) · `/admin/session|live|logs|logs/summary|users` and `POST /admin/users/:username/ban|unban|end-sessions` (the admin API, `requireAdmin`: role `admin`, #133; used by the frontend's admin area, FE #153). Details: [docs/api.md](docs/api.md).
 
 ## Key flows
 
-- **Session** (#131): a better-auth session, the httpOnly cookie `qc.session_token` (7 days, renewed by use; `qc.session_data` caches it for 5 minutes so most requests skip the DB). `requirePlayer` and the WebSocket read it through `services/players.service.ts` (`getAuth()`; tests install an in-memory instance). No session → `401 MISSING_TOKEN` / close `4401`: sign in again (no renewal step). One device per account: a sign-in/sign-up ends the user's other sessions (`session.create.after` hook in `auth.ts`). Every deleted session emits `session-ended` with a reason (`signed_out`, `signed_in_elsewhere`, `expired`, `banned`, `ended`; `services/session-events.ts`) and its WebSockets close with `4409` (`expired` closes none: a game connection is checked only on connect and is never closed for running out; the game's end closes it, #177). A replaced session's next request gets `401 SIGNED_IN_ELSEWHERE`. `/auth/*` are temporary wrappers with the old bodies and codes, for the frontend on `main` and app 1.0.13 (#161 removes them).
+- **Session** (#131): a better-auth session, the httpOnly cookie `qc.session_token` (7 days, renewed by use; `qc.session_data` caches it for 5 minutes so most requests skip the DB). `requirePlayer` and the WebSocket read it through `services/players.service.ts` (`getAuth()`; tests install an in-memory instance). No session → `401 MISSING_TOKEN` / close `4401`: sign in again (no renewal step). One device per account: a sign-in/sign-up ends the user's other sessions (`session.create.after` hook in `auth.ts`). Every deleted session emits `session-ended` with a reason (`signed_out`, `signed_in_elsewhere`, `expired`, `banned`, `ended`; `services/session-events.ts`) and its WebSockets close with `4409` (`expired` closes none: a game connection is checked only on connect and is never closed for running out; the game's end closes it, #177). A replaced session's next request gets `401 SIGNED_IN_ELSEWHERE`. Sign-up, sign-in and sign-out are better-auth's routes only (`/api/auth/*`, its own error bodies `{ code, message }`); the old `/auth/*` wrappers were removed in #161.
 - **Admins** (#133): normal better-auth users with `users.role = 'admin'` (better-auth's admin plugin; the same account can play). The default admin is created at startup from `ADMIN_*` in `.env` if no account has that username or email (`services/default-admin.service.ts`; a player holding it → an error is logged, nothing created). `requireAdmin` reads the session from the DB on every request (no 5-minute cache): `401 ADMIN_LOGIN_REQUIRED`, `403 NOT_AN_ADMIN`. Bans (`banned`, `ban_reason`, `ban_expires`): sign-in refused with `403 BANNED_USER`, sessions deleted, sockets closed `4409 Account suspended`. The plugin's own HTTP routes are all off (`ADMIN_PLUGIN_PATHS`); `services/admin-users.service.ts` calls its functions.
 - **Android app** (frontend #136): its page is served as `https://chess.quadtekk.in`, the website's address, so it uses the website's cookies for HTTP and WebSocket alike; no app-only route, header or token (the old token login was removed in #157). Its version comes from the User-Agent, `QuickChessAndroid/<version>` (#145, `lib/auth/app-client.ts`): apps older than `MIN_ANDROID_VERSION` → `426 UPGRADE_REQUIRED` (socket: `4426`; #100, `lib/auth/app-version.ts`).
 - **Game lifecycle** (`services/games.service.ts`, all state in module-level `Map`s): `POST /games` creates a **waiting** game (creator's color) → the opponent `POST /games/:id/join` → **active** (white must move within 60 s) → moves, draw offers, resign, clocks (10+0), disconnects (60 s to come back) → **finished**. At the end the players get the result, then the game leaves memory at once (`removeFinishedGame`; its connections close with `4000` on the next tick) and is saved in the background (`game-records.service.ts`): from then on it is read only from the database (`/me/past-games/:id`; a new connection gets `4404`). No rematch (#177).

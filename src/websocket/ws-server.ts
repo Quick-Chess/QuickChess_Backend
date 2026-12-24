@@ -25,7 +25,7 @@
  *        the game leaves server memory (it ended, or a waiting game was cancelled or removed)
  *        → closed with GAME_ENDED, after the last 'game_state' (the result)
  *        its session is signed out: "Log out" on that device, or a sign-in on another device
- *        (one device per account, auth.ts) → closed at once with TOKEN_EXPIRED, reason
+ *        (one device per account, auth.ts) → closed at once with SESSION_ENDED, reason
  *        "Signed out" / "Signed in on another device" (services/session-events.ts). The new
  *        device opens the running game and plays on
  *        its session runs out: this never closes it. Every connection belongs to a waiting or
@@ -94,7 +94,7 @@ const MAX_HELD_MESSAGES = 10;
  */
 type ClosingReason = Exclude<SessionEndReason, 'expired'>;
 
-/** The reason of a TOKEN_EXPIRED close, per way a session ended (the page shows it). */
+/** The reason of a SESSION_ENDED close, per way a session ended (the page shows it). */
 const CLOSE_REASONS: Record<ClosingReason, string> = {
   signed_out: 'Signed out',
   signed_in_elsewhere: 'Signed in on another device',
@@ -280,7 +280,7 @@ export function attachWebSocketServer(
   });
 
   /**
-   * Close every connection opened with this session, with TOKEN_EXPIRED and why (the reason
+   * Close every connection opened with this session, with SESSION_ENDED and why (the reason
    * the page shows): "Signed out", "Signed in on another device", "Account suspended",
    * "Session ended".
    */
@@ -295,7 +295,7 @@ export function attachWebSocketServer(
       ...getConnectionLogFields(connection),
       reason,
     });
-    connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, CLOSE_REASONS[reason]);
+    connection.socket.close(CLOSE_CODES.SESSION_ENDED, CLOSE_REASONS[reason]);
   }
 
   /**
@@ -447,7 +447,7 @@ export function attachWebSocketServer(
     if (connection.socket.readyState !== WebSocket.OPEN) return;
     if (!session) {
       if (whyNotSignedIn({ cookie }) === SIGNED_IN_ELSEWHERE) {
-        connection.socket.close(CLOSE_CODES.TOKEN_EXPIRED, CLOSE_REASONS.signed_in_elsewhere);
+        connection.socket.close(CLOSE_CODES.SESSION_ENDED, CLOSE_REASONS.signed_in_elsewhere);
       } else {
         connection.socket.close(CLOSE_CODES.AUTH_FAILED, NOT_SIGNED_IN.message);
       }

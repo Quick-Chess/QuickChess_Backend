@@ -4,25 +4,24 @@
 
 The REST endpoints, how sessions work, and the shape of a game. Live play uses the [WebSocket protocol](websocket.md); errors are described in [Errors and logs](errors-and-logs.md).
 
-| Method + URL              | Session cookie     | Success                                                        |
-| ------------------------- | ------------------ | -------------------------------------------------------------- |
-| `GET /health`             | —                  | `200 { status: "ok", uptimeSeconds }`                          |
-| `GET /app/version`        | —                  | `200 { android: { minVersion, latestUrl } }`                   |
-| `POST /auth/signup`       | — (sets it)        | `201 { user }` (temporary, #161)                               |
-| `POST /auth/login`        | — (sets it)        | `200 { user }` (temporary, #161)                               |
-| `POST /auth/refresh`      | —                  | always `401 MISSING_TOKEN` (temporary, #161)                   |
-| `POST /auth/logout`       | — (removes it)     | `204` (temporary, #161)                                        |
-| `GET /me`                 | a user             | `200 { user }`                                                 |
-| `POST /games`             | a user             | `201 { ...game, yourColor }`                                   |
-| `GET /bots`               | —                  | `200` the bot catalogue ([below](#games-against-the-computer)) |
-| `POST /games/bot`         | a user             | `201 { ...game, yourColor }`, already active                   |
-| `GET /me/games`           | a user             | `200 [summary, …]` newest first, max 10                        |
-| `GET /me/stats?opponent=` | a user             | `200 { played, wins, losses, draws }`                          |
-| `GET /me/past-games`      | a user             | `200 { games, page, pageSize, total, totalPages }`             |
-| `GET /me/past-games/:id`  | a user             | `200 saved game with its moves`                                |
-| `GET /games/:id`          | —                  | `200 game`                                                     |
-| `POST /games/:id/join`    | a user             | `200 { ...game, yourColor }`                                   |
-| `DELETE /games/:id`       | the game's creator | `204` — cancel before anyone joined                            |
+| Method + URL                                        | Session cookie     | Success                                                        |
+| --------------------------------------------------- | ------------------ | -------------------------------------------------------------- |
+| `GET /health`                                       | —                  | `200 { status: "ok", uptimeSeconds }`                          |
+| `GET /app/version`                                  | —                  | `200 { android: { minVersion, latestUrl } }`                   |
+| `POST /api/auth/sign-up/email`                      | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))           |
+| `POST /api/auth/sign-in/username`, `/sign-in/email` | — (sets it)        | `200 { redirect: false, user }`                                |
+| `POST /api/auth/sign-out`                           | — (removes it)     | `200 { success: true }`                                        |
+| `GET /me`                                           | a user             | `200 { user }`                                                 |
+| `POST /games`                                       | a user             | `201 { ...game, yourColor }`                                   |
+| `GET /bots`                                         | —                  | `200` the bot catalogue ([below](#games-against-the-computer)) |
+| `POST /games/bot`                                   | a user             | `201 { ...game, yourColor }`, already active                   |
+| `GET /me/games`                                     | a user             | `200 [summary, …]` newest first, max 10                        |
+| `GET /me/stats?opponent=`                           | a user             | `200 { played, wins, losses, draws }`                          |
+| `GET /me/past-games`                                | a user             | `200 { games, page, pageSize, total, totalPages }`             |
+| `GET /me/past-games/:id`                            | a user             | `200 saved game with its moves`                                |
+| `GET /games/:id`                                    | —                  | `200 game`                                                     |
+| `POST /games/:id/join`                              | a user             | `200 { ...game, yourColor }`                                   |
+| `DELETE /games/:id`                                 | the game's creator | `204` — cancel before anyone joined                            |
 
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
@@ -56,7 +55,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 Every session is a better-auth session since GitHub issue #131. Its routes are better-auth's own
 ([docs](https://better-auth.com/docs)): `POST /api/auth/sign-up/email`
 `{ username, email, password }` (reserved usernames refused; a bad field → `400 VALIDATION_ERROR`
-with `details: [{ path, message }]`, one per problem, as on `/auth/signup`), `POST /api/auth/sign-in/username`
+with `details: [{ path, message }]`, one per problem), `POST /api/auth/sign-in/username`
 `{ username, password }`, `POST /api/auth/sign-in/email` `{ email, password }`,
 `GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are bcrypt. Sign-up and
 sign-in answer `{ user }` (sign-in also `redirect: false`) and set the cookie; better-auth's
@@ -99,14 +98,11 @@ The website and the **Android app** use the cookies below (see
   copy, a copied cookie pair can still pass HTTP checks for up to 5 minutes after sign-out; the
   WebSocket always reads the database. Only HTTP requests renew a session (a WebSocket can't
   deliver the new cookie).
-- **The temporary `/auth/*` routes** (until the frontend moves to `/api/auth`, GitHub issue
-  #161) keep their old bodies and error codes: `POST /auth/signup` `{ username, email, password }`
-  → `201 { user }` (`409 USERNAME_TAKEN` / `EMAIL_TAKEN`); `POST /auth/login`
-  `{ login, password }`, login = username or email (an email address signs in by email; a
-  username may contain `@` without being one) → `200 { user }` (`401 INVALID_CREDENTIALS`, for
-  every refusal); `POST /auth/logout` → `204` (the cookies are removed even if ending the
-  session fails); `POST /auth/refresh` → always `401 MISSING_TOKEN`, so an old page
-  that tries to renew goes to its login screen.
+- **No other account routes:** the old `POST /auth/signup`, `/auth/login`, `/auth/refresh` and
+  `/auth/logout` (temporary wrappers around better-auth) were removed in GitHub issue #161:
+  `404 ROUTE_NOT_FOUND`. A client picks the sign-in route itself: an email address
+  (`name@domain.ending`) signs in by email, anything else by username (a username may contain
+  `@` without being an email address).
 - **Players in a game** are `{ name }` (the username). Account ids are never sent to browsers:
   the server tells a page which side it plays with `yourColor`.
 - **Errors:** no session (no cookie, an expired or deleted session, or a bad signature) →
@@ -323,8 +319,8 @@ admin → `403 NOT_AN_ADMIN`. Unknown `/admin/…` paths also answer one of thos
 - **Users:** `search` (part of a username, up to 100), `page` (1–10 000, 1), `pageSize` (1–100,
   20). A user is `{ username, email, role, banned, banReason, banExpires, createdAt }`; no ids.
 - **Ban:** body `{ reason, days? }`. `reason` is required (1–200 characters): the player sees it
-  when signing in (`403 BANNED_USER`, "Your account is suspended until 30 Dec 2026: cheating"; at
-  `/api/auth` and the temporary `/auth/login` alike; only with the right password).
+  when signing in (`403 BANNED_USER`, "Your account is suspended until 30 Dec 2026: cheating";
+  by username or email; only with the right password).
   `days` 1–3650; without it the ban lasts until an admin lifts it. An expired ban is cleared at
   the next sign-in. The account's sessions are deleted and its WebSockets close with `4409`
   (`Account suspended`).

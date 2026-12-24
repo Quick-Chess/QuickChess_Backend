@@ -19,12 +19,20 @@ beforeEach(() => {
   clearGames();
 });
 
-const alice = { username: 'alice_app', email: 'alice.app@example.com', password: 'correct horse' };
+const alice = {
+  username: 'alice_app',
+  email: 'alice.app@example.com',
+  password: 'correct horse',
+  name: 'alice_app',
+};
 
 describe('login', () => {
   it('sets cookies and puts no tokens in the body', async () => {
-    const res = await supertest(app).post('/auth/signup').set('Origin', TEST_ORIGIN).send(alice);
-    expect(res.status).toBe(201);
+    const res = await supertest(app)
+      .post('/api/auth/sign-up/email')
+      .set('Origin', TEST_ORIGIN)
+      .send(alice);
+    expect(res.status).toBe(200);
     expect(res.body.tokens).toBeUndefined();
     expect(res.body.token).toBeUndefined();
     expect(res.headers['set-cookie']).toBeDefined();
@@ -109,11 +117,11 @@ describe('the old token login is removed', () => {
 
   it('the X-QuickChess-Client header changes nothing: cookies, no tokens, no BAD_CLIENT', async () => {
     const signup = await supertest(app)
-      .post('/auth/signup')
+      .post('/api/auth/sign-up/email')
       .set('Origin', TEST_ORIGIN)
       .set('X-QuickChess-Client', 'android/1.9.0')
       .send(alice);
-    expect(signup.status).toBe(201);
+    expect(signup.status).toBe(200);
     expect(signup.body.tokens).toBeUndefined();
     expect(signup.headers['set-cookie']).toBeDefined();
 
@@ -142,23 +150,16 @@ describe('the old token login is removed', () => {
     expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
   });
 
-  it('logout reads the cookie only; a token in the body ends nothing (GitHub issue #131)', async () => {
+  it('sign-out reads the cookie only; a token in the body ends nothing (GitHub issue #131)', async () => {
     const player = await createTestPlayer();
     const sessionToken = player.cookie.replace('qc.session_token=', '');
 
-    const refresh = await supertest(app)
-      .post('/auth/refresh')
-      .set('Origin', TEST_ORIGIN)
-      .send({ refreshToken: sessionToken });
-    expect(refresh.status).toBe(401);
-    expect(refresh.body.error.code).toBe('MISSING_TOKEN');
-
-    // Logout with the token in the body: 204, but this device's session is not ended…
-    const logout = await supertest(app)
-      .post('/auth/logout')
+    // Sign-out with the token in the body and no cookie: this device's session is not ended…
+    const signOut = await supertest(app)
+      .post('/api/auth/sign-out')
       .set('Origin', TEST_ORIGIN)
       .send({ refreshToken: sessionToken, token: sessionToken });
-    expect(logout.status).toBe(204);
+    expect(signOut.status).toBe(200);
 
     // …so the cookie still works.
     const me = await supertest(app).get('/me').set('Cookie', player.cookie);

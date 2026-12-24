@@ -2356,3 +2356,33 @@ The website and the app move from the temporary `/auth/*` wrappers to better-aut
   then gets `4404`; the rematch messages are `INVALID_MESSAGE`), a session that runs out mid-game
   closing with `4000` (not `4409`) at the end, `GAME_OVER` for a move just after the clock ran
   out, and the one-real-player safety net through a join instead of a rematch.
+
+## Step 89 — The old /auth/* routes removed: better-auth's routes only (GitHub issue #161)
+
+- **Removed:** `POST /auth/signup`, `/auth/login`, `/auth/logout` and `/auth/refresh` (the wrappers
+  kept while the frontend moved to better-auth, Step 81), with `auth.routes.ts`,
+  `auth.controller.ts` and `loginSchema`. They now answer `404 ROUTE_NOT_FOUND`. Sign-up, sign-in
+  and sign-out are better-auth's `/api/auth/sign-up/email`, `/sign-in/username`, `/sign-in/email`
+  and `/sign-out` only, with better-auth's error bodies `{ code, message }`. The website and app
+  1.0.14 use them since FE #123 (FE PR #164); the E2E API tests moved in E2E #42.
+- **App 1.0.13 is not forced to update** (user's call): `MIN_ANDROID_VERSION` stays 1.0.13,
+  because the app's live update already serves it the new sign-in. _Not taken:_ raising it to
+  1.0.14 (a store update for every player, for a page the live update already replaced).
+- **The deletion of pre-better-auth data is done and its script removed:** the user ran
+  `db:delete-pre-better-auth-data` once on production before this change (Step 71), so the
+  script, `db/pre-better-auth-data.ts`, its test and the npm script are gone.
+- **`TOKEN_EXPIRED` (4409) is renamed `SESSION_ENDED`**: there are no tokens, and since #177 a
+  session that runs out never closes a game connection; the code stays `4409`. **`MISSING_TOKEN`
+  keeps its name** (the frontend maps it; renaming it would be churn across both repos for no
+  change in behaviour).
+- **`auth.ts`:** the id and token are now stripped from every sign-up/sign-in answer without the
+  `ctx.request` check: only the wrappers called better-auth without an HTTP request.
+- **Tests:** the wrapper tests are now tests of better-auth's routes (sign-up 200 with cookie
+  attributes and bcrypt; taken username 400 / email 422; `VALIDATION_ERROR` details; sign-in by
+  username and by email in any case; wrong password 401 with no cookie; sign-out 200, cookies
+  expired, row gone; bans `403 BANNED_USER` by email too; two sign-ups at once: one 422
+  `FAILED_TO_CREATE_USER`), plus "the old /auth/* URLs → 404". The CSRF and app-version tests use
+  `POST /games` and the better-auth routes instead of the wrappers.
+- **Not done (follow-up):** `/api/auth/sign-out` leaves the cookies in place if deleting the
+  session fails (the wrapper cleared them anyway). Rare, and the next request with a deleted
+  session gets `401` anyway; worth a small issue. The rest of the epic's cleanup is #137.

@@ -341,21 +341,21 @@ describe('POST /admin/users/:username/ban', () => {
     expect(readCookies(res)).not.toContain('qc.session_token=');
   });
 
-  it('the temporary /auth/login (#161) says so too: 403 BANNED_USER, by username or email', async () => {
+  it('the sign-in by email says so too: 403 BANNED_USER', async () => {
     await signUpAndSignIn('alice');
     const admin = await createTestAdmin();
     await ban(admin, 'alice', { reason: 'cheating' });
 
-    for (const login of ['alice', 'alice@example.com']) {
-      const res = await request(app).post('/auth/login').send({ login, password: PASSWORD });
+    const res = await request(app)
+      .post('/api/auth/sign-in/email')
+      .send({ email: 'alice@example.com', password: PASSWORD });
 
-      expect(res.status).toBe(403);
-      expect(res.body.error).toMatchObject({
-        code: 'BANNED_USER',
-        message: 'Your account is suspended: cheating',
-      });
-      expect(readCookies(res)).not.toContain('qc.session_token=');
-    }
+    expect(res.status).toBe(403);
+    expect(res.body).toMatchObject({
+      code: 'BANNED_USER',
+      message: 'Your account is suspended: cheating',
+    });
+    expect(readCookies(res)).not.toContain('qc.session_token=');
   });
 
   it('a wrong password for a banned account is still just a wrong password (the ban stays private)', async () => {
@@ -363,17 +363,16 @@ describe('POST /admin/users/:username/ban', () => {
     const admin = await createTestAdmin();
     await ban(admin, 'alice', { reason: 'cheating' });
 
-    const wrapper = await request(app)
-      .post('/auth/login')
-      .send({ login: 'alice', password: 'not-the-password' });
-    const native = await request(app)
+    const byUsername = await request(app)
       .post('/api/auth/sign-in/username')
       .send({ username: 'alice', password: 'not-the-password' });
+    const byEmail = await request(app)
+      .post('/api/auth/sign-in/email')
+      .send({ email: 'alice@example.com', password: 'not-the-password' });
 
-    expect(wrapper.status).toBe(401);
-    expect(wrapper.body.error.code).toBe('INVALID_CREDENTIALS');
-    expect(native.status).toBe(401);
-    expect(JSON.stringify([wrapper.body, native.body])).not.toContain('cheating');
+    expect(byUsername.status).toBe(401);
+    expect(byEmail.status).toBe(401);
+    expect(JSON.stringify([byUsername.body, byEmail.body])).not.toContain('cheating');
   });
 
   it('without days: until an admin lifts it (no end date in the message)', async () => {

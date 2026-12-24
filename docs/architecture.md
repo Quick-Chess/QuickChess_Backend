@@ -47,8 +47,6 @@ src/
 
   scripts/             Commands run by hand or by workflows, not by the server
     db-cleanup-test.ts npm run db:cleanup-test: the nightly test-database cleanup (no .env needed)
-    delete-pre-better-auth-data.ts  npm run db:delete-pre-better-auth-data: one-off on production
-                       after #131 (accounts from before better-auth and their games; removed in #161)
 
   game/                Chess data and helpers (no HTTP, no WebSocket)
     types.ts           Game, move and player shapes; starting position; time control

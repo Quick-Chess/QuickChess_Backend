@@ -47,7 +47,7 @@
  *
  * The session is checked when the connection opens (GitHub issues #2, #131). While its game is
  * waiting or in play only a sign-out closes it: "Log out" on that device, or a sign-in on another
- * device (one device per account), at once, with TOKEN_EXPIRED and the reason "Signed out" or
+ * device (one device per account), at once, with SESSION_ENDED and the reason "Signed out" or
  * "Signed in on another device". A session that runs out during the game doesn't close the
  * connection: it closes with GAME_ENDED when the game ends.
  *
@@ -113,14 +113,12 @@ export const CLOSE_CODES = {
    */
   GAME_NOT_FOUND: 4404,
   /**
-   * The session this connection was opened with ended while connected (GitHub issues #2, #131):
-   * signed out on this device (reason "Signed out", at once) or expired (reason "Session
-   * expired"; while the connection's game is waiting or being played, only once it finishes:
-   * a player in a game may finish it).
-   * Check over HTTP whether the browser is still signed in; if not, sign in again. (Until
-   * frontend #123 the page calls POST /auth/refresh, which answers 401: then it shows sign-in.)
+   * The session this connection was opened with ended while connected (GitHub issues #2, #131,
+   * #133), at once; the reason says how: "Signed out", "Signed in on another device", "Account
+   * suspended" or "Session ended" (by an admin). A session that only runs out never closes a game
+   * connection (#177). Sign in again; don't reconnect: the session is gone.
    */
-  TOKEN_EXPIRED: 4409,
+  SESSION_ENDED: 4409,
   /**
    * The app is older than the minimum version (GitHub issue #100): update it. Don't reconnect.
    * The reason is the minimum version, e.g. "1.4.0".

@@ -258,7 +258,7 @@ be reached, the connection closes with `1011` and the page tries again). A WebSo
 renews the session: a socket can't deliver the renewed cookie. While the connection stays open,
 only a session that is **ended** closes it (GitHub issues #2, #177):
 
-- **Signed out** (`POST /auth/logout`, or better-auth's `sign-out`): the session is deleted,
+- **Signed out** (`POST /api/auth/sign-out`): the session is deleted,
   and better-auth's session hook closes its connections at once with `4409` (reason
   `Signed out`).
 - **Signed in on another device** (one device per account, PR #163): a sign-in or sign-up ends
@@ -278,9 +278,8 @@ only a session that is **ended** closes it (GitHub issues #2, #177):
   and the session was read again then). Signing out still closes it at once, and a new
   connection always needs a valid session (`4401`).
 
-After a `4409` the page asks over HTTP whether it is still signed in; if not, it shows sign-in.
-(Until frontend #123 it calls `POST /auth/refresh`, which always answers `401`: the same result.)
-Messages are not checked one by one any more: there is no `TOKEN_EXPIRED` error message.
+After a `4409` the page shows its sign-in at once and doesn't reconnect: the session is gone
+(frontend #123). Messages are not checked one by one any more: there is no `TOKEN_EXPIRED` error message.
 
 **Try it in a browser:** start the server, open `http://localhost:3000/health`, press F12 →
 Console, and paste (with an account you signed up):
