@@ -6,10 +6,10 @@
  *   - waiting games: cancelled by the creator, or removed when the creator has been away for
  *     CREATOR_AWAY_TIMEOUT_MS; removeStaleWaitingGames() (server.ts, every few hours) is a
  *     safety net for any left over
- *   - finished games: when the rematch window ends (REMATCH_WINDOW_MS, or earlier when a
- *     player leaves; see closeFinishedGame). A bot game has no rematch window: it leaves right
- *     after its final update (#61). They are saved to the database when they finish
- *     (game-records.service.ts); "past games" are read from there.
+ *   - finished games: at once (GitHub issue #177; removeFinishedGame). Memory holds only waiting
+ *     and active games. A finished game is saved to the database (game-records.service.ts) and
+ *     read only from there ("past games"); its players' connections get the final update, then
+ *     close with GAME_ENDED.
  */
 import { randomInt } from 'node:crypto';
 import { env } from '../config/env.js';
@@ -33,7 +33,6 @@ import {
   CREATOR_AWAY_TIMEOUT_MS,
   FIRST_MOVE_TIMEOUT_MS,
   DISCONNECT_TIMEOUT_MS,
-  REMATCH_WINDOW_MS,
   STARTING_FEN,
   type Color,
   type Game,
@@ -88,9 +87,8 @@ function generateUniqueGameId(): string {
  * Create a game with the creator in their chosen seat. The other seat stays empty.
  *   503 TOO_MANY_LIVE_GAMES  the server already holds MAX_LIVE_GAMES games
  *
- * Every game in memory counts: waiting, being played, and finished ones still in their rematch
- * window. That window keeps the slot for a rematch, which therefore skips this check (see
- * startRematch). The slot is free once the game leaves memory.
+ * Every game in memory counts: waiting and being played. The slot is free once the game ends
+ * (or the waiting game is cancelled or removed).
  */
 export function createGame(creator: Player, colorChoice: ColorChoice): Game {
   requireRealPlayer(creator);
@@ -212,8 +210,6 @@ function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
     creatorAwayDeadline: Date.now() + CREATOR_AWAY_TIMEOUT_MS,
     drawOffer: null,
     result: null,
-    rematch: { offeredBy: null, declinedBy: null, nextGameId: null, closed: false },
-    rematchOf: null,
     bot: null,
     takebacks: 0,
     hintsUsed: 0,
@@ -330,7 +326,7 @@ function requireRealPlayer(player: Player): void {
 }
 
 /**
- * The last safety net when a game starts (join, rematch, bot game): see hasOneRealPlayer. Such a
+ * The last safety net when a game starts (join, bot game): see hasOneRealPlayer. Such a
  * game must not exist, so it is removed from memory (it is still waiting) before the error.
  */
 function requireOneRealPlayer(game: Game): void {
@@ -342,7 +338,7 @@ function requireOneRealPlayer(game: Game): void {
 
 /**
  * Both seats are taken: the game becomes 'active' and White has FIRST_MOVE_TIMEOUT_MS for the
- * opening move. (Joining, and a rematch.)
+ * opening move.
  */
 function startGame(game: Game, now: number): void {
   requireOneRealPlayer(game);
@@ -706,132 +702,26 @@ function syncCreatorPresence(game: Game, present: Record<Color, boolean>, now: n
   }
 }
 
-// ── Rematch ("play again") ───────────────────────────────────────────────────
+// ── A finished game leaves memory ─────────────────────────────────────────────
+
+/** Finished games already out of memory whose "removed" event is still to come (next tick). */
+const removalTimers = new Set<NodeJS.Timeout>();
 
 /**
- * The checks every rematch action starts with: those of verifyPlayerInGame, then
- * 409 NOT_ALLOWED_IN_BOT_GAME (no rematch with the computer, #61: "Play again" creates a new bot
- * game) and 409 GAME_NOT_FINISHED (only a finished game can be played again).
+ * Take a game that just finished out of server memory (GitHub issue #177): memory holds only
+ * waiting and active games, so from now on its id gives 404 GAME_NOT_FOUND and a new connection
+ * to it is refused (GAME_NOT_FOUND). The game-removed event, which closes its players'
+ * connections with GAME_ENDED, comes on the next tick: after the caller has sent the final
+ * update (the result). The game itself is saved to the database by finishGame.
  */
-function verifyPlayerInFinishedGame(
-  gameId: string,
-  playerId: string,
-): { game: Game; color: Color } {
-  const { game, color } = verifyPlayerInGame(gameId, playerId);
-  if (game.bot) {
-    throw new ConflictError('There is no rematch against the computer: start a new game', {
-      code: 'NOT_ALLOWED_IN_BOT_GAME',
-    });
-  }
-  if (endGameIfTimeIsUp(game, Date.now())) emitGameUpdated(game);
-  if (game.status !== 'finished') {
-    throw new ConflictError('The game is not over yet', { code: 'GAME_NOT_FINISHED' });
-  }
-  return { game, color };
-}
-
-/**
- * Offer the opponent another game. If they already offered one, this accepts theirs.
- *   409 REMATCH_ALREADY_OFFERED  you already have an open offer
- */
-export function offerRematch(gameId: string, playerId: string): Game {
-  const { game, color } = verifyPlayerInFinishedGame(gameId, playerId);
-  if (game.rematch.offeredBy === getOppositeColor(color)) return startRematch(game);
-  if (game.rematch.offeredBy === color) {
-    throw new ConflictError('You have already offered a rematch', {
-      code: 'REMATCH_ALREADY_OFFERED',
-    });
-  }
-  game.rematch.offeredBy = color;
-  game.rematch.declinedBy = null;
-  emitGameUpdated(game);
-  return game;
-}
-
-/** Accept the opponent's rematch offer: the new game starts. 409 NO_REMATCH_OFFER if none. */
-export function acceptRematch(gameId: string, playerId: string): Game {
-  const { game, color } = verifyPlayerInFinishedGame(gameId, playerId);
-  requireOpponentRematchOffer(game, color);
-  return startRematch(game);
-}
-
-/** Decline the opponent's rematch offer. 409 NO_REMATCH_OFFER if none. */
-export function declineRematch(gameId: string, playerId: string): Game {
-  const { game, color } = verifyPlayerInFinishedGame(gameId, playerId);
-  requireOpponentRematchOffer(game, color);
-  game.rematch.offeredBy = null;
-  game.rematch.declinedBy = color;
-  emitGameUpdated(game);
-  return game;
-}
-
-function requireOpponentRematchOffer(game: Game, color: Color): void {
-  if (game.rematch.offeredBy !== getOppositeColor(color)) {
-    throw new ConflictError('Your opponent has not offered a rematch', {
-      code: 'NO_REMATCH_OFFER',
-    });
-  }
-}
-
-/**
- * Create the new game: same players, colors swapped, already active (both are here), so the
- * first-move rule starts now. No limit check: it takes the finished game's slot (see createGame).
- *
- * The finished game is removed from memory at once, so the two never count twice. Its last
- * update tells both browsers the new game's id (and that its rematch window is closed).
- * Afterwards the old id gives 404 GAME_NOT_FOUND, also to a late second click on "Rematch".
- */
-function startRematch(finishedGame: Game): Game {
-  const rematch = addWaitingGame(finishedGame.black!, 'white');
-  rematch.black = { ...finishedGame.white! };
-  rematch.rematchOf = finishedGame.gameId;
-  startGame(rematch, Date.now()); // both players are here: it starts active
-
-  finishedGame.rematch.declinedBy = null;
-  finishedGame.rematch.nextGameId = rematch.gameId;
-  closeFinishedGame(finishedGame.gameId); // removes it and sends that last update
-  return finishedGame;
-}
-
-// ── The rematch window ───────────────────────────────────────────────────────
-
-/** Per finished game in memory: the timer that ends its rematch window. */
-const rematchWindowTimers = new Map<string, NodeJS.Timeout>();
-
-/**
- * A finished game stays in memory for REMATCH_WINDOW_MS. A bot game has no rematch (#61): it is
- * closed on the next tick, after the caller has sent its final state.
- */
-function startRematchWindow(game: Game): void {
-  const windowMs = game.bot ? 0 : REMATCH_WINDOW_MS;
-  const timer = setTimeout(() => closeFinishedGame(game.gameId), windowMs);
+function removeFinishedGame(game: Game): void {
+  games.delete(game.gameId);
+  const timer = setTimeout(() => {
+    removalTimers.delete(timer);
+    emitGameRemoved(game.gameId);
+  }, 0);
   timer.unref();
-  rematchWindowTimers.set(game.gameId, timer);
-}
-
-/**
- * End a finished game's rematch window and remove the game from server memory. Called when
- * REMATCH_WINDOW_MS has passed, and by the WebSocket layer when a player of the finished game
- * has no open connection to it any more (left the page, lost the network, or was already gone
- * when the game ended).
- *
- * The players' pages get one last update (rematch.closed = true) so they stop offering a
- * rematch, then their connections to it are closed (game-removed event). Afterwards the game id
- * gives 404 GAME_NOT_FOUND; a saved game is in "past games".
- * Does nothing for a game that isn't finished or is already removed.
- */
-export function closeFinishedGame(gameId: string): void {
-  const game = games.get(gameId);
-  if (game?.status !== 'finished') return;
-
-  clearTimeout(rematchWindowTimers.get(gameId));
-  rematchWindowTimers.delete(gameId);
-  // Removed BEFORE the update is sent, so that whatever the update triggers sees it gone.
-  games.delete(gameId);
-  game.rematch.offeredBy = null;
-  game.rematch.closed = true;
-  emitGameUpdated(game);
-  emitGameRemoved(gameId);
+  removalTimers.add(timer);
 }
 
 // ── Deadlines: first move, disconnect, clocks ────────────────────────────────
@@ -845,7 +735,7 @@ export function closeFinishedGame(gameId: string): void {
  *     is aborted)
  *   - a disconnected player's deadline (not back within 1 min, 5 in a bot game → they lose)
  *   - the moment the running clock reaches zero (game lost on time)
- * Finished games have none (their rematch window has its own timer; a bot game has none).
+ * Finished games have none (they leave memory at once).
  */
 const gameTimers = new Map<string, NodeJS.Timeout>();
 
@@ -968,10 +858,9 @@ function finishGame(game: Game, result: GameResult, now: number): void {
   game.drawOffer = null;
   game.endedAt = new Date(now);
   cancelGameTimer(game.gameId);
-  // Into the database, by the save rules (in the background).
+  // Into the database, by the save rules (in the background), and out of memory.
   saveFinishedGame(game);
-  // The game stays in memory only for the rematch window (none for a bot game).
-  startRematchWindow(game);
+  removeFinishedGame(game);
 }
 
 // ── A player's current games ─────────────────────────────────────────────────
@@ -1029,14 +918,13 @@ export function removeStaleWaitingGames(now: number = Date.now()): number {
 
 /** The live numbers for the admin dashboard. */
 export function getLiveGameStats() {
+  // Memory holds only waiting and active games (a finished one leaves at once, #177).
   const byStatus = { waiting: 0, active: 0, finished: 0 };
   for (const game of games.values()) byStatus[game.status]++;
   return {
     waiting: byStatus.waiting,
     active: byStatus.active,
-    /** Finished, still in memory for the rematch window. */
-    inRematchWindow: byStatus.finished,
-    /** MAX_LIVE_GAMES: creating a game is refused once waiting + active + inRematchWindow reach it. */
+    /** MAX_LIVE_GAMES: creating a game is refused once waiting + active reach it. */
     maxLiveGames: env.MAX_LIVE_GAMES,
     startedSinceServerStart: gamesStarted,
     finishedSinceServerStart: gamesFinished,
@@ -1046,8 +934,8 @@ export function getLiveGameStats() {
 /** Forget every game. For tests only. */
 export function clearGames(): void {
   for (const gameId of gameTimers.keys()) cancelGameTimer(gameId);
-  for (const timer of rematchWindowTimers.values()) clearTimeout(timer);
-  rematchWindowTimers.clear();
+  for (const timer of removalTimers) clearTimeout(timer);
+  removalTimers.clear();
   games.clear();
   gamesStarted = 0;
   gamesFinished = 0;

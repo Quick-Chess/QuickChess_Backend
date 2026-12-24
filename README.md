@@ -5,7 +5,7 @@
 ![Node.js 22+](https://img.shields.io/badge/node-%3E%3D22-brightgreen)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6)
 
-**QuickChess** is a real-time online chess game. Two players open the app in their browsers, and moves, clocks, draw offers and rematches are synced instantly over WebSockets.
+**QuickChess** is a real-time online chess game. Two players open the app in their browsers, and moves, clocks and draw offers are synced instantly over WebSockets.
 
 This repository is the **game server**. It handles accounts, validates every move, runs the clocks, decides how games end, and saves finished games. The web app lives in [QuickChess_Frontend](https://github.com/Quick-Chess/QuickChess_Frontend).
 
@@ -44,7 +44,7 @@ This repository is the **game server**. It handles accounts, validates every mov
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Accounts   | Sign-up, login, sessions in httpOnly cookies that renew while in use, logout per device                                                                             |
 | Games      | Create a game (White, Black or random), share an 8-character id or link, join, cancel before anyone joins                                                           |
-| Real time  | WebSocket: moves, clocks, draw offers, resignation, rematch, opponent presence, reconnects                                                                          |
+| Real time  | WebSocket: moves, clocks, draw offers, resignation, opponent presence, reconnects                                                                                   |
 | Rules      | Server-side move validation with [chess.js](https://github.com/jhlywa/chess.js): checkmate, stalemate, threefold repetition, fifty-move rule, insufficient material |
 | Time       | 10 minutes per player; a 60-second limit for White's first move; 1 minute to come back after a disconnect                                                           |
 | History    | Finished games saved with every move; past games (filters, pages), replays, win/loss/draw record                                                                    |
@@ -264,7 +264,7 @@ npm run check                 # typecheck + lint + format check + tests — run 
 **How the tests work:**
 
 - **No database:** the repositories are swapped for in-memory versions, so tests are fast and need no external services.
-- **No real waiting:** time-based rules (clocks, timeouts, rematch windows) use Jest fake timers.
+- **No real waiting:** time-based rules (clocks, timeouts, away limits) use Jest fake timers.
 
 **Writing tests:**
 

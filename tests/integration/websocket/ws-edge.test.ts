@@ -17,16 +17,7 @@ type Message = Record<string, unknown> & { type: string };
 
 // The games service, passed through unchanged unless a test replaces one action (ES modules
 // can't be spied on in place, so the server is loaded with this wrapper instead).
-const ACTIONS = [
-  'makeMove',
-  'resign',
-  'offerDraw',
-  'acceptDraw',
-  'declineDraw',
-  'offerRematch',
-  'acceptRematch',
-  'declineRematch',
-] as const;
+const ACTIONS = ['makeMove', 'resign', 'offerDraw', 'acceptDraw', 'declineDraw'] as const;
 type Action = (typeof ACTIONS)[number];
 const real = await import('../../../src/services/games.service.js');
 const replaced: Partial<Record<Action, (...args: unknown[]) => unknown>> = {};
@@ -306,36 +297,18 @@ describe('messages', () => {
     expect(error).toMatchObject({ code: 'INVALID_MESSAGE', message: 'Messages must be JSON text' });
   });
 
-  it('every game action reaches the game: move with promotion, draws, rematches', async () => {
+  it('every game action reaches the game: move with promotion, draws', async () => {
     const { white, black } = await playing();
     const calls: string[] = [];
     for (const name of ACTIONS) replaced[name] = () => void calls.push(name);
-    for (const type of [
-      'resign',
-      'offer_draw',
-      'accept_draw',
-      'decline_draw',
-      'offer_rematch',
-      'accept_rematch',
-      'decline_rematch',
-    ]) {
+    for (const type of ['resign', 'offer_draw', 'accept_draw', 'decline_draw']) {
       black.ws.send(JSON.stringify({ type }));
     }
     white.ws.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
     white.ws.send(JSON.stringify({ type: 'move', from: 'a7', to: 'a8', promotion: 'q' }));
-    for (let i = 0; i < 100 && calls.length < 9; i++) await new Promise((r) => setTimeout(r, 10));
+    for (let i = 0; i < 100 && calls.length < 6; i++) await new Promise((r) => setTimeout(r, 10));
     expect(calls.sort()).toEqual(
-      [
-        'acceptDraw',
-        'acceptRematch',
-        'declineDraw',
-        'declineRematch',
-        'makeMove',
-        'makeMove',
-        'offerDraw',
-        'offerRematch',
-        'resign',
-      ].sort(),
+      ['acceptDraw', 'declineDraw', 'makeMove', 'makeMove', 'offerDraw', 'resign'].sort(),
     );
     expect(gamesService.makeMove).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
       from: 'a7',

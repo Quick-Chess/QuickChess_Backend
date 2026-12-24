@@ -27,7 +27,7 @@ src/
   validators/          zod schemas, one file per feature
   services/            Business rules. Never touches req/res
     logs.service.ts    Saves log entries in the `logs` table (every 2 seconds)
-    games.service.ts   Live games (in memory): create, join, moves, clocks, endings, rematch
+    games.service.ts   Live games (in memory): create, join, moves, clocks, endings
     game-records.service.ts  Saving finished games; past games and the win/loss record
     players.service.ts The better-auth session cookie → the player (the one login check, for
                        HTTP and the WebSocket)

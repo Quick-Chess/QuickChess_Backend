@@ -212,7 +212,6 @@ describe('GET /admin/live', () => {
       games: {
         waiting: 0,
         active: 0,
-        inRematchWindow: 0,
         maxLiveGames: env.MAX_LIVE_GAMES,
         startedSinceServerStart: expect.any(Number),
         finishedSinceServerStart: expect.any(Number),

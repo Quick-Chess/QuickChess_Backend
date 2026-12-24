@@ -7,7 +7,6 @@
  */
 import { and, asc, desc, eq, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '../db/client.js';
-import { PG_FOREIGN_KEY_VIOLATION, findPgError } from '../db/errors.js';
 import {
   games,
   moves,
@@ -29,10 +28,7 @@ export type StatsOpponent = Exclude<OpponentFilter, 'all'>;
 
 /** Where finished games are stored. */
 export interface GamesRepository {
-  /**
-   * Save a finished game and its moves (none for some games), all or nothing. `rematchOf`
-   * must point to a saved game; if that earlier game was never saved, the link is dropped.
-   */
+  /** Save a finished game and its moves (none for some games), all or nothing. */
   insertFinishedGame(game: NewGameRow, gameMoves: NewMoveRow[]): Promise<void>;
   /**
    * One page of the account's saved games, newest first (by when they ended), and how many
@@ -59,17 +55,6 @@ export interface GamesRepository {
 }
 
 // ── Postgres ─────────────────────────────────────────────────────────────────
-
-// drizzle-kit's name for the games.rematch_of → games.id link (see the migration SQL).
-const REMATCH_OF_FK = 'games_rematch_of_games_id_fk';
-
-/** The game and its moves in ONE transaction: everything is saved or nothing is. */
-async function insertGame(game: NewGameRow, gameMoves: NewMoveRow[]): Promise<void> {
-  await getDb().transaction(async (tx) => {
-    await tx.insert(games).values(game);
-    if (gameMoves.length > 0) await tx.insert(moves).values(gameMoves);
-  });
-}
 
 /** "This user played white or black" (uses the two user id indexes). */
 const buildPlayedByCondition = (userId: string) =>
@@ -108,21 +93,12 @@ function buildOpponentCondition(opponent: OpponentFilter): SQL | undefined {
 
 /** The real implementation (exported for its own tests, tests/db/). */
 export const postgresGamesRepository: GamesRepository = {
+  // The game and its moves in ONE transaction: everything is saved or nothing is.
   async insertFinishedGame(game, gameMoves) {
-    try {
-      await insertGame(game, gameMoves);
-    } catch (error) {
-      const pg = findPgError(error);
-      if (
-        pg?.code === PG_FOREIGN_KEY_VIOLATION &&
-        pg.constraint === REMATCH_OF_FK &&
-        game.rematchOf
-      ) {
-        await insertGame({ ...game, rematchOf: null }, gameMoves);
-        return;
-      }
-      throw error;
-    }
+    await getDb().transaction(async (tx) => {
+      await tx.insert(games).values(game);
+      if (gameMoves.length > 0) await tx.insert(moves).values(gameMoves);
+    });
   },
 
   // Two queries (the page, the count), run together.

@@ -1,7 +1,6 @@
 /**
  * The games service's rarer paths (#120), next to games.service.test.ts: the live-game limit, a
- * timeout when the winner couldn't have checkmated, and a clock that ran out just before a
- * rematch request.
+ * timeout when the winner couldn't have checkmated, and a clock that ran out just before a move.
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -13,7 +12,6 @@ import {
   findGame,
   joinGame,
   makeMove,
-  offerRematch,
 } from '../../../src/services/games.service.js';
 
 const newPlayer = (): Player => {
@@ -58,24 +56,28 @@ describe('running out of time', () => {
 
     jest.advanceTimersByTime(11 * 60_000);
 
-    // (The finished game has also left memory after its rematch window: the object remains.)
+    // (The finished game has left memory, GitHub issue #177: the object remains.)
     expect(game).toMatchObject({
       status: 'finished',
       result: { winner: null, reason: 'timeout' },
     });
   });
 
-  it('a rematch request just after the clock ran out (before the timer fired) still works', () => {
+  it('a move just after the clock ran out (before the timer fired) → GAME_OVER; the game ends', () => {
     jest.useFakeTimers();
-    const { gameId, white } = gameInProgress();
+    const { gameId, black } = gameInProgress();
+    const game = findGame(gameId)!;
     // The time passes without the game's own timer having run yet.
     jest.setSystemTime(Date.now() + 11 * 60_000);
 
-    const game = offerRematch(gameId, white.playerId);
+    expect(() => makeMove(gameId, black.playerId, { from: 'b8', to: 'c6' })).toThrow(
+      expect.objectContaining({ statusCode: 409, code: 'GAME_OVER' }),
+    );
     expect(game).toMatchObject({
       status: 'finished',
       result: { winner: 'white', reason: 'timeout' },
     });
-    expect(game.rematch.offeredBy).toBe('white');
+    // Ended by that check, it left memory like any finished game (#177).
+    expect(findGame(gameId)).toBeUndefined();
   });
 });

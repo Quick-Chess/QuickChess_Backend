@@ -71,10 +71,8 @@ export interface PlayerSession {
   user: PublicUser;
   /** 'user' or 'admin' (the admin plugin, GitHub issue #133): requireAdmin checks it. */
   role: string;
-  /** better-auth's session id: its WebSocket connections close when it ends. */
+  /** better-auth's session id: its WebSocket connections close when it is signed out. */
   sessionId: string;
-  /** When the session ends unless it is used again (ms since 1970). */
-  expiresAt: number;
   /**
    * Cookies to send back (Set-Cookie): a renewed session or a refreshed cache. HTTP forwards
    * them, or the browser's cookie would run out 7 days after sign-in however often it is used.
@@ -127,7 +125,6 @@ export async function readPlayerSession(
     user: { username: name, email: user.email, createdAt: user.createdAt },
     role: user.role ?? 'user',
     sessionId: session.id,
-    expiresAt: session.expiresAt.getTime(),
     setCookies: responseHeaders.getSetCookie(),
   };
 }

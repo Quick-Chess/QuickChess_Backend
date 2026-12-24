@@ -24,11 +24,15 @@ JSON object with a `type`.
 3. Play with `{ "type": "move", "from": "e2", "to": "e4" }`: every action is on the connection's
    game, so messages carry no game id. A pawn reaching the last rank also needs
    `"promotion": "q"` (or `"r"`, `"b"`, `"n"`).
-4. When the game leaves server memory (rematch window over, rematch started, cancelled, removed),
-   the server sends the last `game_state`, then closes the connection with `4000`. After a
-   rematch, connect to `game.rematch.nextGameId`.
-5. When the session ends (signed out on this device, or expired), the server closes the
-   connection with `4409` (see [Session expiry and sign-out](#session-expiry-and-sign-out)).
+4. When the game leaves server memory, the server closes the connection with `4000`. A game
+   leaves memory **the moment it ends** (GitHub issue #177): the last `game_state` (the result)
+   comes first, then the close. A waiting game leaves when it is cancelled or removed. A finished
+   game is read only from the database from then on: open it from past games
+   (`GET /me/past-games/<id>`); a new connection to it gets `4404`.
+5. When the session ends (signed out, signed in on another device, banned, ended by an admin), the
+   server closes the connection with `4409` (see
+   [Session expiry and sign-out](#session-expiry-and-sign-out)). A session that only runs out
+   never closes a game connection.
 
 | Direction        | Message                                    | Meaning                                        |
 | ---------------- | ------------------------------------------ | ---------------------------------------------- |
@@ -37,9 +41,6 @@ JSON object with a `type`.
 | browser → server | `{ type: "offer_draw" }`                   | Offer a draw                                   |
 | browser → server | `{ type: "accept_draw" }`                  | Accept the opponent's offer; the game is drawn |
 | browser → server | `{ type: "decline_draw" }`                 | Decline the opponent's offer                   |
-| browser → server | `{ type: "offer_rematch" }`                | After the end: offer another game              |
-| browser → server | `{ type: "accept_rematch" }`               | Accept: a new game starts, colors swapped      |
-| browser → server | `{ type: "decline_rematch" }`              | Decline the rematch                            |
 | server → browser | `{ type: "authenticated", player }`        | Session and seat accepted                      |
 | server → browser | `{ type: "game_state", game, yourColor }`  | Full current state of your game                |
 | server → browser | `{ type: "opponent_presence", connected }` | Opponent has the game open (`true`) or not     |
@@ -57,8 +58,7 @@ new `game_state` to **both** players; the browser does not update its board unti
   `{ color: "white", from: "e2", to: "e4", san: "e4", clockMsLeft: 600000 }`. `san` is the usual
   written form (`Nf3`, `exd5`, `O-O`, `e8=Q+`); `clockMsLeft` is the mover's clock right after
   the move.
-- `clock`, `firstMoveMsLeft`, `disconnectMsLeft`, `drawOffer`, `rematch` and `result`: see
-  below.
+- `clock`, `firstMoveMsLeft`, `disconnectMsLeft`, `drawOffer` and `result`: see below.
 
 ## Bot games
 
@@ -99,7 +99,7 @@ GitHub issues #60 to #62. A game against the computer is started with `POST /gam
     game is saved (with the final line only) and replayable, but not counted in the stats.
   - Errors: `TAKEBACK_NOT_AVAILABLE` (none of your moves to take back, e.g. the bot is White
     and has played only its first move), `NOT_A_BOT_GAME` (a game between people),
-    `GAME_OVER`, and `TAKEBACK_TOO_SOON` (one takeback a second).
+    `GAME_OVER` (a deadline just passed), and `TAKEBACK_TOO_SOON` (one takeback a second).
 - **Hints** (#142): send `{ "type": "request_hint" }` on your turn.
   - The server's engine searches your best move at full strength for `BOT_HINT_MOVETIME_MS`
     (300 ms by default). Your clock keeps running meanwhile: it's your thinking time. A bot move
@@ -116,19 +116,20 @@ GitHub issues #60 to #62. A game against the computer is started with `POST /gam
     engine answers, the search stops and you get `HINT_NOT_AVAILABLE` (retryable): nothing is
     used up.
   - Errors: `HINT_LIMIT_REACHED` (all 3 used), `HINT_NOT_AVAILABLE` with
-    `details.retryable`, `NOT_A_BOT_GAME` (a game between people) and `GAME_OVER`.
+    `details.retryable`, `NOT_A_BOT_GAME` (a game between people) and `GAME_OVER` (a deadline
+    just passed).
     `HINT_NOT_AVAILABLE` has `retryable: false` when it's not your move or the engine is switched
     off. It has `retryable: true` when a hint is already being worked out, the position changed,
     or the engine was busy or failed: ask again.
-- **No rematch.** `offer_rematch`, `accept_rematch` and `decline_rematch` get
-  `NOT_ALLOWED_IN_BOT_GAME` ("Play again" creates a new bot game). When the game ends, the last
-  `game_state` is followed straight away by the close with `4000`.
+- **The end** is like any game's: the last `game_state`, then the close with `4000`. "Play
+  again" creates a new bot game.
 
 ## Game endings
 
 When a game ends, both players receive a `game_state` with `status: "finished"` and
 `result: { winner, reason }`. `winner` is `"white"`, `"black"`, or `null` (a draw; `reason` says
-which). Any further action gets `GAME_OVER`.
+which). Then the connection closes with `4000` and the game has left server memory (GitHub issue
+#177): there is no rematch, and the finished game is in past games (`GET /me/past-games/<id>`).
 
 | `reason`                | `winner`       | How                                                                     |
 | ----------------------- | -------------- | ----------------------------------------------------------------------- |
@@ -151,15 +152,6 @@ Automatic draws end the game at once; nobody has to claim them.
 open until the opponent sends `accept_draw` or `decline_draw`, or until **the next move by
 either player**: the opponent moving declines it, your own move withdraws it. If the opponent
 already offered, sending `offer_draw` yourself accepts theirs.
-
-**Rematch.** After the end, `offer_rematch` sets `game.rematch.offeredBy`. The opponent sends
-`accept_rematch` (or `offer_rematch` too) and the server creates a new game with the same players
-and colors swapped, already started; `game.rematch.nextGameId` in the finished game's last
-`game_state` (with `closed: true`) tells both browsers its id, the finished game leaves memory
-at once, and both connections to it are closed with `4000`; the browsers connect to the new id.
-`decline_rematch` sets `game.rematch.declinedBy`. Without a rematch, the window lasts 1 minute,
-or until either player leaves the game; then `game.rematch.closed` is `true`, the game leaves
-memory, and the remaining connection is closed with `4000`.
 
 **Absent players.** The two rules below catch a player who is **not there**; they never limit
 thinking time (only the clock does: a connected player who stops moving loses when their clock
@@ -208,35 +200,33 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Errors** (as `error` messages, sent only to the connection that caused them):
 
-| Code                      | When                                                                      |
-| ------------------------- | ------------------------------------------------------------------------- |
-| `INVALID_MESSAGE`         | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)               |
-| `NOT_AUTHENTICATED`       | More than 10 messages sent before `authenticated` (the first 10 are held) |
-| `RATE_LIMITED`            | Too many messages: this one (and more) was ignored. See limits below      |
-| `GAME_NOT_ACTIVE`         | Action sent before the opponent joined                                    |
-| `GAME_OVER`               | Action sent after the game finished (including your own time running out) |
-| `NOT_YOUR_TURN`           | Move sent on the opponent's turn                                          |
-| `ILLEGAL_MOVE`            | The rules don't allow it, or a promotion piece is missing (see message)   |
-| `DRAW_TOO_EARLY`          | `offer_draw` before the first move of the game                            |
-| `DRAW_ALREADY_OFFERED`    | `offer_draw` while your previous offer is still open                      |
-| `NO_DRAW_OFFER`           | `accept_draw` / `decline_draw` with no open offer from the opponent       |
-| `GAME_NOT_FINISHED`       | A rematch action while the game is still going                            |
-| `REMATCH_ALREADY_OFFERED` | `offer_rematch` while your offer is still open                            |
-| `NO_REMATCH_OFFER`        | `accept_rematch` / `decline_rematch` with no open offer                   |
-| `INTERNAL_ERROR`          | A bug on the server                                                       |
+| Code                   | When                                                                      |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `INVALID_MESSAGE`      | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)               |
+| `NOT_AUTHENTICATED`    | More than 10 messages sent before `authenticated` (the first 10 are held) |
+| `RATE_LIMITED`         | Too many messages: this one (and more) was ignored. See limits below      |
+| `GAME_NOT_ACTIVE`      | Action sent before the opponent joined                                    |
+| `GAME_OVER`            | A deadline passed (e.g. your own time ran out) just before the action     |
+| `GAME_NOT_FOUND`       | The game already left memory (an action in the moment before the close)   |
+| `NOT_YOUR_TURN`        | Move sent on the opponent's turn                                          |
+| `ILLEGAL_MOVE`         | The rules don't allow it, or a promotion piece is missing (see message)   |
+| `DRAW_TOO_EARLY`       | `offer_draw` before the first move of the game                            |
+| `DRAW_ALREADY_OFFERED` | `offer_draw` while your previous offer is still open                      |
+| `NO_DRAW_OFFER`        | `accept_draw` / `decline_draw` with no open offer from the opponent       |
+| `INTERNAL_ERROR`       | A bug on the server                                                       |
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                                                                 |
-| ------ | ------------------------------------------------------------------------------------------------------ |
-| `4000` | The game left server memory (after its last `game_state`): don't reconnect to it                       |
-| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                          |
-| `4403` | The game exists, but you don't play in it: don't retry                                                 |
-| `4404` | No such game (never existed, or already removed): don't retry                                          |
-| `4409` | The connection's session ended while connected (signed out, expired, banned): check over HTTP, sign in |
-| `4429` | Too many messages, or too many connections: don't retry                                                |
-| `1001` | Server shutting down (reconnect when it is back)                                                       |
-| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later            |
+| Code   | Reason                                                                                        |
+| ------ | --------------------------------------------------------------------------------------------- |
+| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it            |
+| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                 |
+| `4403` | The game exists, but you don't play in it: don't retry                                        |
+| `4404` | No such game (never existed, removed, or finished: see past games): don't retry               |
+| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in |
+| `4429` | Too many messages, or too many connections: don't retry                                       |
+| `1001` | Server shutting down (reconnect when it is back)                                              |
+| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later   |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
@@ -265,8 +255,8 @@ The session is better-auth's (GitHub issue #131): the cookie `qc.session_token`,
 by use over HTTP. It is read from the database when the connection opens (never from the
 5-minute cookie cache, so a session that just ended elsewhere is refused; if the database can't
 be reached, the connection closes with `1011` and the page tries again). A WebSocket read never
-renews the session: a socket can't deliver the renewed cookie. The session is followed while the
-connection stays open (GitHub issue #2):
+renews the session: a socket can't deliver the renewed cookie. While the connection stays open,
+only a session that is **ended** closes it (GitHub issues #2, #177):
 
 - **Signed out** (`POST /auth/logout`, or better-auth's `sign-out`): the session is deleted,
   and better-auth's session hook closes its connections at once with `4409` (reason
@@ -281,17 +271,12 @@ connection stays open (GitHub issue #2):
   shows that; signing in again answers `403 BANNED_USER` with the reason. A banned player in a
   game loses it by the 60-second disconnect rule. Any other ended session (an admin's "end
   sessions") closes with `Session ended`.
-- **Only those end a connection whose game is waiting or in play:** after it opens, the session
-  is not checked again until the game ends.
-- **Expired:** when the session's end time passes, the heartbeat (every 10 seconds) reads the
-  session again. Use renews it (the page's HTTP calls do), so it is usually still good: the
-  connection simply continues. If it really ended, the connection closes with `4409` (reason
-  `Session expired`).
-- **A player in a game may finish it** (PR #163 review): while the connection's game is waiting
-  or being played, running out of time doesn't close it (also not when an HTTP call finds the
-  session gone meanwhile). When the game finishes, after its result, the session is read again
-  and the connection closes with `4409` (`Session expired`) if it is gone. Signing out still
-  closes it at once, and a new connection always needs a valid session (`4401`).
+- **Running out of time never closes it** (PR #163 review: a player in a game may finish it).
+  After the connection opens, the session isn't checked again, also not when an HTTP call finds
+  it gone meanwhile. Every connection belongs to a waiting or active game, and the game's end
+  closes it with `4000` (GitHub issue #177; before, a finished game stayed open for a rematch,
+  and the session was read again then). Signing out still closes it at once, and a new
+  connection always needs a valid session (`4401`).
 
 After a `4409` the page asks over HTTP whether it is still signed in; if not, it shows sign-in.
 (Until frontend #123 it calls `POST /auth/refresh`, which always answers `401`: the same result.)

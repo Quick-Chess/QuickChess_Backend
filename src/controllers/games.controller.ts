@@ -43,7 +43,7 @@ export const cancelGame: RequestHandler = (req, res) => {
 
 /**
  * GET /games/:id (public: anyone with the link may look) → 200 game.
- * 404 GAME_NOT_FOUND (never existed, cancelled, or finished and its rematch window is over).
+ * 404 GAME_NOT_FOUND (never existed, cancelled, or finished: a finished game is in past games).
  */
 export const getGame: RequestHandler = (req, res) => {
   const { id: gameId } = gameIdSchema.parse(req.params);

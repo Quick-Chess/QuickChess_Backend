@@ -55,7 +55,6 @@ export interface InsightsSummary {
   games: {
     live: number;
     waiting: number;
-    inRematchWindow: number;
     maxLiveGames: number;
     startedSinceServerStart: number;
     finishedSinceServerStart: number;
@@ -63,7 +62,10 @@ export interface InsightsSummary {
     results30d: InsightTotals['results30d'];
     endReasons30d: InsightTotals['endReasons30d'];
     length30d: InsightTotals['length30d'];
-    /** Share of the last 30 days' games that were rematches (0–1); null without games. */
+    /**
+     * Share of the last 30 days' games that were rematches (0–1); null without games. Only games
+     * from before GitHub issue #177 can be rematches, so it falls to 0 within 30 days of it.
+     */
     rematchRate30d: number | null;
   };
   server: ProcessHealth & {
@@ -107,7 +109,6 @@ async function buildSummary(now: number): Promise<InsightsSummary> {
     games: {
       live: live.active,
       waiting: live.waiting,
-      inRematchWindow: live.inRematchWindow,
       maxLiveGames: live.maxLiveGames,
       startedSinceServerStart: live.startedSinceServerStart,
       finishedSinceServerStart: live.finishedSinceServerStart,

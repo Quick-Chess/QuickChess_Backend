@@ -25,7 +25,7 @@ export function onGameUpdated(listener: (game: Game) => void): () => void {
 }
 
 /**
- * Announce that a game left server memory (cancelled, removed, or its rematch window ended).
+ * Announce that a game left server memory (it finished, or it was cancelled or removed).
  * Sent after the game's last update, so the players first see the final state.
  */
 export function emitGameRemoved(gameId: string): void {

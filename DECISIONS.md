@@ -1618,8 +1618,8 @@ A second review, done one item at a time.
   the JSON). Every index also slows each log insert a little.
 - **Saved logs are never deleted** and contain IP addresses (Step 38): decide how long to keep them.
 - **Active games are never removed from memory** while being played (they end by themselves
-  through the clocks and the absence rules). Finished games leave after the rematch window
-  (Step 17); waiting ones when the creator is away for 1 minute (Step 47).
+  through the clocks and the absence rules). Finished games leave at once (Step 88); waiting
+  ones when the creator is away for 1 minute (Step 47).
 - No limits on how many games one client can create (no rate limiting on HTTP).
 - **No per-IP WebSocket limit** until the real client IP reaches Node (issue #6; Step 58).
 - No limit on repeated draw offers: a player can offer again right after a decline (annoying
@@ -1631,7 +1631,9 @@ A second review, done one item at a time.
   7 days (Step 80; better-auth's `revoke-sessions` could be exposed later).
 - No limit on login attempts (password guessing).
 - **Saving runs in the background**: in the few milliseconds between a game ending and its row
-  being written, it is in neither list. Not visible in practice.
+  being written, it is in neither memory nor the database (Step 88: a finished game leaves memory
+  at once). "View board" clicked in that moment gets `404`; the page says "Game not found. Try
+  refreshing the page." Not seen in practice.
 - Past games are sorted by `ended_at` with no index on it; fine for now. With many games per
   account, add indexes on (`white_user_id`, `ended_at`) and (`black_user_id`, `ended_at`).
 - **Neon's `sslmode=require`**: `pg` warns that its next major version will weaken it; use
@@ -2312,3 +2314,45 @@ The website and the app move from the temporary `/auth/*` wrappers to better-aut
 - **A WebSocket `error` now carries `details`** when the error has them (here `retryable`); before,
   details were dropped.
 - **Counters for monitoring:** `getHintCounts()` (requested, served, dropped, failed), read by #95.
+
+## Step 88 — A finished game leaves memory at once; no rematch (GitHub issue #177)
+
+- **Server memory holds only waiting and active games.** When a game ends, every connection gets
+  the final `game_state` (the result), the game leaves memory, and on the next tick its
+  connections close with `4000` (`removeFinishedGame`: out of the map at once, `game-removed` on
+  the next tick so the result goes out first). It is saved in the background as before and read
+  only from the database from then on (`/me/past-games/<id>`). _Before:_ a 60-second rematch
+  window (Step 17), shortened by a player leaving.
+- **The rematch is removed outright**, server and messages (`offer_rematch`, `accept_rematch`,
+  `decline_rematch` are now `INVALID_MESSAGE`; `rematch` / `rematchOf` left the game view; the
+  codes `GAME_NOT_FINISHED`, `REMATCH_ALREADY_OFFERED`, `NO_REMATCH_OFFER`,
+  `NOT_ALLOWED_IN_BOT_GAME` are gone). No code for older clients (the frontend dropped the
+  rematch in FE #166). _Not taken:_ keeping the messages as no-ops for old pages.
+- **A new connection to a finished game → `4404`**, with no database lookup: the WebSocket is for
+  live games only. `GET /games/<id>` and join → `404 GAME_NOT_FOUND`; an action on it →
+  `GAME_NOT_FOUND` too. `GAME_OVER` stays only for an action that arrives after a deadline passed
+  but before the game's timer ran (`endGameIfTimeIsUp` ends the game, then refuses). _Not taken:_
+  looking the id up in the database to answer "finished" (a query per refused connection, for a
+  page that should open past games anyway).
+- **Kept for old games:** the `rematch_of` column (no migration), `rematchOf` in past games and
+  Insights' `rematchRate30d` (it falls to 0 within 30 days). Nothing writes `rematch_of` now, so
+  the repository's retry without it (the foreign-key case) and `PG_FOREIGN_KEY_VIOLATION` are
+  removed; the game and its moves are one plain transaction.
+- **The session is no longer read again on a game connection** (user's call): neither at the end
+  of the game nor by the heartbeat. Since Step 80 a session that runs out doesn't close a
+  connection whose game is waiting or active; the re-read existed only for a finished game kept
+  open for a rematch. Every connection now belongs to a waiting or active game and the end
+  closes it, so `checkSessionAgain`, the connection's session expiry and `PlayerSession.expiresAt`
+  are gone, and the session hook's `expired` reason closes nothing (`ClosingReason` in
+  `ws-server.ts`). Sign-out, sign-in elsewhere, bans and "end sessions" still close at once
+  (`4409`). The heartbeat only pings.
+- **Bot games** behave as before (they already left memory on the next tick); the engine and the
+  bot services are untouched.
+- `getLiveGameStats` and `/admin/live` / Insights lose `inRematchWindow`.
+- **Tests:** the rematch and rematch-window tests are replaced by "a finished game leaves memory
+  at once" (each ending: the update while already out of memory, then `removed` on the next tick,
+  no timer left; not listed, joinable or resignable), over the WebSocket "the end of a game"
+  (resignation, checkmate, a draw agreed, the opponent away: the result then `4000`; a second tab
+  then gets `4404`; the rematch messages are `INVALID_MESSAGE`), a session that runs out mid-game
+  closing with `4000` (not `4409`) at the end, `GAME_OVER` for a move just after the clock ran
+  out, and the one-real-player safety net through a join instead of a rematch.

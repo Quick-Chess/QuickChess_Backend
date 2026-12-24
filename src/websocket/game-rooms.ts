@@ -38,19 +38,14 @@ export interface HeldMessage {
   isBinary: boolean;
 }
 
-/** The session behind a connection. */
+/**
+ * The session behind a connection. Only its id: the connection closes when that session is
+ * signed out or replaced. Its end time isn't kept: a session that runs out never closes a game
+ * connection (ws-server.ts, GitHub issue #177).
+ */
 export interface ConnectionSession {
-  /** better-auth's session id: the connection closes when that session ends. */
+  /** better-auth's session id. */
   id: string;
-  /**
-   * When the session ends unless it is used (ms since 1970). Sessions are renewed by use, so
-   * after this time the session is read again before the connection is closed (ws-server.ts).
-   */
-  expiresAt: number;
-  /** The connection request's Cookie header, to read the session again. Kept in memory only. */
-  cookie: string;
-  /** A second read is under way (at most one at a time). */
-  checking: boolean;
 }
 
 export class GameRooms {

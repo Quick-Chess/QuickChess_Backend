@@ -170,31 +170,6 @@ export interface PlayedMove extends ChessMove {
   clockMsLeft: number;
 }
 
-/**
- * After a game ends, it stays in server memory only for the rematch window: until
- * REMATCH_WINDOW_MS has passed or either player has left the game (no open connection),
- * whichever comes first. Then it exists only in the database (if it was saved).
- */
-export const REMATCH_WINDOW_MS = 60 * 1000;
-
-/**
- * "Play again": after a game ends, either player may offer a new game against the same
- * opponent. If the opponent accepts, a new game starts at once with the colors swapped.
- */
-export interface RematchState {
-  /** Who offered and is waiting for an answer; null = no open offer. */
-  offeredBy: Color | null;
-  /** Who declined the last offer (so the offerer can be told); null = nobody. */
-  declinedBy: Color | null;
-  /** The new game's id once accepted; both browsers go there. */
-  nextGameId: string | null;
-  /**
-   * true = the rematch window is over (time is up, or a player left): no more offers. The
-   * game's last update, sent just before it is removed from server memory.
-   */
-  closed: boolean;
-}
-
 export interface Game {
   /** Short shareable id, e.g. "k7Fq2xPa". */
   gameId: string;
@@ -231,10 +206,6 @@ export interface Game {
   drawOffer: Color | null;
   /** null until the game is finished. */
   result: GameResult | null;
-  /** After the end: an offer to play again (see RematchState). */
-  rematch: RematchState;
-  /** The game this one is a rematch of; null if it isn't one. */
-  rematchOf: string | null;
   /** A game against the computer; null for a game between two people. */
   bot: BotSettings | null;
   /** Moves taken back so far (bot games, #94); part of the bot's move token. */
@@ -270,8 +241,6 @@ export interface GameView {
   disconnectMsLeft: { white: number | null; black: number | null };
   drawOffer: Color | null;
   result: GameResult | null;
-  rematch: RematchState;
-  rematchOf: string | null;
   bot: BotView | null;
   takebacks: number;
   /** Hints shown so far (#142); 0 in a game between people. */
@@ -346,6 +315,7 @@ export interface PastGame {
   movesPlayed: number;
   /** Every move, in order. */
   moves: PlayedMove[];
+  /** Saved games from before GitHub issue #177 may be a rematch of another; null otherwise. */
   rematchOf: string | null;
   bot: BotView | null;
   takebacks: number;

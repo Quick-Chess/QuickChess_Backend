@@ -18,7 +18,6 @@ function finishedGame(id = '23456789'): Game {
     fen: '4k3/8/8/8/8/8/8/4K3 w - - 0 1',
     moves: [],
     result: { winner: null, reason: 'stalemate' },
-    rematchOf: null,
     takebacks: 0,
     hintsUsed: 0,
     hintPlies: [],

@@ -26,7 +26,6 @@ import {
   attachWebSocketServer,
   type WebSocketServerHandle,
 } from '../../../src/websocket/ws-server.js';
-import { getAuth } from '../../../src/auth/auth.js';
 import { clearUsers } from '../../support/memory-repositories.js';
 import { createSessionFor, storedSessions, testAuth } from '../../support/test-auth.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
@@ -34,7 +33,6 @@ import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../suppor
 import {
   WAITING_GAME_TTL_MS,
   clearGames,
-  closeFinishedGame,
   removeStaleWaitingGames,
 } from '../../../src/services/games.service.js';
 
@@ -173,6 +171,8 @@ async function connectToOwnGame(player?: TestPlayer) {
   return { client, gameId, player: owner };
 }
 
+const GAME_ENDED = { code: CLOSE_CODES.GAME_ENDED, reason: 'Game ended' };
+
 // ── tests ────────────────────────────────────────────────────────────────────
 
 describe('authentication (the session cookie)', () => {
@@ -253,19 +253,6 @@ describe('connecting to a game (GitHub issue #86)', () => {
       game: { gameId, status: 'waiting', white: null },
     });
     expect(await client.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
-  });
-
-  it('a finished game in its rematch window can be connected to (e.g. a second tab)', async () => {
-    const pair = await playingPair();
-    await actAndRead(pair, pair.white, { type: 'resign' });
-
-    const blackTab2 = await authenticatedClient(pair.bob, pair.gameId);
-
-    expect(await blackTab2.next()).toMatchObject({
-      type: 'game_state',
-      yourColor: 'black',
-      game: { status: 'finished', result: { winner: 'black', reason: 'resignation' } },
-    });
   });
 
   it('any URL but /ws/games/<well-formed game id> → HTTP 404, no connection', async () => {
@@ -543,15 +530,14 @@ describe('resign', () => {
     expect(await white.next()).toMatchObject({ type: 'game_state', game: expected });
   });
 
-  it('after the end, any action → GAME_OVER', async () => {
+  it('after the result, both connections close with 4000 (GitHub issue #177)', async () => {
     const { white, black } = await playingPair();
     black.send({ type: 'resign' });
     await black.next();
     await white.next();
 
-    white.send({ type: 'offer_draw' });
-
-    expect(await white.next()).toMatchObject({ type: 'error', code: 'GAME_OVER' });
+    expect(await white.closed).toEqual(GAME_ENDED);
+    expect(await black.closed).toEqual(GAME_ENDED);
   });
 });
 
@@ -721,72 +707,18 @@ async function actAndRead(
   return whiteState;
 }
 
-const GAME_ENDED = { code: CLOSE_CODES.GAME_ENDED, reason: 'Game ended' };
-
-describe('rematch over WebSocket', () => {
-  /** Resign, offer, accept: returns the new game's id, read from the old game's last state. */
-  async function startRematch(pair: Awaited<ReturnType<typeof playingPair>>): Promise<string> {
-    const { white, black } = pair;
-    await actAndRead(pair, white, { type: 'resign' });
-    expect(await actAndRead(pair, white, { type: 'offer_rematch' })).toMatchObject({
-      game: { rematch: { offeredBy: 'white', nextGameId: null } },
-    });
-    const state = (await actAndRead(pair, black, { type: 'accept_rematch' })) as unknown as {
-      game: { rematch: { nextGameId: string; closed: boolean } };
-    };
-    expect(state.game.rematch).toMatchObject({ nextGameId: expect.any(String), closed: true });
-    return state.game.rematch.nextGameId;
-  }
-
-  it('offer → accept: both get the new id, then both old connections close with 4000', async () => {
+describe('the removed rematch (GitHub issue #177)', () => {
+  it("'offer_rematch' is no longer a message → INVALID_MESSAGE; the game has no rematch state", async () => {
     const pair = await playingPair();
+    const { white } = pair;
+    const state = await actAndRead(pair, white, { type: 'move', from: 'e2', to: 'e4' });
+    expect(state.game).not.toHaveProperty('rematch');
+    expect(state.game).not.toHaveProperty('rematchOf');
 
-    await startRematch(pair);
-
-    expect(await pair.white.closed).toEqual(GAME_ENDED);
-    expect(await pair.black.closed).toEqual(GAME_ENDED);
-  });
-
-  it('both connect to the new game: colors swapped, nobody loses during the reconnect', async () => {
-    const pair = await playingPair();
-    const nextGameId = await startRematch(pair);
-
-    // Alice (now Black) connects first: Bob (now White) gets the 1-minute countdown.
-    const newBlack = await authenticatedClient(pair.alice, nextGameId);
-    expect(await newBlack.next()).toMatchObject({
-      type: 'game_state',
-      yourColor: 'black',
-      game: { gameId: nextGameId, status: 'active', disconnectMsLeft: { black: null } },
-    });
-    expect(await newBlack.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
-
-    // Bob connects: the countdown is cleared for both, and the game is played normally.
-    const newWhite = await authenticatedClient(pair.bob, nextGameId);
-    const cleared = { game: { disconnectMsLeft: { white: null, black: null } } };
-    expect(await newWhite.next()).toMatchObject({ ...cleared, yourColor: 'white' });
-    expect(await newBlack.next()).toMatchObject(cleared);
-
-    newWhite.send({ type: 'move', from: 'e2', to: 'e4' });
-    expect(await newBlack.next()).toMatchObject({
-      game: { status: 'active', moves: [{ san: 'e4' }] },
-    });
-  });
-
-  it('the old game id is gone: connecting to it → 4404', async () => {
-    const pair = await playingPair();
-    await startRematch(pair);
-
-    const late = await connect(pair.gameId, pair.alice.cookie);
-
-    expect((await late.closed).code).toBe(CLOSE_CODES.GAME_NOT_FOUND);
-  });
-
-  it('before the game is over → GAME_NOT_FINISHED', async () => {
-    const { white } = await playingPair();
-
-    white.send({ type: 'offer_rematch' });
-
-    expect(await white.next()).toMatchObject({ type: 'error', code: 'GAME_NOT_FINISHED' });
+    for (const type of ['offer_rematch', 'accept_rematch', 'decline_rematch']) {
+      white.send({ type });
+      expect(await white.next()).toMatchObject({ type: 'error', code: 'INVALID_MESSAGE' });
+    }
   });
 });
 
@@ -817,76 +749,84 @@ describe('the removed takeback (undo)', () => {
   });
 });
 
-describe('rematch window over WebSocket', () => {
-  /** Read messages until one matches (at most `limit`); fails the test if none does. */
-  async function nextWhere(
-    client: TestClient,
-    matches: (message: Message) => boolean,
-    limit = 5,
-  ): Promise<Message> {
-    for (let i = 0; i < limit; i++) {
+// GitHub issue #177: memory holds only waiting and active games. At the end every connection of
+// the game gets the final game_state (the result), then 4000; the game is then read only from the
+// database (past games), so a new connection or GET /games/<id> finds nothing.
+describe('the end of a game (GitHub issue #177)', () => {
+  /** Read messages until the finished game_state; then the connection closes with 4000. */
+  async function expectResultThenClosed(client: TestClient, result: object): Promise<void> {
+    for (;;) {
       const message = await client.next();
-      if (matches(message)) return message;
+      if ((message as { game?: { status?: string } }).game?.status !== 'finished') continue;
+      expect(message).toMatchObject({ type: 'game_state', game: { result } });
+      break;
     }
-    throw new Error(`no matching message in the next ${limit}`);
+    expect(await client.closed).toEqual(GAME_ENDED);
   }
 
-  const rematchClosed = (message: Message) =>
-    (message as { game?: { rematch?: { closed?: boolean } } }).game?.rematch?.closed === true;
+  /** Both players get the result, then 4000; the game has left memory. */
+  async function expectEnded(
+    pair: Awaited<ReturnType<typeof playingPair>>,
+    result: object,
+  ): Promise<void> {
+    await expectResultThenClosed(pair.white, result);
+    await expectResultThenClosed(pair.black, result);
+    expect((await request(server).get(`/games/${pair.gameId}`)).status).toBe(404);
+  }
 
-  it('both players still on the page → the finished game stays (rematch possible)', async () => {
+  it('resignation → both get the result, then 4000', async () => {
     const pair = await playingPair();
-    const { gameId, white } = pair;
-    await actAndRead(pair, white, { type: 'resign' });
-
-    const res = await request(server).get(`/games/${gameId}`);
-
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ status: 'finished', rematch: { closed: false } });
+    pair.black.send({ type: 'resign' });
+    await expectEnded(pair, { winner: 'white', reason: 'resignation' });
   });
 
-  it('a player leaving after the game → the other is told rematch.closed, then closed with 4000', async () => {
+  it('checkmate → both get the result, then 4000', async () => {
     const pair = await playingPair();
-    const { gameId, white, black } = pair;
-    await actAndRead(pair, white, { type: 'resign' });
-
-    black.ws.close();
-
-    expect(await nextWhere(white, rematchClosed)).toMatchObject({
-      type: 'game_state',
-      game: { status: 'finished', rematch: { offeredBy: null, closed: true } },
-    });
-    expect(await white.closed).toEqual(GAME_ENDED);
-    expect((await request(server).get(`/games/${gameId}`)).status).toBe(404);
+    const { white, black } = pair;
+    for (const [player, from, to] of [
+      [white, 'f2', 'f3'],
+      [black, 'e7', 'e5'],
+      [white, 'g2', 'g4'],
+    ] as const) {
+      await actAndRead(pair, player, { type: 'move', from, to });
+    }
+    black.send({ type: 'move', from: 'd8', to: 'h4' });
+    await expectEnded(pair, { winner: 'black', reason: 'checkmate' });
   });
 
-  it('the game ending while a player is away → the window closes at once; 4000', async () => {
+  it('a draw agreed → both get the result, then 4000', async () => {
     const pair = await playingPair();
-    const { gameId, white, black } = pair;
+    const { white, black } = pair;
+    await actAndRead(pair, white, { type: 'move', from: 'e2', to: 'e4' });
+    await actAndRead(pair, black, { type: 'move', from: 'e7', to: 'e5' });
+    await actAndRead(pair, white, { type: 'offer_draw' });
+    black.send({ type: 'accept_draw' });
+    await expectEnded(pair, { winner: null, reason: 'draw_agreed' });
+  });
+
+  it('the game ending while the opponent is away → the player still there gets it, then 4000', async () => {
+    const pair = await playingPair();
+    const { white, black } = pair;
     await actAndRead(pair, white, { type: 'move', from: 'e2', to: 'e4' });
     black.ws.close();
     await white.nextPresence(); // connected: false
 
     white.send({ type: 'resign' });
 
-    expect(await nextWhere(white, rematchClosed)).toMatchObject({
-      game: { result: { winner: 'black', reason: 'resignation' } },
-    });
-    expect(await white.closed).toEqual(GAME_ENDED);
-    expect((await request(server).get(`/games/${gameId}`)).status).toBe(404);
+    await expectResultThenClosed(white, { winner: 'black', reason: 'resignation' });
   });
 
-  it('the window running out with both still there → both get rematch.closed, then 4000', async () => {
+  it('a new connection to the finished game (e.g. a second tab) → 4404, like an unknown game', async () => {
     const pair = await playingPair();
-    const { gameId, white, black } = pair;
-    await actAndRead(pair, white, { type: 'resign' });
+    pair.black.send({ type: 'resign' });
+    await expectEnded(pair, { winner: 'white', reason: 'resignation' });
 
-    closeFinishedGame(gameId); // what the REMATCH_WINDOW_MS timer runs
+    const late = await connect(pair.gameId, pair.bob.cookie);
 
-    for (const client of [white, black]) {
-      expect(await client.next()).toMatchObject({ game: { rematch: { closed: true } } });
-      expect(await client.closed).toEqual(GAME_ENDED);
-    }
+    expect(await late.closed).toEqual({
+      code: CLOSE_CODES.GAME_NOT_FOUND,
+      reason: 'Game not found',
+    });
   });
 });
 
@@ -1015,10 +955,9 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
   });
 
   /**
-   * The shared HTTP server with a fast heartbeat (the shared WebSocket server checks every 10 s)
-   * until stop(). It replaces the shared WebSocket server for the test, not runs next to it: both
-   * would follow the same games, and one without the players would end a finished game's rematch
-   * window (no one present there) and remove the game.
+   * The shared HTTP server with a fast heartbeat (the shared WebSocket server pings every 10 s)
+   * until stop(), so a test sees many heartbeats run. It replaces the shared WebSocket server for
+   * the test, not runs next to it: both would follow the same games' events.
    */
   async function startFastServer() {
     wsServer.close();
@@ -1032,13 +971,13 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     };
   }
 
-  /** A player signed in on two devices (two sessions), and a game of theirs. */
   /** A player in a game, and their sign-in on another device (which ends the first session). */
   async function signInElsewhere(player: TestPlayer) {
     return (await createSessionFor(player.playerId)).cookie;
   }
 
-  it('messages are handled after the end time too: only the heartbeat checks the session', async () => {
+  // GitHub issue #177: a game connection's session is checked only when it connects.
+  it("messages are handled after the session's end time too: it is never checked again", async () => {
     const { client } = await connectToOwnGame();
 
     moveClockBy(7 * DAY_MS + 1_000);
@@ -1077,22 +1016,9 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     return { gameId, alice, bob, white, black };
   }
 
-  /**
-   * playOn, then Black resigns: the game is finished (both still there: rematch possible).
-   * Alice's session ends 1 s after she connects, after the game (the clock isn't moved: days
-   * later the finished game would have left memory too).
-   */
-  const SESSION_MS = 1_000;
-  async function finishedOn(base: string, beforeTheEnd?: (alice: TestPlayer) => Promise<void>) {
-    const pair = await playOn(base, { aliceSessionMs: SESSION_MS });
-    await beforeTheEnd?.(pair.alice);
-    pair.black.send({ type: 'resign' });
-    await readUntil(pair.white, hasStatus('finished'));
-    return pair;
-  }
-
   // PR #163 review: a player in a game may finish it, even if their session runs out meanwhile.
-  it('a session that runs out mid-game: the game goes on to the end, then the connection closes', async () => {
+  // GitHub issue #177: the end closes every connection of the game with 4000, this one too.
+  it('a session that runs out mid-game: the game goes on to the end, then closes with 4000', async () => {
     const fast = await startFastServer();
     try {
       const { alice, white, black } = await playOn(fast.base, { aliceSessionMs: 200 });
@@ -1109,12 +1035,8 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
       black.send({ type: 'resign' });
 
       await readUntil(white, hasStatus('finished')); // the result arrives first
-      expect(await white.closed).toEqual({
-        code: CLOSE_CODES.TOKEN_EXPIRED,
-        reason: 'Session expired',
-      });
-      // Bob's session is fine: his connection ends only because Alice left the finished game
-      // (no rematch possible, so it leaves memory).
+      // "Game ended", not 4409: the expired session never closes a game connection.
+      expect(await white.closed).toEqual(GAME_ENDED);
       expect(await black.closed).toEqual(GAME_ENDED);
     } finally {
       fast.stop();
@@ -1149,57 +1071,6 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     expect(black.ws.readyState).toBe(WebSocket.OPEN);
     const game = await request(server).get(`/games/${gameId}`);
     expect(game.body.status).toBe('active');
-  });
-
-  it('after the game: the heartbeat closes a connection whose session ran out with 4409', async () => {
-    const fast = await startFastServer();
-    try {
-      const { white } = await finishedOn(fast.base);
-      expect(white.ws.readyState).toBe(WebSocket.OPEN); // not past its end yet
-
-      expect(await white.closed).toEqual({
-        code: CLOSE_CODES.TOKEN_EXPIRED,
-        reason: 'Session expired',
-      });
-    } finally {
-      fast.stop();
-    }
-  });
-
-  it('after the game: a session renewed over HTTP meanwhile keeps its connection', async () => {
-    const fast = await startFastServer();
-    try {
-      // The page's HTTP calls renew the session (7 days from now; it was due within a day)…
-      const { white } = await finishedOn(fast.base, async (alice) => {
-        await request(server).get('/me').set('Cookie', alice.cookie).expect(200);
-      });
-      // …so past the end time the connection knew, the heartbeat finds it still good.
-      await wait(SESSION_MS + 300);
-
-      expect(white.ws.readyState).toBe(WebSocket.OPEN);
-    } finally {
-      fast.stop();
-    }
-  });
-
-  it('after the game: a failed session check keeps the connection (the next heartbeat tries again)', async () => {
-    const fast = await startFastServer();
-    try {
-      const { white: client } = await finishedOn(fast.base);
-      const getSession = jest
-        .spyOn(getAuth().api, 'getSession')
-        .mockRejectedValue(new Error('database unreachable'));
-
-      await wait(SESSION_MS + 300);
-
-      expect(getSession).toHaveBeenCalled();
-      expect(client.ws.readyState).toBe(WebSocket.OPEN);
-      // Once the check works again, the expired session is closed.
-      getSession.mockRestore();
-      expect((await client.closed).code).toBe(CLOSE_CODES.TOKEN_EXPIRED);
-    } finally {
-      fast.stop();
-    }
   });
 
   it("sign-out closes that session's connections with 4409 at once; other players stay", async () => {

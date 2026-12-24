@@ -1,6 +1,6 @@
 /**
  * The games repository against a real Postgres (PGlite, #119): saving a game with its moves in
- * one transaction, rematch links, the past-games list (filters, order, pages), one game, stats.
+ * one transaction, old rematch links, the past-games list (filters, order, pages), one game, stats.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import { postgresGamesRepository as games } from '../../src/repositories/games.repository.js';
@@ -48,7 +48,8 @@ describe('saving a finished game', () => {
     expect(await database.query('select * from moves')).toEqual([]);
   });
 
-  it('keeps the link to the game it was a rematch of', async () => {
+  // Nothing writes rematch_of since GitHub issue #177; games saved before it keep their link.
+  it('keeps the link to the game it was a rematch of (games from before #177)', async () => {
     const first = finishedGame(alice, bob);
     await games.insertFinishedGame(first, []);
     const rematch = finishedGame(bob, alice, { rematchOf: first.id });
@@ -56,21 +57,13 @@ describe('saving a finished game', () => {
     expect((await games.findSavedGameOf(alice.id, rematch.id))?.game.rematchOf).toBe(first.id);
   });
 
-  it('a rematch of a game that was never saved is saved without the link', async () => {
-    const rematch = finishedGame(alice, bob, { rematchOf: 'unsaved1' });
-    await games.insertFinishedGame(rematch, moveRows(rematch.id, 2));
-    const saved = await games.findSavedGameOf(alice.id, rematch.id);
-    expect(saved?.game.rematchOf).toBeNull();
-    expect(saved?.moves).toHaveLength(2);
-  });
-
-  it('other errors are passed on (a game saved twice)', async () => {
+  it('a game saved twice is refused', async () => {
     const game = finishedGame(alice, bob);
     await games.insertFinishedGame(game, []);
     await expect(games.insertFinishedGame(game, [])).rejects.toThrow();
   });
 
-  it('a game whose player account is unknown is refused (no rematch link to drop)', async () => {
+  it('a game whose player account is unknown is refused', async () => {
     const game = finishedGame({ id: '00000000-0000-0000-0000-000000000000', name: 'ghost' }, bob);
     await expect(games.insertFinishedGame(game, [])).rejects.toThrow();
   });
