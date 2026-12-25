@@ -90,6 +90,7 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 
 - **The shared test database is public** (anyone can read it): fake data only, data older than 7 days is deleted nightly, logs are never saved there, contributors can't migrate it ([docs/test-database.md](docs/test-database.md)).
 - Database choice: exactly one of `USE_TEST_DATABASE=true` or `DATABASE_URL`; both or neither stops the server.
+- Sign-in and sign-up are limited per IP address (#5: `RATE_LIMIT_SIGN_IN`, `RATE_LIMIT_SIGN_UP`; better-auth's limiter, in memory), read from nginx's `X-Real-IP`. Locally there is no such header, so every client shares one count: a restart resets it.
 - `GET /games/:id` is public (anyone with the link sees the game).
 - A finished game whose id is already saved is stored under a new id (#89).
 - Windows: `tsx watch` can outlive its terminal and keep port 3000 busy; find the PID before starting another server.

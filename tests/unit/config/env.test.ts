@@ -49,6 +49,8 @@ describe('parseEnv', () => {
       WS_MESSAGE_BURST: 8,
       WS_STRIKES_BEFORE_CLOSE: 2,
       WS_MAX_CONNECTIONS_PER_PLAYER: 4,
+      RATE_LIMIT_SIGN_IN: 10,
+      RATE_LIMIT_SIGN_UP: 5,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
       ANDROID_DOWNLOAD_URL:
         'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
@@ -102,6 +104,23 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...VALID, TRUST_PROXY_HOPS: '0' }).TRUST_PROXY_HOPS).toBe(0);
     for (const bad of ['-1', '1.5', 'one', 'true']) {
       expect(parseError({ ...VALID, TRUST_PROXY_HOPS: bad })).toContain('TRUST_PROXY_HOPS');
+    }
+  });
+
+  it('the sign-in limits (#5): optional (10, 5); a set value must be a whole number from 1', () => {
+    const keys = ['RATE_LIMIT_SIGN_IN', 'RATE_LIMIT_SIGN_UP'];
+    expect(parseEnv({ ...VALID, RATE_LIMIT_SIGN_IN: ' ' })).toMatchObject({
+      RATE_LIMIT_SIGN_IN: 10,
+      RATE_LIMIT_SIGN_UP: 5,
+    });
+    const high = Object.fromEntries(keys.map((key) => [key, '1000']));
+    expect(parseEnv({ ...VALID, ...high })).toMatchObject(
+      Object.fromEntries(keys.map((key) => [key, 1000])),
+    );
+    for (const key of keys) {
+      for (const bad of ['0', '-1', '2.5', 'many']) {
+        expect(parseError({ ...VALID, [key]: bad })).toContain(key);
+      }
     }
   });
 

@@ -17,6 +17,8 @@
  *   admins and bans                               the admin plugin (GitHub issue #133): users.role
  *                                                 'admin' may use the dashboard; a banned user
  *                                                 can't sign in, and banning ends their sessions
+ *   limits                                        its rate limiter, per IP address (#5): sign-in
+ *                                                 and sign-up attempts (see rateLimit below)
  *
  * Every setting is passed in explicitly: better-auth would otherwise read BETTER_AUTH_* from
  * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
@@ -212,6 +214,12 @@ export function createAuth(database: AuthDatabase) {
       cookiePrefix: 'qc',
       useSecureCookies: false,
       defaultCookieAttributes: { httpOnly: true, sameSite: 'lax', secure: true, path: '/' },
+      // The client's address for its limiter (rateLimit below, GitHub issue #5): X-Real-IP,
+      // which nginx sets to the address that connected to it, replacing whatever the client
+      // sent (docs/production-checklist.md). better-auth only sees headers, not Express's
+      // req.ip. Without the header (your machine, the end-to-end tests: no nginx) every client
+      // shares one count per route, and better-auth logs a warning once.
+      ipAddress: { ipAddressHeaders: ['x-real-ip'] },
     },
     session: SESSION,
 
@@ -369,9 +377,24 @@ export function createAuth(database: AuthDatabase) {
       }),
     },
 
-    // Its own limiter is off until GitHub issue #5 (it needs the real client address behind
-    // nginx). Set here because its default depends on NODE_ENV.
-    rateLimit: { enabled: false },
+    // Its limiter (GitHub issue #5), per IP address (advanced.ipAddress above) and route, in this
+    // server's memory: a restart forgets it, like the live games. `enabled` is set because its
+    // default depends on NODE_ENV. Over a limit, better-auth answers 429 itself
+    // ({ message } and X-Retry-After) before any hook runs; the request log and the Insights
+    // numbers count it like every 429 (request-logger.ts).
+    // Each count (per IP address and route) starts again only after a whole window with no
+    // allowed request: the window runs from the last allowed one, not the first.
+    //   every route      100, window 10 s (its default)
+    //   /sign-in/…       RATE_LIMIT_SIGN_IN, window 15 min, each sign-in route counted on its own
+    //   /sign-up/…       RATE_LIMIT_SIGN_UP, window 1 hour
+    rateLimit: {
+      enabled: true,
+      storage: 'memory',
+      customRules: {
+        '/sign-in/*': { window: 15 * 60, max: env.RATE_LIMIT_SIGN_IN },
+        '/sign-up/*': { window: 60 * 60, max: env.RATE_LIMIT_SIGN_UP },
+      },
+    },
     telemetry: { enabled: false },
     // Its messages go to this project's logs (saved and shown on the admin dashboard), with
     // their arguments laid out so the logger can hide secrets in them (log-context.ts).
