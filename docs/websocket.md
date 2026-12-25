@@ -83,19 +83,17 @@ GitHub issues #60 to #62. A game against the computer is started with `POST /gam
   `result.abortedBecause: "engine_failure"`: show "The computer had a problem; this game won't
   count". `result.abortedBecause` is `"no_first_move"` for the opening-move case; it is only in
   live games (past games show `aborted` alone).
-- **Draw offers.** `offer_draw` works as with a person; the bot's answer (`accept_draw` or
-  `decline_draw` on its side) arrives as a normal `game_state`, usually within 1 second and
-  always within about 2. It accepts only when it isn't better (its evaluation at most +0.3
-  pawns) and each side has at most 13 points of pieces left (queen 9, rook 5, bishop or knight 3;
-  pawns not counted). Another offer within 5 moves of a declined one is declined at once. On its
-  own turn the bot answers your offer before it moves. It never offers a draw and never resigns.
+- **No draw offers** (#185). `offer_draw`, `accept_draw` and `decline_draw` get the error
+  `NO_DRAW_IN_BOT_GAME` and change nothing; `game.drawOffer` is always `null`. Automatic draws
+  (stalemate, threefold repetition, the 50-move rule, insufficient material, a flag against a
+  lone king) end bot games as usual. The bot never offers a draw and never resigns.
 - **Takebacks** (#94): send `{ "type": "takeback" }`.
   - On your turn it takes back the bot's last move and yours before it (2 moves); while the bot
     is thinking, it takes back your last move (1 move) and the bot's search is dropped.
   - Clocks aren't restored: time spent stays spent, and the clock of the side to move runs.
     Taking back White's opening move goes back to the start: no clock runs and White has a new
     60 s for the first move.
-  - An open draw offer ends. `game.takebacks` goes up and `game.assisted` becomes `true`: the
+  - `game.takebacks` goes up and `game.assisted` becomes `true`: the
     game is saved (with the final line only) and replayable, but not counted in the stats.
   - Errors: `TAKEBACK_NOT_AVAILABLE` (none of your moves to take back, e.g. the bot is White
     and has played only its first move), `NOT_A_BOT_GAME` (a game between people),
@@ -200,20 +198,21 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Errors** (as `error` messages, sent only to the connection that caused them):
 
-| Code                   | When                                                                      |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `INVALID_MESSAGE`      | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)               |
-| `NOT_AUTHENTICATED`    | More than 10 messages sent before `authenticated` (the first 10 are held) |
-| `RATE_LIMITED`         | Too many messages: this one (and more) was ignored. See limits below      |
-| `GAME_NOT_ACTIVE`      | Action sent before the opponent joined                                    |
-| `GAME_OVER`            | A deadline passed (e.g. your own time ran out) just before the action     |
-| `GAME_NOT_FOUND`       | The game already left memory (an action in the moment before the close)   |
-| `NOT_YOUR_TURN`        | Move sent on the opponent's turn                                          |
-| `ILLEGAL_MOVE`         | The rules don't allow it, or a promotion piece is missing (see message)   |
-| `DRAW_TOO_EARLY`       | `offer_draw` before the first move of the game                            |
-| `DRAW_ALREADY_OFFERED` | `offer_draw` while your previous offer is still open                      |
-| `NO_DRAW_OFFER`        | `accept_draw` / `decline_draw` with no open offer from the opponent       |
-| `INTERNAL_ERROR`       | A bug on the server                                                       |
+| Code                   | When                                                                                |
+| ---------------------- | ----------------------------------------------------------------------------------- |
+| `INVALID_MESSAGE`      | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)                         |
+| `NOT_AUTHENTICATED`    | More than 10 messages sent before `authenticated` (the first 10 are held)           |
+| `RATE_LIMITED`         | Too many messages: this one (and more) was ignored. See limits below                |
+| `GAME_NOT_ACTIVE`      | Action sent before the opponent joined                                              |
+| `GAME_OVER`            | A deadline passed (e.g. your own time ran out) just before the action               |
+| `GAME_NOT_FOUND`       | The game already left memory (an action in the moment before the close)             |
+| `NOT_YOUR_TURN`        | Move sent on the opponent's turn                                                    |
+| `ILLEGAL_MOVE`         | The rules don't allow it, or a promotion piece is missing (see message)             |
+| `DRAW_TOO_EARLY`       | `offer_draw` before the first move of the game                                      |
+| `DRAW_ALREADY_OFFERED` | `offer_draw` while your previous offer is still open                                |
+| `NO_DRAW_OFFER`        | `accept_draw` / `decline_draw` with no open offer from the opponent                 |
+| `NO_DRAW_IN_BOT_GAME`  | `offer_draw` / `accept_draw` / `decline_draw` in a game against the computer (#185) |
+| `INTERNAL_ERROR`       | A bug on the server                                                                 |
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 

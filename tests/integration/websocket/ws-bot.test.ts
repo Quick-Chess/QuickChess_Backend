@@ -2,7 +2,7 @@
  * A bot game over a real WebSocket (GitHub issue #60): the player connects, plays, and receives
  * the bot's moves as ordinary game_state messages, until the bot mates them (the scenario of the
  * end-to-end test in QuickChess_E2E#14, with BOT_FAKE_LINE's script). And the bot-game rules
- * (#61) as a browser sees them: a draw answer as a normal game_state. And
+ * (#61) as a browser sees them: no draw offers (#185), an error the player alone gets. And
  * hints (#142): request_hint → the new count in game_state, then 'hint' to that connection only.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
@@ -175,7 +175,7 @@ describe('a bot game over the WebSocket', () => {
     });
   });
 
-  it('a draw offer gets its answer as a normal game_state (#61)', async () => {
+  it('draw messages are refused with NO_DRAW_IN_BOT_GAME; the game goes on (#185)', async () => {
     const alice = await createTestPlayer();
     const strength = resolveBotStrength(
       { level: 1 },
@@ -184,22 +184,24 @@ describe('a bot game over the WebSocket', () => {
     const { gameId } = createBotGame(alice, 'white', strength, null);
     const client = await connect(gameId, alice.cookie);
     await client.waitFor((m) => m.type === 'game_state');
-
     client.send({ type: 'move', from: 'e2', to: 'e4' });
     await client.waitFor(stateWith((game) => game.moves.length === 2));
+    const statesBefore = client.received.filter((m) => m.type === 'game_state').length;
 
-    // Every piece is on the board: the bot declines at once, the game goes on.
-    client.send({ type: 'offer_draw' });
-    const offered = await client.waitFor(
-      (m) => m.type === 'game_state' && (m.game as { drawOffer: unknown }).drawOffer === 'white',
-    );
-    const answered = await client.waitFor(
-      (m) =>
-        client.received.indexOf(m) > client.received.indexOf(offered) &&
-        stateWith((game) => game.moves.length === 2)(m) &&
-        (m.game as { drawOffer: unknown }).drawOffer === null,
-    );
-    expect(answered.game).toMatchObject({ status: 'active' });
+    for (const type of ['offer_draw', 'accept_draw', 'decline_draw']) {
+      const sentAt = client.received.length;
+      client.send({ type });
+      const error = await client.waitFor(
+        (m) => client.received.indexOf(m) >= sentAt && m.type === 'error',
+      );
+      expect(error).toMatchObject({ code: 'NO_DRAW_IN_BOT_GAME' });
+    }
+
+    // No game_state for a refused message: nothing changed. The game still plays on.
+    expect(client.received.filter((m) => m.type === 'game_state')).toHaveLength(statesBefore);
+    client.send({ type: 'move', from: 'd2', to: 'd4' });
+    const after = await client.waitFor(stateWith((game) => game.moves.length === 4));
+    expect(after.game).toMatchObject({ status: 'active', drawOffer: null });
   });
 
   it('a takeback over the WebSocket, then the game goes on to the end; the saved game has the final line (#94)', async () => {

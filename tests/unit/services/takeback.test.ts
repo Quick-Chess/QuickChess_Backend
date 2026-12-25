@@ -23,7 +23,6 @@ import {
   getGameView,
   joinGame,
   makeMove,
-  offerDraw,
   resign,
   takeback,
 } from '../../../src/services/games.service.js';
@@ -121,14 +120,6 @@ describe('on the player’s turn: the bot’s move and the player’s move befor
     expect(game.clock.running).toBeNull();
     expect(game.clock.blackMs).toBeLessThanOrEqual(blackMsBefore); // the bot's time stays spent
     expect(game.firstMoveDeadline).toBeGreaterThan(Date.now() + 59_000);
-  });
-
-  it('an open draw offer is cleared', async () => {
-    const { game, player } = await gameOnPlayersTurn();
-    offerDraw(game.gameId, player.playerId);
-    expect(game.drawOffer).toBe('white');
-    takeback(game.gameId, player.playerId);
-    expect(game.drawOffer).toBeNull();
   });
 });
 

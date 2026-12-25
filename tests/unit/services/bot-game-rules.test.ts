@@ -1,19 +1,16 @@
 /**
- * The rules of a game against the computer (GitHub issue #61), with the FakeEngine: draw
- * answers, the away limit, the aborted opening, the end of the game, the out-of-time log, and the bot's
+ * The rules of a game against the computer (GitHub issue #61), with the FakeEngine: no draw
+ * offers (#185), the away limit, the aborted opening, the end of the game, the out-of-time log, and the bot's
  * clock over a long game. The timing rules run on jest's fake timers.
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
-  EngineBusyError,
   FakeEngine,
   resolveBotStrength,
   setEngine,
-  type Engine,
   type SearchRequest,
 } from '../../../src/engine/index.js';
-import { DRAW_EVAL_MS } from '../../../src/game/bot-draw.js';
 import { legalUciMoves } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type Game, type Player } from '../../../src/game/types.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
@@ -32,7 +29,10 @@ import {
   clearGames,
   createGame,
   createBotGame,
+  acceptDraw,
+  declineDraw,
   findGame,
+  joinGame,
   makeMove,
   offerDraw,
   resign,
@@ -44,8 +44,6 @@ jest.setTimeout(20_000);
 
 const LIMITS = { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 };
 const LEVEL_1 = resolveBotStrength({ level: 1 }, LIMITS);
-/** Few pieces: White two rooks and a bishop (13), Black a queen and a knight (12). */
-const ENDGAME_FEN = '3qk1n1/pppp4/8/8/8/8/PPPP4/R1B1K2R w - - 0 1';
 
 const newPlayer = (): Player => {
   const playerId = randomUUID();
@@ -61,10 +59,6 @@ async function eventually(check: () => boolean, timeoutMs = 5_000): Promise<void
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The engine's draw evaluations (its move searches think for the level's 50 ms). */
-const evaluations = (fake: FakeEngine): SearchRequest[] =>
-  fake.requests.filter((request) => request.movetimeMs === DRAW_EVAL_MS);
 
 let engine: FakeEngine;
 let stopBotPlayer: () => void;
@@ -110,131 +104,88 @@ function playerMoves(game: Game, player: Player): void {
   );
 }
 
-describe('draw offers: the bot answers by its evaluation', () => {
-  it('accepts when it is not better and few pieces are left, within about 2 s', async () => {
-    // The engine scores for the side to move (the player): +0.5 for them is −0.5 for the bot.
-    engine = new FakeEngine({ evalCp: () => 50 });
-    setEngine(engine);
+/** The code of the AppError that `action` throws. */
+function codeOf(action: () => unknown): string | undefined {
+  try {
+    action();
+  } catch (error) {
+    return (error as { code?: string }).code;
+  }
+  return undefined;
+}
+
+describe('no draw offers in bot games (#185)', () => {
+  it('offer, accept and decline are refused with NO_DRAW_IN_BOT_GAME; the game is unchanged', async () => {
     const { game, player } = await gameAfterFirstMoves();
-    game.fen = ENDGAME_FEN;
+    const requests = engine.requests.length;
 
-    const offeredAt = Date.now();
-    offerDraw(game.gameId, player.playerId);
-    expect(game.drawOffer).toBe('white'); // the offer is sent first, as with a person
-    await eventually(() => game.status === 'finished');
-    expect(Date.now() - offeredAt).toBeLessThan(2_000);
-    expect(game.result).toEqual({ winner: null, reason: 'draw_agreed' });
-    expect(evaluations(engine)).toHaveLength(1);
-    expect(evaluations(engine)[0]).toMatchObject({ moves: ['e2e4', 'a7a5'], priority: 'move' });
-  });
-
-  it('declines when it is better; a repeat offer within 5 moves is declined without a search', async () => {
-    engine = new FakeEngine({ evalCp: () => -50 }); // the bot is +0.5
-    setEngine(engine);
-    const { game, player } = await gameAfterFirstMoves();
-    game.fen = ENDGAME_FEN;
-
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => game.drawOffer === null);
-    expect(game.status).toBe('active');
-    expect(evaluations(engine)).toHaveLength(1);
-
-    // Two moves later: declined at once.
-    playerMoves(game, player);
-    await eventually(() => game.moves.length === 4);
-    game.fen = ENDGAME_FEN;
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => game.drawOffer === null);
-    expect(evaluations(engine)).toHaveLength(1);
-
-    // More than 5 moves after that decline: evaluated again.
-    while (game.moves.length < 16) {
-      const plies = game.moves.length;
-      playerMoves(game, player);
-      await eventually(() => game.moves.length === plies + 2);
+    for (const action of [offerDraw, acceptDraw, declineDraw]) {
+      expect(codeOf(() => action(game.gameId, player.playerId))).toBe('NO_DRAW_IN_BOT_GAME');
     }
-    game.fen = ENDGAME_FEN;
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => game.drawOffer === null);
-    expect(evaluations(engine)).toHaveLength(2);
-    expect(failures).toEqual([]);
-  });
 
-  it('declines at once, without a search, while many pieces are on the board', async () => {
-    const { game, player } = await gameAfterFirstMoves();
-    const offeredAt = Date.now();
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => game.drawOffer === null);
-    expect(Date.now() - offeredAt).toBeLessThan(200);
-    expect(evaluations(engine)).toHaveLength(0);
-    expect(game.status).toBe('active');
-  });
-
-  it('on its own turn, it answers before moving: an accepted draw drops its move', async () => {
-    const slowEvaluation: Engine = {
-      bestMove: (request) => engine.bestMove(request),
-      evaluate: async () => {
-        await pause(700); // longer than the 400 ms pace before its move
-        return { evalCp: 0 };
-      },
-      status: () => engine.status(),
-      warmUp: () => engine.warmUp(),
-      stop: () => engine.stop(),
-    };
-    setEngine(slowEvaluation);
-    const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
-    game.fen = ENDGAME_FEN;
-    offerDraw(game.gameId, player.playerId);
-
-    await eventually(() => game.status === 'finished');
-    expect(game.result).toEqual({ winner: null, reason: 'draw_agreed' });
-    expect(game.moves).toHaveLength(1);
-  });
-
-  it('on its own turn, a declined offer is followed by its move', async () => {
-    engine = new FakeEngine({ evalCp: () => 80 }); // the bot to move, +0.8
-    setEngine(engine);
-    const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
-    game.fen = ENDGAME_FEN;
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => game.moves.length === 2);
     expect(game.drawOffer).toBeNull();
     expect(game.status).toBe('active');
-    expect(evaluations(engine)).toHaveLength(1);
+    expect(game.moves).toHaveLength(2);
+    await pause(50);
+    expect(engine.requests).toHaveLength(requests); // nothing asked of the engine
   });
 
-  it('the player moving before the answer withdraws the offer: the evaluation is aborted', async () => {
-    engine = new FakeEngine({ delayMs: 150, evalCp: () => 50 });
-    setEngine(engine);
-    const { game, player } = await gameAfterFirstMoves();
-    game.fen = ENDGAME_FEN;
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => evaluations(engine).length === 1);
-    playerMoves(game, player);
+  it('refused before any other draw rule: even before the first move (not DRAW_TOO_EARLY)', () => {
+    const player = newPlayer();
+    const game = createBotGame(player, 'white', LEVEL_1, null);
+    expect(codeOf(() => offerDraw(game.gameId, player.playerId))).toBe('NO_DRAW_IN_BOT_GAME');
+    expect(game.drawOffer).toBeNull();
+  });
 
-    expect(evaluations(engine)[0]?.signal?.aborted).toBe(true);
-    await eventually(() => game.moves.length === 4);
+  it('on the bot’s turn too: the offer is refused and the bot still moves', async () => {
+    const player = newPlayer();
+    const game = createBotGame(player, 'white', LEVEL_1, null);
+    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    expect(codeOf(() => offerDraw(game.gameId, player.playerId))).toBe('NO_DRAW_IN_BOT_GAME');
+    await eventually(() => game.moves.length === 2);
     expect(game.status).toBe('active');
   });
 
-  it('an engine error declines the offer; the game goes on and nothing is aborted', async () => {
-    setEngine({
-      bestMove: (request) => engine.bestMove(request),
-      evaluate: () => Promise.reject(new EngineBusyError()),
-      status: () => engine.status(),
-      warmUp: () => engine.warmUp(),
-      stop: () => engine.stop(),
+  it('a finished bot game answers as any finished game, not with the bot-game refusal', async () => {
+    const { game, player } = await gameAfterFirstMoves();
+    resign(game.gameId, player.playerId);
+    expect(codeOf(() => offerDraw(game.gameId, player.playerId))).not.toBe('NO_DRAW_IN_BOT_GAME');
+  });
+
+  it('games between people keep their draw offers: offer, decline, offer again, accept', () => {
+    const [white, black] = [newPlayer(), newPlayer()];
+    const game = createGame(white, 'white');
+    joinGame(game.gameId, black);
+    makeMove(game.gameId, white.playerId, { from: 'e2', to: 'e4' });
+
+    offerDraw(game.gameId, white.playerId);
+    expect(game.drawOffer).toBe('white');
+    declineDraw(game.gameId, black.playerId);
+    expect(game.drawOffer).toBeNull();
+    offerDraw(game.gameId, white.playerId);
+    acceptDraw(game.gameId, black.playerId);
+    expect(game.result).toEqual({ winner: null, reason: 'draw_agreed' });
+  });
+
+  it('automatic draws still end bot games: threefold repetition', async () => {
+    // The bot (Black) answers knight moves with knight moves: g8f6, then back to g8.
+    engine = new FakeEngine({
+      move: (request) => ((request.moves?.length ?? 0) % 4 === 1 ? 'g8f6' : 'f6g8'),
     });
-    const { game, player } = await gameAfterFirstMoves();
-    game.fen = ENDGAME_FEN;
-    offerDraw(game.gameId, player.playerId);
-    await eventually(() => game.drawOffer === null);
-    expect(game.status).toBe('active');
-    expect(failures).toEqual([]);
+    setEngine(engine);
+    const player = newPlayer();
+    const game = createBotGame(player, 'white', LEVEL_1, null);
+    for (const [from, to] of [
+      ['g1', 'f3'],
+      ['f3', 'g1'],
+      ['g1', 'f3'],
+      ['f3', 'g1'],
+    ] as const) {
+      const plies = game.moves.length;
+      makeMove(game.gameId, player.playerId, { from, to });
+      await eventually(() => game.moves.length === plies + 2 || game.status !== 'active');
+    }
+    expect(game.result).toEqual({ winner: null, reason: 'threefold_repetition' });
   });
 
   it('the bot never offers a draw and never resigns', async () => {

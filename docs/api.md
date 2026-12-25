@@ -176,7 +176,7 @@ The website and the **Android app** use the cookies below (see
 ## Games against the computer
 
 GitHub issue #62. Bot games are on when `BOT_GAMES_ENABLED=true` and the engine runs (Stockfish
-installed, #63). The rules of play (the bot's clock, draw answers, aborted games) are
+installed, #63). The rules of play (the bot's clock, no draw offers, aborted games) are
 in [websocket.md](websocket.md#bot-games).
 
 **`GET /bots`** (public, `Cache-Control: public, max-age=300`; `max-age=30` while unavailable)

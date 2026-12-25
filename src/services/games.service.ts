@@ -492,12 +492,14 @@ export function resign(gameId: string, playerId: string): Game {
  * Offer a draw. The offer stays open until the opponent accepts or declines it, or until the
  * next move by either player (see makeMove).
  * If the opponent has already offered a draw, offering one back accepts theirs.
+ *   409 NO_DRAW_IN_BOT_GAME   a game against the computer (#185): no draw by agreement there
  *   409 DRAW_TOO_EARLY        no move has been played yet
  *   409 DRAW_ALREADY_OFFERED  you already have an open offer
  */
 export function offerDraw(gameId: string, playerId: string): Game {
   const now = Date.now();
   const { game, color } = verifyPlayerInActiveGame(gameId, playerId, now);
+  refuseInBotGame(game);
 
   if (game.moves.length === 0) {
     throw new ConflictError('A draw can be offered only after the first move', {
@@ -516,10 +518,14 @@ export function offerDraw(gameId: string, playerId: string): Game {
   return game;
 }
 
-/** Accept the opponent's draw offer: the game ends in a draw. 409 NO_DRAW_OFFER if none. */
+/**
+ * Accept the opponent's draw offer: the game ends in a draw. 409 NO_DRAW_OFFER if none,
+ * NO_DRAW_IN_BOT_GAME in a bot game.
+ */
 export function acceptDraw(gameId: string, playerId: string): Game {
   const now = Date.now();
   const { game, color } = verifyPlayerInActiveGame(gameId, playerId, now);
+  refuseInBotGame(game);
   requireOpponentDrawOffer(game, color);
 
   finishGame(game, { winner: null, reason: 'draw_agreed' }, now);
@@ -527,15 +533,32 @@ export function acceptDraw(gameId: string, playerId: string): Game {
   return game;
 }
 
-/** Decline the opponent's draw offer: the game goes on. 409 NO_DRAW_OFFER if none. */
+/**
+ * Decline the opponent's draw offer: the game goes on. 409 NO_DRAW_OFFER if none,
+ * NO_DRAW_IN_BOT_GAME in a bot game.
+ */
 export function declineDraw(gameId: string, playerId: string): Game {
   const now = Date.now();
   const { game, color } = verifyPlayerInActiveGame(gameId, playerId, now);
+  refuseInBotGame(game);
   requireOpponentDrawOffer(game, color);
 
   game.drawOffer = null;
   emitGameUpdated(game);
   return game;
+}
+
+/**
+ * Games against the computer have no draw by agreement (GitHub issue #185): the bot would accept
+ * only in a level endgame, so offers were nearly always declined. Resign, or an automatic draw
+ * (stalemate, repetition, 50 moves, insufficient material), ends them instead.
+ */
+function refuseInBotGame(game: Game): void {
+  if (game.bot) {
+    throw new ConflictError('Draw offers are only for games between people', {
+      code: 'NO_DRAW_IN_BOT_GAME',
+    });
+  }
 }
 
 function requireOpponentDrawOffer(game: Game, color: Color): void {
@@ -557,8 +580,8 @@ const lastTakebackAt = new WeakMap<Game, number>();
  *   - on the player's turn: the bot's last move and the player's move before it (2 plies)
  *   - while the bot is thinking: the player's last move (1 ply); its search is dropped
  * Clocks aren't restored: time spent stays spent, and the clock of the side to move runs (no
- * clock before White's first move, as at the start, with a new 60 s for it). An open draw offer
- * ends. `takebacks` goes up, which changes the bot's move token, so a late engine answer is
+ * clock before White's first move, as at the start, with a new 60 s for it). (Bot games have no
+ * draw offers, #185.) `takebacks` goes up, which changes the bot's move token, so a late engine answer is
  * dropped (bot-player.service.ts). The game is then "assisted": saved, not counted.
  *   409 NOT_A_BOT_GAME          a game between two people
  *   409 GAME_OVER / GAME_NOT_ACTIVE  as any action
@@ -591,7 +614,6 @@ export function takeback(gameId: string, playerId: string): Game {
   game.moves.splice(-plies, plies);
   game.fen = fen;
   game.turn = turn;
-  game.drawOffer = null;
   game.takebacks += 1;
   if (game.moves.length === 0) {
     // Back to the start: as before White's first move, no clock runs and White has 60 s.

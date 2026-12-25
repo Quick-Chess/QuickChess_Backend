@@ -2559,3 +2559,21 @@ IP and a per-IP limit (#5, and the WebSocket's) would have put every player in o
   validation (0 allowed; negative, fractional, text refused). Each was checked to fail when its
   part of the code is removed.
 - **Not done here:** the rate limits themselves (#5) and a per-IP WebSocket connection limit.
+
+## Step 94 — No draw offers in games against the computer (GitHub issue #185, part of #16)
+
+- **Removed, not tuned.** Step #61's bot answered a draw offer by an evaluation: it accepted only
+  when it wasn't better and each side had at most 13 points of pieces. In almost every game that
+  meant "declined", so the button promised something that didn't happen, and each offer cost an
+  engine search. The maintainer chose to remove draws by agreement from bot games (frontend
+  Quick-Chess/QuickChess_Frontend#171 removes the button).
+- **Refused on the server too,** not just hidden: `offer_draw`, `accept_draw` and `decline_draw`
+  in a bot game get `409 NO_DRAW_IN_BOT_GAME` and change nothing. The check comes after "is this
+  an active game of yours" (a finished game answers as any finished game) and before the other
+  draw rules (so it wins over `DRAW_TOO_EARLY`).
+- **Automatic draws stay:** stalemate, threefold repetition, the 50-move rule, insufficient
+  material and a flag against a lone king still end bot games as draws. Resign ends a game the
+  player wants out of.
+- **Deleted:** `game/bot-draw.ts` and its tests, and the bot loop's draw-answer queue and
+  declined-offer memory (the bot's move no longer waits for an answer). `game.drawOffer` stays in
+  the game object for human games; in bot games it is always `null`.
