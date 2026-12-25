@@ -19,10 +19,13 @@ Things to verify on a production server. Deploys are automatic on every merge to
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that
       brings new migrations; 0007 adds `insight_snapshots` and two indexes for Insights, #106;
-      0008 adds better-auth's tables and `users` columns, #130; 0011 drops the unused
-      `refresh_tokens` table, #137). The deploy migrates **before** it reloads, and a rollback
+      0008 adds better-auth's tables and `users` columns, #130; 0011 and 0012 drop the
+      unused `refresh_tokens` table and `users.password_hash`, #137). The deploy migrates **before** it reloads, and a rollback
       keeps the migrated database, so a migration must also work with the version still running:
-      drop a column only in a deploy after the one that stops using it.
+      drop a column only in a deploy after the one that stops using it. One exception, accepted
+      (#137, DECISIONS Step 91): 0012 drops `users.password_hash` in the same deploy that stops
+      using it. If that deploy is ever rolled back, sign-in fails until the column is back:
+      `alter table users add column password_hash text;`.
 - [ ] **Insights** (#106): optionally set `GIT_COMMIT=$(git rev-parse --short HEAD)` on each
       deploy, so the Insights page shows which commit runs. Readiness (`/health/ready`) answers 503 while it is unreachable.
 - [ ] **Never `USE_TEST_DATABASE`** in the production `.env`: that database is public, and
