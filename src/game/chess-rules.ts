@@ -195,3 +195,58 @@ function legalUciMovesOf(chess: Chess): string[] {
     .map((m) => `${m.from}${m.to}${m.promotion ?? ''}`)
     .sort();
 }
+
+/** What a candidate move does, for the bot characters' playing styles (GitHub issue #141). */
+export interface MoveFeatures {
+  uci: string;
+  /** Gives check (or mate). */
+  check: boolean;
+  /** The captured piece's value (pawn 1, knight and bishop 3, rook 5, queen 9); 0 = no capture. */
+  captured: number;
+  /** The moving piece's value (king 0). */
+  mover: number;
+  castle: boolean;
+  /** A pawn moving forward on a file within one of the enemy king's (a pawn storm). */
+  pawnTowardKing: boolean;
+}
+
+const PIECE_VALUES: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+
+/**
+ * The features of each of `candidates` (UCI) after `moves` from `fen`, in the same order; null if
+ * the position is invalid or any candidate is illegal there.
+ */
+export function describeUciMoves(
+  fen: string,
+  moves: readonly string[],
+  candidates: readonly string[],
+): MoveFeatures[] | null {
+  const chess = playUciMoves(fen, moves);
+  if (!chess) return null;
+  const legal = new Map(
+    chess.moves({ verbose: true }).map((m) => [`${m.from}${m.to}${m.promotion ?? ''}`, m]),
+  );
+  const enemyKing = chess
+    .board()
+    .flat()
+    .find((square) => square?.type === 'k' && square.color !== chess.turn());
+  const enemyKingFile = enemyKing ? enemyKing.square.charCodeAt(0) : undefined;
+
+  const features: MoveFeatures[] = [];
+  for (const uci of candidates) {
+    const move = legal.get(uci);
+    if (!move) return null;
+    features.push({
+      uci,
+      check: move.san.includes('+') || move.san.includes('#'),
+      captured: move.captured ? PIECE_VALUES[move.captured]! : 0,
+      mover: PIECE_VALUES[move.piece]!,
+      castle: move.isKingsideCastle() || move.isQueensideCastle(),
+      pawnTowardKing:
+        move.piece === 'p' &&
+        enemyKingFile !== undefined &&
+        Math.abs(move.to.charCodeAt(0) - enemyKingFile) <= 1,
+    });
+  }
+  return features;
+}

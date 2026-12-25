@@ -4,6 +4,7 @@ import {
   ChessPosition,
   isLegalUciMove,
   isValidFen,
+  describeUciMoves,
   legalUciMoves,
 } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type MoveRequest } from '../../../src/game/types.js';
@@ -297,5 +298,49 @@ describe('undo (takebacks in bot games, #94)', () => {
     expect(() => position.undo(0)).toThrow(RangeError);
     expect(() => position.undo(1.5)).toThrow(RangeError);
     expect(position.undo(1)).toEqual({ fen: STARTING_FEN, turn: 'white' });
+  });
+});
+
+describe('describeUciMoves (bot characters, GitHub issue #141)', () => {
+  it('check, capture values, castling and pawns toward the enemy king', () => {
+    // 1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5: Black to move.
+    const moves = ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1c4', 'g8f6', 'f3g5', 'd7d5', 'e4d5'];
+    const features = describeUciMoves(STARTING_FEN, moves, ['f6d5', 'f8b4', 'h7h6', 'a7a6']);
+    expect(features).toEqual([
+      // Nxd5 takes a pawn with a knight.
+      { uci: 'f6d5', check: false, captured: 1, mover: 3, castle: false, pawnTowardKing: false },
+      // Bb4 is no check: White's d2 pawn blocks it.
+      { uci: 'f8b4', check: false, captured: 0, mover: 3, castle: false, pawnTowardKing: false },
+      // h6 is not near White's king on e1; a6 neither.
+      { uci: 'h7h6', check: false, captured: 0, mover: 1, castle: false, pawnTowardKing: false },
+      { uci: 'a7a6', check: false, captured: 0, mover: 1, castle: false, pawnTowardKing: false },
+    ]);
+  });
+
+  it('a check, and a mate counts as one', () => {
+    // 1. f3 e5 2. g4: Qh4 is mate.
+    const [mate, quiet] = describeUciMoves(
+      STARTING_FEN,
+      ['f2f3', 'e7e5', 'g2g4'],
+      ['d8h4', 'a7a6'],
+    )!;
+    expect(mate).toMatchObject({ check: true, mover: 9, captured: 0 });
+    expect(quiet).toMatchObject({ check: false });
+  });
+
+  it('castling, and a pawn storm on the castled king', () => {
+    // White castles; Black's king is on g8 after 4...O-O, so g- and h-pawn pushes storm it.
+    const moves = ['e2e4', 'e7e5', 'g1f3', 'g8f6', 'f1c4', 'f8c5', 'd2d3', 'e8g8'];
+    const [castle, storm, far] = describeUciMoves(STARTING_FEN, moves, ['e1g1', 'h2h4', 'a2a4'])!;
+    expect(castle).toMatchObject({ castle: true, mover: 0 });
+    expect(storm).toMatchObject({ pawnTowardKing: true, mover: 1 });
+    expect(far).toMatchObject({ pawnTowardKing: false });
+  });
+
+  it('null for an illegal candidate, an illegal move in the history or a bad FEN', () => {
+    expect(describeUciMoves(STARTING_FEN, [], ['e2e5'])).toBeNull();
+    expect(describeUciMoves(STARTING_FEN, ['e2e5'], ['e7e5'])).toBeNull();
+    expect(describeUciMoves('not a fen', [], ['e2e4'])).toBeNull();
+    expect(describeUciMoves(STARTING_FEN, [], [])).toEqual([]);
   });
 });

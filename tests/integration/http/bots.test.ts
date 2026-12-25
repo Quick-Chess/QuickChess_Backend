@@ -7,7 +7,15 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { createApp } from '../../../src/app.js';
 import { EnginePool } from '../../../src/engine/engine-pool.js';
-import { BOT_LEVELS, FakeEngine, setEngine } from '../../../src/engine/index.js';
+import {
+  approxEloOf,
+  BOT_CHARACTERS,
+  BOT_LEVELS,
+  characterOfLevel,
+  FakeEngine,
+  LEVEL_CHARACTER_IDS,
+  setEngine,
+} from '../../../src/engine/index.js';
 import { GAME_ID_PATTERN } from '../../../src/game/game-id.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
@@ -63,13 +71,23 @@ const engineNotInstalled = () =>
   });
 
 describe('GET /bots', () => {
-  it('public: the engine, the 8 levels, the custom ranges and 10+0; cached 5 minutes', async () => {
+  it('public: the engine, the characters, the 8 levels, the custom ranges and 10+0; cached 5 minutes', async () => {
     const res = await request(app).get('/bots');
     expect(res.status).toBe(200);
     expect(res.headers['cache-control']).toBe('public, max-age=300');
     expect(res.body).toEqual({
       enabled: true,
       engine: { name: 'Fake engine' },
+      characters: BOT_CHARACTERS.map((character) => ({
+        id: character.id,
+        name: character.name,
+        level: character.level,
+        approxElo: approxEloOf(character),
+        style: character.style,
+        tagline: character.tagline,
+        bio: character.bio,
+        avatarKey: character.avatarKey,
+      })),
       levels: BOT_LEVELS.map(({ level, name, approxElo, description }) => ({
         level,
         name,
@@ -87,8 +105,20 @@ describe('GET /bots', () => {
       hintsPerGame: 3,
     });
     expect(res.body.levels).toHaveLength(8);
-    // Nothing of the engine's settings (skill levels, depths) is shown.
-    expect(JSON.stringify(res.body)).not.toMatch(/skillLevel|depth|movetime/);
+    // One character per level (#141), then the custom strength.
+    expect(res.body.characters.map((c: { level: number | null }) => c.level)).toEqual([
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      null,
+    ]);
+    // Nothing of the engine's settings (skill levels, depths, style tolerances) is shown.
+    expect(JSON.stringify(res.body)).not.toMatch(/skillLevel|depth|movetime|tolerance/i);
   });
 
   it('switched off (BOT_GAMES_ENABLED=false): enabled false, no engine, no custom range', async () => {
@@ -123,19 +153,44 @@ describe('POST /games/bot', () => {
         const yourColor = res.body.yourColor as 'white' | 'black';
         if (color !== 'random') expect(yourColor).toBe(color);
         const botColor = yourColor === 'white' ? 'black' : 'white';
+        // A bare level plays as that level's character (#141).
+        const character = characterOfLevel(level)!;
+        const name = `${character.name} · Level ${level}`;
         expect(res.body).toMatchObject({
           gameId: expect.stringMatching(GAME_ID_PATTERN),
           status: 'active',
           timeControl: { initialMs: 600_000, incrementMs: 0 },
-          bot: { color: botColor, level, name: `Stockfish · Level ${level}` },
+          bot: { color: botColor, level, name, characterId: character.id },
           [yourColor]: { name: player.name },
-          [botColor]: { name: `Stockfish · Level ${level}` },
+          [botColor]: { name },
           takebacks: 0,
         });
         // The engine's name is saved with the game.
         expect(getGame(res.body.gameId as string).bot?.engine).toBe('Fake engine');
         resign(res.body.gameId as string, player.playerId);
       }
+    },
+  );
+
+  it.each(LEVEL_CHARACTER_IDS)(
+    'character %s: its level and name, saved on the game (#141)',
+    async (characterId) => {
+      const character = BOT_CHARACTERS.find(({ id }) => id === characterId)!;
+      const player = await createTestPlayer();
+      const res = await startBotGame(player, { characterId, color: 'white' });
+      expect(res.status).toBe(201);
+      expect(res.body.bot).toEqual({
+        color: 'black',
+        name: `${character.name} · Level ${character.level}`,
+        level: character.level,
+        elo: approxEloOf(character),
+        characterId,
+      });
+      expect(getGame(res.body.gameId as string).bot).toMatchObject({
+        characterId,
+        strength: { level: character.level },
+      });
+      resign(res.body.gameId as string, player.playerId);
     },
   );
 
@@ -166,6 +221,7 @@ describe('POST /games/bot', () => {
       name: 'Stockfish · 1800',
       level: null,
       elo: 1800,
+      characterId: 'custom',
     });
     expect(getGame(res.body.gameId as string).bot?.strength).toMatchObject({
       elo: 1800,
@@ -180,9 +236,14 @@ describe('POST /games/bot', () => {
   });
 
   it.each([
-    ['no body', undefined, 'level'],
-    ['neither a level nor an elo', { color: 'white' }, 'level'],
-    ['both', { level: 3, elo: 1800 }, 'level'],
+    ['no body', undefined, 'characterId'],
+    ['neither a character, a level nor an elo', { color: 'white' }, 'characterId'],
+    ['a level and an elo', { level: 3, elo: 1800 }, 'characterId'],
+    ['a character and a level', { characterId: 'pip', level: 1 }, 'characterId'],
+    ['a character and an elo', { characterId: 'pip', elo: 1800 }, 'characterId'],
+    ['an unknown character', { characterId: 'nobody' }, 'characterId'],
+    ['the custom entry as a character (it takes an elo)', { characterId: 'custom' }, 'characterId'],
+    ['a character id that is not text', { characterId: 3 }, 'characterId'],
     ['level 0', { level: 0 }, 'level'],
     ['level 9', { level: 9 }, 'level'],
     ['a fractional level', { level: 2.5 }, 'level'],
@@ -315,7 +376,13 @@ describe('the lobby, past games and stats (opponent filters)', () => {
       expect.objectContaining({
         gameId: created.body.gameId,
         status: 'active',
-        bot: { color: 'black', name: 'Stockfish · Level 4', level: 4, elo: 1350 },
+        bot: {
+          color: 'black',
+          name: 'Ferris · Level 4',
+          level: 4,
+          elo: 1350,
+          characterId: 'ferris',
+        },
       }),
     ]);
   });

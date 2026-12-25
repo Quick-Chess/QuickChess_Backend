@@ -280,7 +280,7 @@ describe('a bot game over the WebSocket', () => {
         {
           gameId,
           outcome: 'loss',
-          opponent: { name: 'Stockfish · Level 2' },
+          opponent: { name: 'Bramble · Level 2' },
           bot: { color: 'black', level: 2 },
           assisted: false,
         },

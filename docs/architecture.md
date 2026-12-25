@@ -128,10 +128,10 @@ than 7 days is deleted every night, and new migrations are applied to it after a
 Games in progress live in memory only.
 
 **Bot games** (columns from #153, used from #60) are saved in `games` too: `bot_color` says which side the computer played,
-its side has no user id and keeps the display name ("Stockfish · Level 5"), and `bot_level`,
+its side has no user id and keeps the display name ("Vera · Level 5"; "Stockfish · Level 5" before #141), and `bot_level`,
 `bot_elo`, `bot_movetime_ms` and `engine_version` record how it played. `takeback_count`,
 `hints_used`, `hint_plies` and `assisted` are for takebacks and hints (#94, #142).
-`bot_character_id` is for the named opponents (#141). Two check constraints keep them honest:
+`bot_character_id` is the named opponent (#141: a level's character, or `custom`; null for games before it). Two check constraints keep them honest:
 a game without `bot_color` has no bot details, and the bot's seat never has an account. Games
 saved before the migration read as games between two people.
 

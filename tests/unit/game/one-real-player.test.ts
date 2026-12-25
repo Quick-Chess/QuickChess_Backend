@@ -11,7 +11,12 @@ const LEVEL_1 = resolveBotStrength(
 const ALICE: Player = { playerId: '0b6c6f7e-1111-4c1e-9d1a-000000000001', name: 'alice' };
 const BOB: Player = { playerId: '0b6c6f7e-2222-4c1e-9d1a-000000000002', name: 'bob' };
 const BOT = botPlayer(LEVEL_1);
-const botAs = (color: Color): BotSettings => ({ color, strength: LEVEL_1, engine: null });
+const botAs = (color: Color): BotSettings => ({
+  color,
+  strength: LEVEL_1,
+  characterId: null,
+  engine: null,
+});
 
 const seats = (white: Player | null, black: Player | null, bot: BotSettings | null = null) =>
   ({ white, black, bot }) as Pick<Game, 'white' | 'black' | 'bot'>;

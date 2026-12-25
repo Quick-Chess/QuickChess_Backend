@@ -98,7 +98,7 @@ export function saveFinishedGame(game: Game): void {
     botElo: bot?.strength.elo ?? null,
     botMovetimeMs: bot?.strength.thinkMs ?? null,
     engineVersion: bot?.engine ?? null,
-    botCharacterId: null, // characters arrive with #141
+    botCharacterId: bot?.characterId ?? null, // the named opponent (#141)
     takebackCount: game.takebacks,
     hintsUsed: game.hintsUsed,
     hintPlies: [...game.hintPlies],
@@ -231,6 +231,7 @@ function getBotViewOf(row: GameRow): BotView | null {
     name: row.botColor === 'white' ? row.whiteName : row.blackName,
     level: row.botLevel,
     elo: row.botElo,
+    characterId: row.botCharacterId,
   };
 }
 

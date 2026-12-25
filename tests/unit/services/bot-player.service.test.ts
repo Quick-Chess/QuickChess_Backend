@@ -6,14 +6,18 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import {
+  chooseStyledMove,
   FakeEngine,
   fakeLineScript,
+  findCharacter,
+  hashSeed,
   resolveBotStrength,
   setEngine,
   type Engine,
   type SearchRequest,
 } from '../../../src/engine/index.js';
 import { BOT_PLAYER_ID } from '../../../src/game/bot.js';
+import { describeUciMoves } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type Game, type Player } from '../../../src/game/types.js';
 import { emitGameUpdated } from '../../../src/services/game-events.js';
 import {
@@ -175,7 +179,13 @@ describe('the bot plays its side', () => {
     });
 
     // The player's history: a loss against the bot.
-    const bot = { color: 'black', name: 'Stockfish · Level 1', level: 1, elo: 400 };
+    const bot = {
+      color: 'black',
+      name: 'Stockfish · Level 1',
+      level: 1,
+      elo: 400,
+      characterId: null,
+    };
     const page = await listPastGames(player, { result: 'all', page: 1 });
     expect(page.games[0]).toMatchObject({ outcome: 'loss', bot, takebacks: 0 });
     const replay = await getPastGame(player, game.gameId);
@@ -392,7 +402,13 @@ describe('the bot seat', () => {
     const strength = resolveBotStrength({ elo: 1800, thinkMs: 500 }, LIMITS);
     const game: Game = createBotGame(player, 'white', strength, 'Stockfish 17');
     const view = getGameView(game);
-    expect(view.bot).toEqual({ color: 'black', name: 'Stockfish · 1800', level: null, elo: 1800 });
+    expect(view.bot).toEqual({
+      color: 'black',
+      name: 'Stockfish · 1800',
+      level: null,
+      elo: 1800,
+      characterId: null,
+    });
     expect(view.takebacks).toBe(0);
     expect(view.black).toEqual({ name: 'Stockfish · 1800' });
     const sent = JSON.stringify(view);
@@ -431,5 +447,94 @@ describe('UCI conversions', () => {
     expect(toMoveRequest('e7e8n')).toEqual({ from: 'e7', to: 'e8', promotion: 'n' });
     expect(toUci({ from: 'e7', to: 'e8', promotion: 'q' })).toBe('e7e8q');
     expect(toUci({ from: 'g1', to: 'f3' })).toBe('g1f3');
+  });
+});
+
+describe('characters play with their style (GitHub issue #141)', () => {
+  /** Three opening moves for White, all within 10 cp: the anchor (the engine's choice) is a2a3. */
+  const OPENING_LINES = [
+    { uciMove: 'a2a3', evalCp: 0 },
+    { uciMove: 'b1c3', evalCp: 10 },
+    { uciMove: 'g1f3', evalCp: 5 },
+  ];
+
+  it('a styled character (Pip, level 1) asks for 4 lines and plays its style’s pick, the same for the same game', async () => {
+    engine = new FakeEngine({ lines: () => OPENING_LINES });
+    useEngine(engine);
+    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip');
+    expect(game.white?.name).toBe('Pip · Level 1');
+
+    await eventually(() => game.moves.length === 1);
+    expect(engine.requests[0]).toMatchObject({ multiPv: 4, strength: { skillLevel: 0 } });
+
+    const pip = findCharacter('pip')!;
+    const expected = chooseStyledMove({
+      anchor: 'a2a3',
+      lines: OPENING_LINES.map((line, index) => ({
+        ...line,
+        rank: index + 1,
+        pv: [line.uciMove],
+        depth: 1,
+      })),
+      style: pip.style,
+      toleranceCp: pip.toleranceCp,
+      describe: (candidates) => describeUciMoves(STARTING_FEN, [], candidates),
+      seed: hashSeed(`${game.gameId}:0:0`),
+    });
+    expect(toUci(game.moves[0]!)).toBe(expected);
+    expect(['a2a3', 'b1c3', 'g1f3']).toContain(expected);
+  });
+
+  it('over many games a styled character plays more than one of the close moves', async () => {
+    engine = new FakeEngine({ lines: () => OPENING_LINES });
+    useEngine(engine);
+    const firstMoves = new Set<string>();
+    for (let i = 0; i < 20; i++) {
+      const game = createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip');
+      await eventually(() => game.moves.length === 1);
+      firstMoves.add(toUci(game.moves[0]!));
+      resign(game.gameId, game.black!.playerId);
+    }
+    expect(firstMoves.size).toBeGreaterThan(1);
+    for (const move of firstMoves) expect(['a2a3', 'b1c3', 'g1f3']).toContain(move);
+  });
+
+  it('level 7 (Orion), the custom strength and games without a character play the engine’s choice, one line', async () => {
+    engine = new FakeEngine({ lines: () => OPENING_LINES });
+    useEngine(engine);
+    const level7 = resolveBotStrength({ level: 7 }, LIMITS);
+    const custom = resolveBotStrength({ elo: 1800 }, LIMITS);
+    const games = [
+      createBotGame(newPlayer(), 'black', level7, null, 'orion'),
+      createBotGame(newPlayer(), 'black', custom, null, 'custom'),
+      createBotGame(newPlayer(), 'black', LEVEL_1, null),
+    ];
+    await eventually(() => games.every((game) => game.moves.length === 1));
+    for (const game of games) expect(toUci(game.moves[0]!)).toBe('a2a3');
+    for (const request of engine.requests) expect(request.multiPv).toBeUndefined();
+  });
+
+  it('a finished game keeps its character: saved with the id, and the past game shows it', async () => {
+    engine = new FakeEngine(fakeLineScript(['f2f3', 'g2g4']));
+    useEngine(engine);
+    const player = newPlayer();
+    const game = createBotGame(player, 'black', LEVEL_1, null, 'pip');
+    await eventually(() => game.moves.length === 1);
+    resign(game.gameId, player.playerId);
+    await waitForGameSaves();
+
+    expect(savedGames().at(-1)!.game).toMatchObject({
+      botCharacterId: 'pip',
+      blackName: player.name,
+      whiteName: 'Pip · Level 1',
+    });
+    const past = await getPastGame(player, game.gameId);
+    expect(past.bot).toEqual({
+      color: 'white',
+      name: 'Pip · Level 1',
+      level: 1,
+      elo: 400,
+      characterId: 'pip',
+    });
   });
 });

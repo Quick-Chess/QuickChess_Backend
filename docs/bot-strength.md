@@ -21,6 +21,34 @@ Stockfish's `UCI_Elo` starts at 1320, so levels 1–3 use `Skill Level` plus a d
 
 **Custom strength:** any whole `elo` within the range the engine reports in its handshake (Stockfish 17: 1320–3190), with a think time (`thinkMs`) from 200 ms to `BOT_MAX_MOVETIME_MS` (default 1000 ms, or the maximum if lower). Values outside these ranges are refused with `EngineRequestError`, naming the field and its range. The API (#62) turns that into a 400, and `GET /bots` gives the frontend the ranges.
 
+## Characters
+
+GitHub issue #141, `src/engine/characters.ts`: each level is a named opponent with a playing style, and the custom strength is the "Custom" entry. **Draft names and texts, agreed with the product owner in the pull request.** Our own originals: no real people and no other product's characters.
+
+| Level | Character | Style      | Tolerance | ≈Elo (measured) |
+| ----: | --------- | ---------- | --------: | --------------- |
+|     1 | Pip       | aggressive |     60 cp | not yet (#148)  |
+|     2 | Bramble   | solid      |     50 cp | not yet         |
+|     3 | Juno      | tactical   |     40 cp | not yet         |
+|     4 | Ferris    | positional |     30 cp | not yet         |
+|     5 | Vera      | aggressive |     20 cp | not yet         |
+|     6 | Atlas     | solid      |     15 cp | not yet         |
+|     7 | Orion     | balanced   |         — | not yet         |
+|     8 | Zenith    | balanced   |         — | not yet         |
+|     — | Custom    | balanced   |         — | the chosen Elo  |
+
+**How a style plays** (`src/engine/style.ts`): a character with a tolerance asks the engine for 4 lines (MultiPV) within the same think time. The engine's own choice is the anchor: at levels 1–6 it already carries the level's deliberate mistakes. Among the lines whose score is within the tolerance of the anchor (above or below), the style weighs each move and one is drawn:
+
+- **aggressive:** checks, captures, pawns marching on the enemy king;
+- **solid:** even trades and castling; pawn storms less;
+- **tactical:** forcing moves, checks first, then captures;
+- **positional:** quiet moves (no capture, no check);
+- **balanced:** always the anchor.
+
+The anchor weighs 1.5 times an equally-styled alternative, so the engine's choice stays the most likely. Mates are never touched: a mating or mated anchor is played as it is, and a mate line is never chosen instead. The draw is seeded by the game and the position, so the same position in the same game always gives the same move (testable), while different games vary. Levels 7–8 and the custom strength always play the engine's choice: their style is only a label.
+
+The style changes how a character plays, not how well: alternatives may be a little better or a little worse than the anchor. The calibration (#148) is run with the styles on, so the measured ≈Elo is each character's real strength.
+
 ## Per move
 
 - **Clock budget** (#61): the think time is `min(level or custom think time, time left / 30 + 0.8 × increment)`, never below 50 ms and never above `BOT_MAX_MOVETIME_MS`. A bot short on time plays faster rather than losing on time.

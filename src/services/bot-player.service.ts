@@ -30,9 +30,17 @@
  * rules: an evaluation of about 300 ms, a decline at once for a repeat offer or too much
  * material. Its move waits for that answer, so an offer is never "declined" by the bot moving.
  * The bot never offers a draw and never resigns.
+ *
+ * Characters (#141): a character with a style and a tolerance (levels 1–6) asks for
+ * STYLE_MULTI_PV lines and plays the one its style picks among those close to the engine's own
+ * choice (engine/style.ts), seeded by the game and position, so the same position in the same
+ * game gives the same move. Levels 7–8, the custom strength and games without a character play
+ * the engine's choice.
  */
 import { env } from '../config/env.js';
+import { findCharacter, type BotCharacter } from '../engine/characters.js';
 import { getEngine } from '../engine/index.js';
+import { chooseStyledMove, hashSeed, STYLE_MULTI_PV } from '../engine/style.js';
 import { humanPaceDelayMs, searchLimitsFor } from '../engine/strength.js';
 import { EngineAbortedError, EngineError } from '../engine/types.js';
 import { BOT_PLAYER_ID, botMoveToken, isBotTurn } from '../game/bot.js';
@@ -42,6 +50,7 @@ import {
   isDrawableMaterial,
   isRepeatOffer,
 } from '../game/bot-draw.js';
+import { describeUciMoves } from '../game/chess-rules.js';
 import { getOppositeColor, getRemainingMs } from '../game/clock.js';
 import {
   STARTING_FEN,
@@ -238,11 +247,14 @@ async function playBotMove(game: Game): Promise<void> {
       },
       env.BOT_MAX_MOVETIME_MS,
     );
+    const moves = game.moves.map(toUci);
+    const styled = styledCharacterOf(bot.characterId);
     const result = await engine.bestMove({
       // From the start with every move, so the engine knows the game's repetitions.
       fen: STARTING_FEN,
-      moves: game.moves.map(toUci),
+      moves,
       ...limits,
+      ...(styled && { multiPv: STYLE_MULTI_PV }),
       priority: 'move',
       gameId,
       signal,
@@ -266,7 +278,17 @@ async function playBotMove(game: Game): Promise<void> {
       logger.info('bot move dropped: the game moved on', { gameId, token });
       return;
     }
-    playOrReport(game, result.uciMove);
+    const uciMove = styled
+      ? chooseStyledMove({
+          anchor: result.uciMove,
+          lines: result.lines,
+          style: styled.style,
+          toleranceCp: styled.toleranceCp,
+          describe: (candidates) => describeUciMoves(STARTING_FEN, moves, candidates),
+          seed: hashSeed(`${gameId}:${token}`),
+        })
+      : result.uciMove;
+    playOrReport(game, uciMove);
   } catch (error) {
     const wasCurrent = pending.get(gameId) === search;
     if (wasCurrent) pending.delete(gameId);
@@ -276,6 +298,14 @@ async function playBotMove(game: Game): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     handleFailure(game, { gameId, code, message });
   }
+}
+
+/** The game's character, if it plays with a style (a style other than balanced, some tolerance). */
+function styledCharacterOf(characterId: string | null): BotCharacter | undefined {
+  const character = findCharacter(characterId);
+  return character && character.style !== 'balanced' && character.toleranceCp > 0
+    ? character
+    : undefined;
 }
 
 /** Play the engine's move through makeMove; an illegal one is an engine failure. */

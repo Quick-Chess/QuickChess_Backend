@@ -11,8 +11,13 @@
  */
 import { env } from '../config/env.js';
 import {
+  approxEloOf,
+  BOT_CHARACTERS,
   BOT_LEVELS,
+  characterOfLevel,
+  CUSTOM_CHARACTER_ID,
   CUSTOM_THINK_MS,
+  findCharacter,
   getEngine,
   resolveBotStrength,
   type EngineInfo,
@@ -33,6 +38,12 @@ export interface BotCatalogue {
   enabled: boolean;
   /** The engine's own name and version, e.g. "Stockfish 17"; null when unavailable. */
   engine: { name: string } | null;
+  /**
+   * The named opponents (#141): one per level, then the custom strength (level null). Choose one
+   * with POST /games/bot { characterId }; the custom one with { elo, thinkMs? }.
+   */
+  characters: CharacterView[];
+  /** The bare levels: kept for one release, for apps from before characters. */
   levels: { level: number; name: string; approxElo: number | null; description: string }[];
   /** The custom strength's ranges; null when unavailable (the Elo range is the engine's). */
   custom: {
@@ -47,6 +58,29 @@ export interface BotCatalogue {
   /** Hints a player may ask for in each bot game (#142). */
   hintsPerGame: number;
 }
+
+/** A character as the setup screen shows it (no engine settings or tolerances). */
+export interface CharacterView {
+  id: string;
+  name: string;
+  level: number | null;
+  approxElo: number | null;
+  style: string;
+  tagline: string;
+  bio: string;
+  avatarKey: string;
+}
+
+const CHARACTERS: CharacterView[] = BOT_CHARACTERS.map((character) => ({
+  id: character.id,
+  name: character.name,
+  level: character.level,
+  approxElo: approxEloOf(character),
+  style: character.style,
+  tagline: character.tagline,
+  bio: character.bio,
+  avatarKey: character.avatarKey,
+}));
 
 /** The levels as the setup screen lists them (no engine settings). */
 const LEVELS = BOT_LEVELS.map(({ level, name, approxElo, description }) => ({
@@ -100,6 +134,7 @@ export async function getBotCatalogue(): Promise<BotCatalogue> {
   return {
     enabled: info !== undefined,
     engine: info ? { name: info.name } : null,
+    characters: CHARACTERS,
     levels: LEVELS,
     custom: info?.elo
       ? {
@@ -120,10 +155,15 @@ export async function getBotCatalogue(): Promise<BotCatalogue> {
  * The game is active at once; if the bot is White, its first search starts now.
  */
 export function startBotGame(player: Player, input: CreateBotGameInput, info: EngineInfo): Game {
+  // A character plays its level; a bare level plays as that level's character.
+  const level =
+    input.characterId !== undefined ? findCharacter(input.characterId)?.level : input.level;
   const request =
-    input.level !== undefined
-      ? { level: input.level }
+    level !== undefined && level !== null
+      ? { level }
       : { elo: input.elo!, ...(input.thinkMs !== undefined && { thinkMs: input.thinkMs }) };
   const strength = resolveBotStrength(request, strengthLimitsOf(info));
-  return createBotGame(player, input.color, strength, info.name);
+  const characterId =
+    strength.level !== null ? (characterOfLevel(strength.level)?.id ?? null) : CUSTOM_CHARACTER_ID;
+  return createBotGame(player, input.color, strength, info.name, characterId);
 }
