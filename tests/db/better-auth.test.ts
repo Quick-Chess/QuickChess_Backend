@@ -21,6 +21,9 @@ import {
 } from '@jest/globals';
 import supertest from 'supertest';
 import type { Express } from 'express';
+import { is } from 'drizzle-orm';
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
+import * as schema from '../../src/db/schema/index.js';
 import { createApp } from '../../src/app.js';
 import { createAuth, createDrizzleAuthDatabase, getAuth, setAuth } from '../../src/auth/auth.js';
 import { hashPassword } from '../../src/lib/auth/password.js';
@@ -550,6 +553,29 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
       'users',
       'verifications',
     ]);
+  });
+
+  it('every column in the database is in the schema files and the other way round (#137)', async () => {
+    // A column left behind by a removal (like the old login's password_hash), or a schema change
+    // without its migration, fails here. Schema keys are camelCase; SQL names snake_case.
+    const toSnakeCase = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+    const inSchema = Object.values(schema)
+      .filter((value) => is(value, PgTable))
+      .flatMap((table) => {
+        const { name, columns } = getTableConfig(table);
+        return columns.map((column) => `${name}.${toSnakeCase(column.name)}`);
+      })
+      .sort();
+    const inDatabase = (
+      await database.query<{ name: string }>(
+        "select table_name || '.' || column_name as name from information_schema.columns where table_schema = 'public'",
+      )
+    )
+      .map(({ name }) => name)
+      .sort();
+
+    expect(inDatabase).toEqual(inSchema);
+    expect(inDatabase.length).toBeGreaterThan(80); // the comparison really read both sides
   });
 
   it('sign-in and get-session answers carry no token and no ids', async () => {
