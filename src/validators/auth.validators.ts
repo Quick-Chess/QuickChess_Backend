@@ -1,6 +1,6 @@
 /**
- * Input rules for sign-up and sign-in: better-auth's (src/auth/auth.ts, GitHub issue #130) and
- * the temporary /auth wrappers (controllers/auth.controller.ts, #131).
+ * Input rules for sign-up and sign-in, used by better-auth (src/auth/auth.ts, GitHub issue #130)
+ * and the default admin (#133).
  * Values are trimmed and lowercased first, so "Prakash" and "prakash" are the same account.
  */
 import { z } from 'zod';
@@ -13,7 +13,7 @@ const EMAIL = /^[a-z0-9!#$%&'*+/=?^_`{|}~.-]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
 const USERNAME = /^[!-~]+$/;
 
 /** Whether a (trimmed, lowercase) value is an email address; a username never is. */
-export const isEmail = (value: string) => EMAIL.test(value);
+const isEmail = (value: string) => EMAIL.test(value);
 
 /**
  * Usernames players can't choose (GitHub issue #130): names that look official or like the
@@ -81,15 +81,3 @@ export const playerSignupSchema = signupSchema.extend({
 export function hasUsernameFormat(value: string): boolean {
   return USERNAME.test(value) && !isEmail(value);
 }
-
-/** `login` = username or email. */
-export const loginSchema = z.object({
-  login: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .min(1, 'Enter your username or email')
-    .max(254, 'Enter a valid username or email')
-    .refine((v) => isEmail(v) || USERNAME.test(v), 'Enter a valid username or email'),
-  password: password.min(1, 'Enter your password'),
-});

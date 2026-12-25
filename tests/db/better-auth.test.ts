@@ -3,7 +3,7 @@
  * migration applied), through the whole app (createApp): the mount and its body limit, the CSRF
  * check and trusted origins, the schema it writes, bcrypt, today's username rules, reserved names,
  * the 72-byte limit on every route that takes a password, /update-user switched off (PR #140
- * review), and since #131 the sessions on the real tables: the /auth wrappers, renewal, the
+ * review), and since #131 the sessions on the real tables: the rows written, renewal, the
  * sign-out hook and the answers without the token or ids.
  *
  * The app's own configuration (createAuth) on the Drizzle adapter, installed with setAuth for this
@@ -19,7 +19,6 @@ import {
   it,
   jest,
 } from '@jest/globals';
-import { APIError } from 'better-auth/api';
 import supertest from 'supertest';
 import type { Express } from 'express';
 import { createApp } from '../../src/app.js';
@@ -123,7 +122,7 @@ describe('sign-up', () => {
     },
   );
 
-  it('the /auth/signup rules apply: an email as username, a short password, a bad email', async () => {
+  it("QuickChess's sign-up rules apply: an email as username, a short password, a bad email", async () => {
     const cases: [object, string, string][] = [
       [{ ...dan, username: 'dan@x.com' }, 'username', 'Username cannot be an email address'],
       [{ ...dan, password: 'short' }, 'password', 'Password must be at least 8 characters'],
@@ -251,7 +250,7 @@ describe('sign-in', () => {
     expect(await count('sessions')).toBe(0);
   });
 
-  it('a user without a password account (made by the old /auth/signup) → 401', async () => {
+  it('a user without a password account (made by the old sign-up) → 401', async () => {
     await database.query(
       "insert into users (username, email, password_hash) values ('olduser', 'old@example.com', $1)",
       [await hashPassword('password123')],
@@ -424,12 +423,17 @@ describe('the mount in app.ts', () => {
   });
 
   it('the other routes still read JSON bodies (better-auth is before the general parser)', async () => {
-    const response = await request(app)
-      .post('/auth/login')
-      .send({ login: 'nobody', password: 'x' });
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
 
-    expect(response.status).toBe(401); // parsed and checked; a missing body would be 400
-    expect(response.body.error).toMatchObject({ code: 'INVALID_CREDENTIALS' });
+    const response = await request(app)
+      .post('/games')
+      .set('Cookie', cookie)
+      .send({ color: 'purple' });
+
+    // Parsed and checked; without the body the color would default to random (201).
+    expect(response.status).toBe(400);
+    expect(response.body.error).toMatchObject({ code: 'VALIDATION_ERROR' });
   });
 });
 
@@ -438,119 +442,47 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
     jest.useRealTimers();
   });
 
-  it('/auth/signup and /auth/login (the temporary wrappers) write the same rows as /api/auth', async () => {
-    const signedUp = await request(app).post('/auth/signup').send(dan);
-    expect(signedUp.status).toBe(201);
-    const loggedIn = await request(app)
-      .post('/auth/login')
-      .send({ login: 'DAN@example.com', password: dan.password });
-    expect(loggedIn.status).toBe(200);
+  it('sign-up and sign-in write the expected rows: bcrypt in accounts, one session', async () => {
+    const signedUp = await signUp({ ...dan, name: dan.username });
+    expect(signedUp.status).toBe(200);
+    const signedIn = await signInWithEmail('DAN@example.com', dan.password);
+    expect(signedIn.status).toBe(200);
 
     const [user] = await database.query<Record<string, unknown>>('select * from users');
     expect(user).toMatchObject({ username: 'dan-1', name: 'dan-1', password_hash: null });
     const accounts = await database.query<Record<string, unknown>>('select * from accounts');
     expect(accounts).toEqual([expect.objectContaining({ provider_id: 'credential' })]);
     expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/);
-    expect(await count('sessions')).toBe(1); // the login replaced the sign-up's session (one device)
+    expect(await count('sessions')).toBe(1); // the sign-in replaced the sign-up's session (one device)
     expect(await count('refresh_tokens')).toBe(0); // the old login's table is no longer written
   });
 
-  it('a taken username or email through the wrapper → the old 409 codes', async () => {
-    await request(app).post('/auth/signup').send(dan).expect(201);
-
-    const sameName = await request(app)
-      .post('/auth/signup')
-      .send({ ...dan, username: 'DAN-1', email: 'other@example.com' });
-    const sameEmail = await request(app)
-      .post('/auth/signup')
-      .send({ ...dan, username: 'other', email: 'Dan@Example.com' });
-
-    expect(sameName.status).toBe(409);
-    expect(sameName.body.error.code).toBe('USERNAME_TAKEN');
-    expect(sameEmail.status).toBe(409);
-    expect(sameEmail.body.error.code).toBe('EMAIL_TAKEN');
-  });
-
-  describe('two sign-ups at once: the loser still gets the old 409 (end-to-end setup)', () => {
-    // Two requests for the same account can both pass better-auth's "already taken?" check
-    // before either inserts; the unique index then refuses the second insert and better-auth
-    // reports only FAILED_TO_CREATE_USER. The end-to-end setup does this when two runs recreate
-    // the same test account, and retries its login only on a 409. Two real requests rarely
-    // interleave here, so the loser's check is made to miss the first user instead: the same
-    // state as the race, every time.
-    /** better-auth's username plugin checks the username with adapter.findOne. */
-    async function makeUsernameCheckMissOnce() {
-      const { adapter } = await getAuth().$context;
-      const findOne = adapter.findOne.bind(adapter);
-      let missed = false;
-      jest.spyOn(adapter, 'findOne').mockImplementation(async (query) => {
-        if (!missed && query.model === 'user' && query.where?.[0]?.field === 'username') {
-          missed = true;
-          return null;
-        }
-        return findOne(query);
-      });
-    }
-
-    /** better-auth's sign-up route checks the email with internalAdapter.findUserByEmail. */
-    async function makeEmailCheckMissOnce() {
-      const { internalAdapter } = await getAuth().$context;
-      jest.spyOn(internalAdapter, 'findUserByEmail').mockResolvedValueOnce(null);
-    }
-
-    afterEach(() => {
-      jest.restoreAllMocks();
+  it('two sign-ups at once: the unique index keeps one user; the loser gets 422 FAILED_TO_CREATE_USER', async () => {
+    // Two requests for the same username can both pass better-auth's "already taken?" check
+    // before either inserts; the database's unique index then refuses the second insert. Two
+    // real requests rarely interleave here, so the loser's check (the username plugin's
+    // adapter.findOne) is made to miss the first user instead: the same state as the race.
+    await signUp({ ...dan, name: dan.username }).expect(200);
+    const { adapter } = await getAuth().$context;
+    const findOne = adapter.findOne.bind(adapter);
+    let missed = false;
+    const spy = jest.spyOn(adapter, 'findOne').mockImplementation(async (query) => {
+      if (!missed && query.model === 'user' && query.where?.[0]?.field === 'username') {
+        missed = true;
+        return null;
+      }
+      return findOne(query);
     });
 
-    it('the same username → 409 USERNAME_TAKEN, and one user', async () => {
-      await request(app).post('/auth/signup').send(dan).expect(201);
-      await makeUsernameCheckMissOnce();
-
-      const loser = await request(app)
-        .post('/auth/signup')
-        .send({ ...dan, email: 'other@example.com' });
-
-      expect(loser.status).toBe(409);
-      expect(loser.body.error.code).toBe('USERNAME_TAKEN');
-      expect(await count('users')).toBe(1);
-    });
-
-    it('the same email → 409 EMAIL_TAKEN, and one user', async () => {
-      await request(app).post('/auth/signup').send(dan).expect(201);
-      await makeEmailCheckMissOnce();
-
-      const loser = await request(app)
-        .post('/auth/signup')
-        .send({ ...dan, username: 'other' });
-
-      expect(loser.status).toBe(409);
-      expect(loser.body.error.code).toBe('EMAIL_TAKEN');
-      expect(await count('users')).toBe(1);
-    });
-
-    it('a failed insert with nothing taken stays unexpected → 500', async () => {
-      jest.spyOn(getAuth().api, 'signUpEmail').mockRejectedValueOnce(
-        new APIError('UNPROCESSABLE_ENTITY', {
-          code: 'FAILED_TO_CREATE_USER',
-          message: 'Failed to create user',
-        }),
-      );
-
-      const response = await request(app).post('/auth/signup').send(dan);
-
-      expect(response.status).toBe(500);
-      expect(response.body.error.code).toBe('INTERNAL_ERROR');
-    });
-
-    it('/api/auth/sign-up/email itself is left as better-auth answers it (422)', async () => {
-      await request(app).post('/auth/signup').send(dan).expect(201);
-      await makeUsernameCheckMissOnce();
-
+    try {
       const loser = await signUp({ ...dan, email: 'other@example.com', name: dan.username });
 
       expect(loser.status).toBe(422);
       expect(loser.body.code).toBe('FAILED_TO_CREATE_USER');
-    });
+      expect(await count('users')).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('sign-in and get-session answers carry no token and no ids', async () => {
@@ -603,7 +535,7 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
         'select id, user_id from sessions',
       );
 
-      await request(app).post('/auth/logout').set('Cookie', cookie).expect(204);
+      await request(app).post('/api/auth/sign-out').set('Cookie', cookie).expect(200);
 
       expect(await count('sessions')).toBe(0);
       expect(ended).toEqual([{ userId: row!.user_id, sessionId: row!.id, reason: 'signed_out' }]);

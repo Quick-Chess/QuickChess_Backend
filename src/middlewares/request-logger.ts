@@ -1,7 +1,7 @@
 /**
  * Logs one line per request when the response is done:
  *   "request completed" { method, url, status, durationMs }   (+ reqId and player, automatically)
- *   (+ code, e.g. 'INVALID_CREDENTIALS', when the request failed — set by the error handler)
+ *   (+ code, e.g. 'GAME_NOT_FOUND', when the request failed — set by the error handler)
  *
  * Level follows the outcome: 5xx → error, 4xx → warn, otherwise info.
  * If the client disconnects before we respond, it's logged as "request aborted".
@@ -42,7 +42,7 @@ export const requestLogger: RequestHandler = (req, res, next) => {
       ip: req.ip,
       durationMs: Date.now() - start,
     };
-    // Set by the error handler when the request failed, e.g. 'INVALID_CREDENTIALS'.
+    // Set by the error handler when the request failed, e.g. 'GAME_NOT_FOUND'.
     if (res.locals.errorCode) fields.code = res.locals.errorCode;
 
     if (!res.writableFinished) {

@@ -1,18 +1,15 @@
 /**
  * Accounts and sessions over HTTP since GitHub issue #131: every session is a better-auth session.
  *
- *   /auth/signup, /auth/login, /auth/logout, /auth/refresh   the temporary wrappers (until #161):
- *                                                             the old bodies and error codes
- *   /api/auth/*                                               better-auth's own routes, without the
- *                                                             session token or ids in their answers
- *   GET /me, /me/games                                        a route behind requirePlayer
+ *   /api/auth/*          better-auth's routes, the only way to sign up, in and out (the old /auth/*
+ *                        wrappers were removed in #161); no session token or ids in their answers
+ *   GET /me, /me/games   a route behind requirePlayer
  *
  * better-auth runs on its in-memory adapter (tests/support/test-auth.ts). bcrypt is slow on
  * purpose (~0.2 s per hash), so these tests sign up as few users as possible; createTestPlayer
  * makes a session without it.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { APIError } from 'better-auth/api';
 import type { Response } from 'supertest';
 import { request } from '../../support/request.js';
 import { createApp } from '../../../src/app.js';
@@ -38,11 +35,14 @@ afterEach(() => {
 
 const alice = { username: 'Alice_1', email: 'Alice@Example.com', password: 'correct horse' };
 
-function signup(body: object) {
-  return request(app).post('/auth/signup').send(body);
+/** better-auth requires a name; the backend sets it to the username (auth.ts). */
+function signUp(body: object) {
+  return request(app)
+    .post('/api/auth/sign-up/email')
+    .send({ name: 'x', ...body });
 }
-function login(body: object) {
-  return request(app).post('/auth/login').send(body);
+function signIn(path: 'username' | 'email', body: object) {
+  return request(app).post(`/api/auth/sign-in/${path}`).send(body);
 }
 
 /** The Set-Cookie headers of a response. */
@@ -66,14 +66,12 @@ function tokenOnly(cookie: string): string {
     .join('; ');
 }
 
-describe('POST /auth/signup (temporary wrapper)', () => {
+describe('POST /api/auth/sign-up/email', () => {
   it('creates the account (lowercased), returns the user and sets the session cookies', async () => {
-    const res = await signup(alice);
+    const res = await signUp(alice);
 
-    expect(res.status).toBe(201);
-    expect(res.body).toEqual({
-      user: { username: 'alice_1', email: 'alice@example.com', createdAt: expect.any(String) },
-    });
+    expect(res.status).toBe(200);
+    expect(res.body.user).toMatchObject({ username: 'alice_1', email: 'alice@example.com' });
     expect(sessionCookie(res)).toMatch(/^qc\.session_token=[^;]+; qc\.session_data=/);
     const tokenCookie = setCookies(res).find((cookie) => cookie.startsWith('qc.session_token='))!;
     expect(tokenCookie).toMatch(/Max-Age=604800/); // 7 days
@@ -83,26 +81,27 @@ describe('POST /auth/signup (temporary wrapper)', () => {
     expect(tokenCookie).toMatch(/Path=\//);
   });
 
-  it('never returns the password, the token or an id; stores only a bcrypt hash', async () => {
-    const res = await signup(alice);
+  it('never returns the password; stores only a bcrypt hash', async () => {
+    const res = await signUp(alice);
 
-    expect(JSON.stringify(res.body)).not.toMatch(/password|token|"id"/i);
+    expect(JSON.stringify(res.body)).not.toMatch(/password/i);
     const [account] = authStore.account;
     expect(account).toMatchObject({ providerId: 'credential' });
     expect(account!.password).toMatch(/^\$2[aby]\$12\$/); // bcrypt, cost 12
     expect(JSON.stringify(authStore)).not.toContain(alice.password);
   });
 
-  it('username or email already used (any case) → 409 USERNAME_TAKEN / EMAIL_TAKEN', async () => {
-    await signup(alice);
+  it("a username or email already used (any case) → better-auth's 400 / 422", async () => {
+    await signUp(alice);
 
-    const sameName = await signup({ ...alice, username: 'ALICE_1', email: 'other@example.com' });
-    const sameEmail = await signup({ ...alice, username: 'someone', email: 'ALICE@example.com' });
+    const sameName = await signUp({ ...alice, username: 'ALICE_1', email: 'other@example.com' });
+    const sameEmail = await signUp({ ...alice, username: 'someone', email: 'ALICE@example.com' });
 
-    expect(sameName.status).toBe(409);
-    expect(sameName.body.error.code).toBe('USERNAME_TAKEN');
-    expect(sameEmail.status).toBe(409);
-    expect(sameEmail.body.error.code).toBe('EMAIL_TAKEN');
+    expect(sameName.status).toBe(400);
+    expect(sameName.body.code).toBe('USERNAME_IS_ALREADY_TAKEN');
+    expect(sameEmail.status).toBe(422);
+    expect(sameEmail.body.code).toBe('USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL');
+    expect(authStore.user).toHaveLength(1);
   });
 
   it.each([
@@ -111,166 +110,68 @@ describe('POST /auth/signup (temporary wrapper)', () => {
     ['reserved username', { username: 'admin' }, 'username'],
     ['bad email', { email: 'not-an-email' }, 'email'],
     ['password too short', { password: 'short' }, 'password'],
-  ])('%s → 400 with the field named', async (_case, change, path) => {
-    const res = await signup({ ...alice, ...change });
+  ])('%s → 400 VALIDATION_ERROR with the field named', async (_case, change, path) => {
+    const res = await signUp({ ...alice, ...change });
 
     expect(res.status).toBe(400);
-    expect(res.body.error.code).toBe('VALIDATION_ERROR');
-    expect(res.body.error.details).toEqual([expect.objectContaining({ path })]);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(res.body.details).toEqual([expect.objectContaining({ path })]);
     expect(authStore.user).toHaveLength(0);
-  });
-
-  it('an unexpected better-auth error → 500 without its message', async () => {
-    jest
-      .spyOn(getAuth().api, 'signUpEmail')
-      .mockRejectedValue(new APIError('BAD_REQUEST', { code: 'SOMETHING_ELSE', message: 'inner' }));
-
-    const res = await signup(alice);
-
-    expect(res.status).toBe(500);
-    expect(JSON.stringify(res.body)).not.toContain('inner');
   });
 });
 
-describe('POST /auth/login (temporary wrapper)', () => {
+describe('POST /api/auth/sign-in/username and /sign-in/email', () => {
   beforeEach(async () => {
-    await signup(alice);
+    await signUp(alice);
   });
 
   it.each([
-    ['username', 'alice_1'],
-    ['email', 'alice@example.com'],
-    ['any case, extra spaces', '  ALICE@example.COM '],
-    ['username in another case', 'ALICE_1'],
-  ])('works with the %s', async (_case, value) => {
-    const res = await login({ login: value, password: alice.password });
+    ['username', 'username', { username: 'alice_1' }],
+    ['username in another case', 'username', { username: 'ALICE_1' }],
+    ['email', 'email', { email: 'alice@example.com' }],
+    ['email in another case', 'email', { email: 'ALICE@example.COM' }],
+  ] as const)('works with the %s', async (_case, path, fields) => {
+    const res = await signIn(path, { ...fields, password: alice.password });
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({
-      user: { username: 'alice_1', email: 'alice@example.com', createdAt: expect.any(String) },
-    });
+    expect(res.body.user).toMatchObject({ username: 'alice_1', email: 'alice@example.com' });
     expect(sessionCookie(res)).toContain('qc.session_token=');
   });
 
-  it('one device per account: each login ends the earlier session, which is then told why', async () => {
-    const first = await login({ login: 'alice_1', password: alice.password });
-    const second = await login({ login: 'alice@example.com', password: alice.password });
-
-    expect(storedSessions()).toHaveLength(1); // the sign-up's and the first login's are gone
-    // The first device (its session cookie; its 5-minute cache cookie aside, see auth.ts SESSION).
-    const old = await request(app)
-      .get('/me')
-      .set('Cookie', tokenOnly(sessionCookie(first)));
-    expect(old.status).toBe(401);
-    expect(old.body.error).toMatchObject({
-      code: 'SIGNED_IN_ELSEWHERE',
-      message: 'Signed in on another device',
-    });
-    expect((await request(app).get('/me').set('Cookie', sessionCookie(second))).status).toBe(200);
-  });
-
-  it('wrong password, unknown username and unknown email get the same 401', async () => {
+  it('a wrong password and an unknown user get the same 401, and no cookie', async () => {
     const responses = [
-      await login({ login: 'alice_1', password: 'wrong password' }),
-      await login({ login: 'nobody', password: alice.password }),
-      await login({ login: 'nobody@example.com', password: alice.password }),
-    ];
+      [await signIn('username', { username: 'alice_1', password: 'wrong password' }), 'USERNAME'],
+      [await signIn('username', { username: 'nobody', password: alice.password }), 'USERNAME'],
+      [await signIn('email', { email: 'alice@example.com', password: 'wrong' }), 'EMAIL'],
+      [await signIn('email', { email: 'nobody@example.com', password: alice.password }), 'EMAIL'],
+    ] as const;
 
-    for (const res of responses) {
+    for (const [res, kind] of responses) {
       expect(res.status).toBe(401);
-      expect(res.body.error).toMatchObject({
-        code: 'INVALID_CREDENTIALS',
-        message: 'Invalid login or password',
-      });
+      expect(res.body.code).toBe(`INVALID_${kind}_OR_PASSWORD`);
       expect(setCookies(res)).toEqual([]);
     }
   });
 
-  it('an account without a better-auth password (made by the old sign-up) → 401', async () => {
-    // Such accounts are deleted after the deploy (db:delete-pre-better-auth-data); until then
-    // they can't sign in.
-    authStore.account.length = 0;
-
-    const res = await login({ login: 'alice_1', password: alice.password });
-
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
-  });
-
-  it('empty fields → 400', async () => {
-    const res = await login({ login: '', password: '' });
-
-    expect(res.status).toBe(400);
-  });
-
   // PR #163 review: a username may contain "@" without being an email address.
   it('a username with "@" (not an email address) signs in by username', async () => {
-    await signup({ username: 'dan@1', email: 'dan@example.com', password: alice.password });
+    await signUp({ username: 'dan@1', email: 'dan@example.com', password: alice.password });
 
-    const res = await login({ login: 'dan@1', password: alice.password });
+    const res = await signIn('username', { username: 'dan@1', password: alice.password });
 
     expect(res.status).toBe(200);
     expect(res.body.user).toMatchObject({ username: 'dan@1', email: 'dan@example.com' });
   });
-
-  // PR #163 review: better-auth refuses some logins before looking them up, with its own codes.
-  it.each([
-    ['too short a username (USERNAME_TOO_SHORT)', 'ab'],
-    ['too long a username (USERNAME_TOO_LONG)', 'a'.repeat(31)],
-  ])('%s → 401 INVALID_CREDENTIALS, not 500', async (_case, value) => {
-    const res = await login({ login: value, password: alice.password });
-
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
-  });
-
-  it('any other refusal from better-auth (4xx, e.g. INVALID_EMAIL) → 401 INVALID_CREDENTIALS', async () => {
-    jest
-      .spyOn(getAuth().api, 'signInEmail')
-      .mockRejectedValue(new APIError('BAD_REQUEST', { code: 'INVALID_EMAIL', message: 'x' }));
-
-    const res = await login({ login: 'alice@example.com', password: alice.password });
-
-    expect(res.status).toBe(401);
-    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
-  });
-
-  it('a server error from better-auth (5xx) stays a 500', async () => {
-    jest
-      .spyOn(getAuth().api, 'signInUsername')
-      .mockRejectedValue(new APIError('INTERNAL_SERVER_ERROR', { message: 'inner' }));
-
-    const res = await login({ login: 'alice_1', password: alice.password });
-
-    expect(res.status).toBe(500);
-    expect(JSON.stringify(res.body)).not.toContain('inner');
-  });
 });
 
-describe('POST /auth/refresh (temporary wrapper)', () => {
-  it('always 401 MISSING_TOKEN, also with a valid session: nothing to renew', async () => {
-    const player = await createTestPlayer();
-
-    const withSession = await request(app).post('/auth/refresh').set('Cookie', player.cookie);
-    const without = await request(app).post('/auth/refresh');
-
-    for (const res of [withSession, without]) {
-      expect(res.status).toBe(401);
-      expect(res.body.error.code).toBe('MISSING_TOKEN');
-    }
-    // The session itself is untouched.
-    expect((await request(app).get('/me').set('Cookie', player.cookie)).status).toBe(200);
-  });
-});
-
-describe('POST /auth/logout (temporary wrapper)', () => {
+describe('POST /api/auth/sign-out', () => {
   it("ends the account's session (its only one: one device per account) and removes its cookies", async () => {
     const device1 = await createTestPlayer('alice');
     expect(storedSessions()).toHaveLength(1);
 
-    const res = await request(app).post('/auth/logout').set('Cookie', device1.cookie);
+    const res = await request(app).post('/api/auth/sign-out').set('Cookie', device1.cookie);
 
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(200);
     expect(setCookies(res).filter((cookie) => /Max-Age=0/.test(cookie))).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^qc\.session_token=/),
@@ -282,31 +183,18 @@ describe('POST /auth/logout (temporary wrapper)', () => {
     expect(after.status).toBe(401);
     expect(after.body.error.code).toBe('MISSING_TOKEN');
   });
+});
 
-  it('without a session (or twice) → still 204', async () => {
-    const player = await createTestPlayer();
+describe('the old /auth/* URLs (removed in GitHub issue #161)', () => {
+  it.each(['/auth/signup', '/auth/login', '/auth/refresh', '/auth/logout'])(
+    'POST %s → 404 ROUTE_NOT_FOUND',
+    async (path) => {
+      const res = await request(app).post(path).send({});
 
-    expect((await request(app).post('/auth/logout')).status).toBe(204);
-    expect((await request(app).post('/auth/logout').set('Cookie', player.cookie)).status).toBe(204);
-    expect((await request(app).post('/auth/logout').set('Cookie', player.cookie)).status).toBe(204);
-  });
-
-  // PR #163 review: e.g. the database can't be reached. Without this the cache cookie would keep
-  // the browser signed in for 5 minutes, and the session cookie would work again later.
-  it('when ending the session fails: still 204, and both cookies are expired', async () => {
-    const player = await createTestPlayer();
-    jest.spyOn(getAuth().api, 'signOut').mockRejectedValue(new Error('database unreachable'));
-
-    const res = await request(app).post('/auth/logout').set('Cookie', player.cookie);
-
-    expect(res.status).toBe(204);
-    const expired = setCookies(res).filter((cookie) => /Expires=Thu, 01 Jan 1970/.test(cookie));
-    expect(expired).toEqual([
-      expect.stringMatching(/^qc\.session_token=;.*Path=\/.*HttpOnly.*Secure.*SameSite=Lax/),
-      expect.stringMatching(/^qc\.session_data=;.*Path=\/.*HttpOnly.*Secure.*SameSite=Lax/),
-    ]);
-    expect(storedSessions()).toHaveLength(1); // the row stays until it expires
-  });
+      expect(res.status).toBe(404);
+      expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
+    },
+  );
 });
 
 describe('/api/auth (better-auth): no session token or ids in the answers', () => {
@@ -336,7 +224,7 @@ describe('/api/auth (better-auth): no session token or ids in the answers', () =
     expect(me.body).toEqual({ user: expect.objectContaining({ username: 'bob' }) });
   });
 
-  it('sign-up refuses a reserved username, as /auth/signup does', async () => {
+  it('sign-up refuses a reserved username', async () => {
     const res = await request(app)
       .post('/api/auth/sign-up/email')
       .send({ ...bob, username: 'admin' });
@@ -345,7 +233,7 @@ describe('/api/auth (better-auth): no session token or ids in the answers', () =
     expect(res.body).toEqual({
       code: 'VALIDATION_ERROR',
       message: 'This username is reserved',
-      // The field, as /auth/signup gives it (GitHub issue #172).
+      // The field, so the sign-up page shows it there (GitHub issue #172).
       details: [{ path: 'username', message: 'This username is reserved' }],
     });
     expect(authStore.user).toHaveLength(0);
@@ -405,12 +293,14 @@ describe('/api/auth (better-auth): no session token or ids in the answers', () =
 
 describe('GET /me (requirePlayer)', () => {
   it('returns the account the session cookie belongs to', async () => {
-    const signedUp = await signup(alice);
+    const signedUp = await signUp(alice);
 
     const res = await request(app).get('/me').set('Cookie', sessionCookie(signedUp));
 
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ user: signedUp.body.user });
+    expect(res.body).toEqual({
+      user: { username: 'alice_1', email: 'alice@example.com', createdAt: expect.any(String) },
+    });
   });
 
   it.each([

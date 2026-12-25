@@ -3,8 +3,8 @@
  * one of its sessions (GitHub issue #131), for the website and the Android app alike (the app's
  * page runs on the website's address, frontend #136). app.ts serves it under /api/auth (e.g.
  * POST /api/auth/sign-in/username); requirePlayer and the WebSocket read its sessions
- * (services/players.service.ts). The old /auth/* URLs are thin wrappers around it until the
- * frontend has moved to /api/auth (controllers/auth.controller.ts, removed in #161).
+ * (services/players.service.ts). It is the only way to sign up, in and out: the old /auth/* URLs
+ * were removed in #161.
  *
  *   users / accounts / sessions / verifications   its tables (src/db/schema/)
  *   passwords                                     bcrypt, as before (lib/auth/password.ts)
@@ -62,8 +62,8 @@ const PASSWORD_FIELDS = ['password', 'newPassword', 'currentPassword'] as const;
 /**
  * better-auth's routes that answer `{ token, user }`: the session token in the body as well as in
  * the cookie (for clients without cookies). QuickChess only uses the httpOnly cookie, so the token
- * is taken out of the body: page JavaScript (an XSS bug) can't read it there either (#131). For
- * browsers the user's id is taken out too.
+ * is taken out of the body: page JavaScript (an XSS bug) can't read it there either (#131). The
+ * user's id is taken out too (no ids to the frontend).
  */
 const PATHS_ANSWERING_WITH_TOKEN = new Set([
   '/sign-up/email',
@@ -308,7 +308,7 @@ export function createAuth(database: AuthDatabase) {
         const body: Record<string, unknown> = ctx.body ?? {};
 
         // bcrypt uses only the first 72 BYTES; better-auth counts characters, so a long password
-        // in another alphabet would be cut without anyone knowing. Refused, as on /auth.
+        // in another alphabet would be cut without anyone knowing. Refused.
         const tooLong = PASSWORD_FIELDS.some((field) => {
           const value = body[field];
           return typeof value === 'string' && !fitsPasswordLimit(value);
@@ -321,12 +321,13 @@ export function createAuth(database: AuthDatabase) {
         }
 
         if (ctx.path === '/sign-up/email') {
-          // The same rules as /auth/signup, plus reserved usernames (players only: the default
-          // admin may use them). Changed in place, so the plugins and the route see it.
+          // QuickChess's sign-up rules (auth.validators.ts), with reserved usernames (players
+          // only: the default admin may use them). Changed in place, so the plugins and the
+          // route see it.
           const result = playerSignupSchema.safeParse(body);
           if (!result.success) {
-            // `details`: one { path, message } per problem, as the error handler gives
-            // /auth/signup, so the sign-up page shows each message under its field (GitHub
+            // `details`: one { path, message } per problem, as the error handler gives the
+            // other routes, so the sign-up page shows each message under its field (GitHub
             // issue #172). `message` is the first problem, for clients that show only one.
             throw new APIError('BAD_REQUEST', {
               code: 'VALIDATION_ERROR',
@@ -347,9 +348,8 @@ export function createAuth(database: AuthDatabase) {
         const returned: unknown = ctx.context.returned;
         if (PATHS_ANSWERING_WITH_TOKEN.has(ctx.path)) {
           if (returned && typeof returned === 'object') Reflect.deleteProperty(returned, 'token');
-          // Browsers also get the user without its id (no ids to the frontend). The /auth
-          // wrappers call these routes through auth.api (no ctx.request) and need the id.
-          if (ctx.request && isFieldMap(returned) && isFieldMap(returned.user)) {
+          // And the user without its id (no ids to the frontend).
+          if (isFieldMap(returned) && isFieldMap(returned.user)) {
             return ctx.json({ ...returned, user: omitFields(returned.user, ['id']) });
           }
           return;

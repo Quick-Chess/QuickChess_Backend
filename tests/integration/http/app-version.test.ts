@@ -47,13 +47,14 @@ describe('minimum app version from the User-Agent (#145)', () => {
     });
   });
 
-  it('also on login, before any session exists', async () => {
+  it("also on sign-in (better-auth's routes), before any session exists", async () => {
     const res = await supertest(app)
-      .post('/auth/login')
+      .post('/api/auth/sign-in/username')
       .set('Origin', TEST_ORIGIN)
       .set('User-Agent', UA('1.0.0-debug'))
-      .send({ login: 'someone', password: 'whatever' });
+      .send({ username: 'someone', password: 'whatever' });
     expect(res.status).toBe(426);
+    expect(res.body.error.code).toBe('UPGRADE_REQUIRED');
   });
 
   it('at or above the minimum → served with the cookie, like the website', async () => {
@@ -64,15 +65,16 @@ describe('minimum app version from the User-Agent (#145)', () => {
 
   it('it is NOT a token client: login answers with cookies, never tokens in the body', async () => {
     const signup = await supertest(app)
-      .post('/auth/signup')
+      .post('/api/auth/sign-up/email')
       .set('Origin', TEST_ORIGIN)
       .set('User-Agent', UA('2.0.0'))
       .send({
         username: 'cookie_app_user',
         email: 'cookie_app_user@example.com',
         password: 'a-long-password',
+        name: 'cookie_app_user',
       });
-    expect(signup.status).toBe(201);
+    expect(signup.status).toBe(200);
     expect(signup.body.tokens).toBeUndefined();
     expect(signup.body.token).toBeUndefined();
     expect(String(signup.headers['set-cookie'])).toContain('qc.session_token=');

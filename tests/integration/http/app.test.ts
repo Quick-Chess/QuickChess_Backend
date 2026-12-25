@@ -106,20 +106,20 @@ describe('default app', () => {
     });
 
     it('a request that changes something from another origin → 403 FORBIDDEN_ORIGIN', async () => {
-      const res = await supertest(app).post('/auth/logout').set('Origin', 'https://evil.example');
+      const res = await supertest(app).post('/games').set('Origin', 'https://evil.example');
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
     });
 
     it('a request that changes something without an Origin → 403 FORBIDDEN_ORIGIN', async () => {
-      const res = await supertest(app).post('/auth/logout');
+      const res = await supertest(app).post('/games');
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
     });
 
     it("the backend's own origin is allowed", async () => {
       const res = await supertest(app)
-        .post('/auth/logout')
+        .post('/games')
         .set('Host', 'api.example.com')
         .set('Origin', 'https://api.example.com');
       expect(res.status).not.toBe(403);

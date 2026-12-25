@@ -1065,9 +1065,9 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
   it('a sign-out mid-game still closes at once ("Signed out"); the game goes on', async () => {
     const { alice, gameId, white, black } = await playOn(baseUrl);
 
-    await request(server).post('/auth/logout').set('Cookie', alice.cookie).expect(204);
+    await request(server).post('/api/auth/sign-out').set('Cookie', alice.cookie).expect(200);
 
-    expect(await white.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
+    expect(await white.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
     expect(black.ws.readyState).toBe(WebSocket.OPEN);
     const game = await request(server).get(`/games/${gameId}`);
     expect(game.body.status).toBe('active');
@@ -1084,10 +1084,10 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     const { client: bob } = await connectToOwnGame();
 
     const start = Date.now();
-    await request(server).post('/auth/logout').set('Cookie', alice.cookie).expect(204);
+    await request(server).post('/api/auth/sign-out').set('Cookie', alice.cookie).expect(200);
 
     for (const tab of tabs) {
-      expect(await tab.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
+      expect(await tab.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
     }
     expect(Date.now() - start).toBeLessThan(1_000);
     expect(bob.ws.readyState).toBe(WebSocket.OPEN);
@@ -1102,7 +1102,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     const newCookie = await signInElsewhere(alice);
 
     expect(await oldDevice.closed).toEqual({
-      code: CLOSE_CODES.TOKEN_EXPIRED,
+      code: CLOSE_CODES.SESSION_ENDED,
       reason: 'Signed in on another device',
     });
     // One session left: the new device's.
@@ -1135,7 +1135,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     const again = await connect(gameId, alice.cookie);
 
     expect(await again.closed).toEqual({
-      code: CLOSE_CODES.TOKEN_EXPIRED,
+      code: CLOSE_CODES.SESSION_ENDED,
       reason: 'Signed in on another device',
     });
   });
@@ -1145,7 +1145,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
 
     await request(server).post('/api/auth/sign-out').set('Cookie', player.cookie).expect(200);
 
-    expect(await client.closed).toEqual({ code: CLOSE_CODES.TOKEN_EXPIRED, reason: 'Signed out' });
+    expect(await client.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
   });
 
   it("deleting all of a user's sessions at once (sign out everywhere) closes every connection", async () => {
@@ -1160,7 +1160,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
 
     for (const tab of tabs) {
       expect(await tab.closed).toEqual({
-        code: CLOSE_CODES.TOKEN_EXPIRED,
+        code: CLOSE_CODES.SESSION_ENDED,
         reason: 'Session ended',
       });
     }
@@ -1177,7 +1177,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
       .expect(200);
 
     expect(await white.closed).toEqual({
-      code: CLOSE_CODES.TOKEN_EXPIRED,
+      code: CLOSE_CODES.SESSION_ENDED,
       reason: 'Account suspended',
     });
     expect(black.ws.readyState).toBe(WebSocket.OPEN); // the opponent stays, and wins later
@@ -1207,7 +1207,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
       .expect(204);
 
     expect(await client.closed).toEqual({
-      code: CLOSE_CODES.TOKEN_EXPIRED,
+      code: CLOSE_CODES.SESSION_ENDED,
       reason: 'Session ended',
     });
   });
@@ -1216,7 +1216,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     const player = await createTestPlayer();
     const gameId = await createGame(player, 'white');
 
-    await request(server).post('/auth/logout').set('Cookie', player.cookie).expect(204);
+    await request(server).post('/api/auth/sign-out').set('Cookie', player.cookie).expect(200);
 
     const again = await connect(gameId, player.cookie);
     expect(await again.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
@@ -1225,7 +1225,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
   it('sign-out without a session cookie closes nobody', async () => {
     const { client: alice } = await connectToOwnGame();
 
-    await request(server).post('/auth/logout').expect(204);
+    await request(server).post('/api/auth/sign-out').expect(200);
 
     alice.send(junk);
     expect(await alice.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
