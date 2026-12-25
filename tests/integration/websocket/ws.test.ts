@@ -21,6 +21,7 @@ import type { AddressInfo } from 'node:net';
 import { request, TEST_ORIGIN } from '../../support/request.js';
 import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
+import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
   attachWebSocketServer,
@@ -100,11 +101,19 @@ function messageQueue() {
   };
 }
 
-/** Connect to this game with this session cookie (none: like a browser that isn't logged in). */
-async function connect(gameId: string, cookie?: string, base = baseUrl): Promise<TestClient> {
+/**
+ * Connect to this game with this session cookie (none: like a browser that isn't logged in),
+ * plus any other request headers (e.g. X-Forwarded-For, as nginx sends it).
+ */
+async function connect(
+  gameId: string,
+  cookie?: string,
+  base = baseUrl,
+  headers: Record<string, string> = {},
+): Promise<TestClient> {
   const ws = new WebSocket(`${base}/ws/games/${gameId}`, {
     origin: TEST_ORIGIN,
-    headers: cookie ? { Cookie: cookie } : {},
+    headers: { ...headers, ...(cookie ? { Cookie: cookie } : {}) },
   });
   openClients.push(ws);
 
@@ -1135,6 +1144,28 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
       code: CLOSE_CODES.SESSION_ENDED,
       reason: 'Signed in on another device',
     });
+  });
+
+  it("the close's log line carries the client's IP behind nginx (GitHub issue #6)", async () => {
+    const player = await createTestPlayer();
+    const gameId = await createGame(player, 'white');
+    // TRUST_PROXY_HOPS=1 in tests: the address nginx appended counts, not what the client sent.
+    const client = await connect(gameId, player.cookie, baseUrl, {
+      'X-Forwarded-For': '6.6.6.6, 203.0.113.9',
+    });
+    expect((await client.next()).type).toBe('authenticated');
+    const logs: LogDetails[] = [];
+    setLogListener((entry) => logs.push(entry.details));
+
+    try {
+      await request(server).post('/api/auth/sign-out').set('Cookie', player.cookie).expect(200);
+      await client.closed;
+    } finally {
+      setLogListener(undefined);
+    }
+
+    const line = logs.find((log) => log.message === 'websocket closed: signed out');
+    expect(line?.data.ip).toBe('203.0.113.9');
   });
 
   it("better-auth's own sign-out closes them the same way", async () => {

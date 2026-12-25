@@ -17,6 +17,8 @@ export interface Connection {
   socket: WebSocket;
   /** The game this connection was opened for (from the URL /ws/games/<gameId>). */
   gameId: string;
+  /** The client's IP, behind nginx too (lib/client-ip.ts, GitHub issue #6): in every log line. */
+  ip: string | undefined;
   /** Set once the session cookie and the seat have been checked ('authenticated' was sent). */
   player?: Player;
   /** Set with `player`: the better-auth session it was opened with (GitHub issue #131). */

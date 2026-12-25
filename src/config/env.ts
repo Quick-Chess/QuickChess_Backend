@@ -50,6 +50,13 @@ const envSchema = z.object({
   // The port the HTTP server listens on (on all of the machine's addresses).
   PORT: z.coerce.number().int().min(1).max(65535),
 
+  // How many proxies in front of this server add to X-Forwarded-For (GitHub issue #6): 1 behind
+  // nginx (production), 0 when nothing adds to it (your machine; the end-to-end tests, whose HTTPS
+  // proxy passes headers on unchanged). The client's IP is the address that many hops back in
+  // X-Forwarded-For (lib/client-ip.ts); with 0 the header is ignored. Never more than the real
+  // number: a client could then pick its own IP.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0),
+
   // How many games the server holds at once: waiting or being played (a finished game leaves
   // memory at once, #177). At the limit, creating a game is refused (503 TOO_MANY_LIVE_GAMES).
   MAX_LIVE_GAMES: z.coerce.number().int().min(1),

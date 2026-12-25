@@ -3,12 +3,13 @@
  * exercised in memory via supertest — no port is opened. This is what keeping
  * createApp() separate from server.ts makes possible.
  */
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it } from '@jest/globals';
 import { Router } from 'express';
 import supertest from 'supertest';
 import { request, TEST_ORIGIN } from '../../support/request.js';
 import { createApp } from '../../../src/app.js';
 import { NotFoundError } from '../../../src/lib/errors/index.js';
+import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -203,5 +204,31 @@ describe('error handling with custom routes', () => {
     expect(res.status).toBe(500);
     expect(res.body.error.code).toBe('INTERNAL_ERROR');
     expect(JSON.stringify(res.body)).not.toContain('Payment not found');
+  });
+});
+
+// GitHub issue #6: tests run with TRUST_PROXY_HOPS=1, the production value (one nginx).
+describe("the client's IP in the request log", () => {
+  const app = createApp();
+  afterEach(() => setLogListener(undefined));
+
+  /** The `ip` of the request log line of GET /app/version, sent with this X-Forwarded-For. */
+  async function readLoggedIp(forwardedFor?: string): Promise<unknown> {
+    const logs: LogDetails[] = [];
+    setLogListener((entry) => logs.push(entry.details));
+    const req = request(app).get('/app/version');
+    if (forwardedFor !== undefined) req.set('X-Forwarded-For', forwardedFor);
+    await req.expect(200);
+
+    const line = logs.find((log) => log.message === 'request completed');
+    return line?.data.ip;
+  }
+
+  it('behind nginx: the address nginx appended, not what the client sent', async () => {
+    expect(await readLoggedIp('6.6.6.6, 203.0.113.9')).toBe('203.0.113.9');
+  });
+
+  it('without the header: the connected address', async () => {
+    expect(await readLoggedIp()).toMatch(/127\.0\.0\.1|::1/);
   });
 });

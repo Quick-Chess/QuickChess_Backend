@@ -15,6 +15,21 @@ Things to verify on a production server. Deploys are automatic on every merge to
 - [ ] **HTTPS**: terminate TLS at your load balancer / platform. **Required**: the session cookie is
       `Secure`, so over plain http the browser drops it and nobody can
       log in or play.
+- [ ] **nginx passes the client's IP** (GitHub issue #6): in every `location` that proxies to
+      Node (the API's and the WebSocket's):
+
+      ```nginx
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header X-Real-IP $remote_addr;
+      ```
+
+      and `TRUST_PROXY_HOPS=1` in `.env` (one proxy that adds to the header). The server reads only `X-Forwarded-For`
+      (the address nginx appends); the other two complete nginx's usual set. Check with
+      `sudo nginx -T | grep -n proxy_set_header`; after a deploy, the `ip` of your own request's
+      log line must be your public IP, not `127.0.0.1`. Port 3000 must stay closed in the
+      security group: a client reaching Node directly could send any `X-Forwarded-For`.
+
 - [ ] **Restarts end live games**: games in progress are in memory, so every deploy or crash
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that

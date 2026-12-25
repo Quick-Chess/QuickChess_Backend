@@ -246,8 +246,8 @@ below them.
 - **Connections per player:** at most `WS_MAX_CONNECTIONS_PER_PLAYER` (10) open at once (one per
   game tab). One more is closed with `4429` right after the session check. Closing a tab frees
   its place.
-- **Per IP:** not yet. Behind nginx every connection looks like it comes from nginx itself, so
-  this waits for the real client IP (GitHub issue #6).
+- **Per IP:** not yet. The real client IP is known since GitHub issue #6 (`TRUST_PROXY_HOPS`,
+  `lib/client-ip.ts`; it is in every WebSocket log line), so a per-IP limit can be added later.
 
 ## Session expiry and sign-out
 

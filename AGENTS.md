@@ -35,7 +35,7 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 ```
 src/server.ts      start: DB check → log saving → createApp → HTTP server → WebSocket on /ws/games/<id> → listen
                    every 4 h: remove stale waiting games; SIGINT/SIGTERM: graceful shutdown (10 s max)
-src/app.ts         middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
+src/app.ts         trust proxy = TRUST_PROXY_HOPS (#6, the client's IP behind nginx); middleware order: requestContext → requestLogger → helmet → cors → checkOrigin (CSRF)
                    → checkAppVersion → /api/auth/* (json + form, 100 kb, then better-auth) → json (100 kb)
                    → routes → notFound → errorHandler
 auth/auth.ts       better-auth (epic #138): the one instance, /api/auth; every sign-up, sign-in, session
@@ -49,7 +49,7 @@ engine/            the bot's Stockfish (#59): child processes over UCI behind th
                    lazy pool, move-before-hint queue, deadlines, crash-loop guard; BOT_ENGINE=fake in tests.
                    The bot's moves: services/bot-player.service.ts (#60), always through makeMove
                    (draw answers through acceptDraw/declineDraw; retry once, then abortBotGame, #61)
-lib/               auth (passwords, origins, app versions), errors, logger, request context
+lib/               auth (passwords, origins, app versions), errors, logger, request context, client-ip
 config/env.ts      the ONLY place that reads process.env (zod-validated, fails fast at start)
 drizzle/           generated SQL migrations (never edit an applied one)
 tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, real WebSocket clients)

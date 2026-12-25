@@ -114,7 +114,9 @@ the check on connect fails (the connection closes with `1011`, the server goes o
 ## Logs
 
 - Each request produces **one** log line: method, URL, status, client IP, duration, request ID,
-  and the error `code` if there was one. (IP addresses can count as personal data, e.g. under
+  and the error `code` if there was one. The IP is the client's also behind nginx
+  (`TRUST_PROXY_HOPS`, GitHub issue #6); WebSocket log lines carry the same `ip`, with `conn`
+  and `gameId`. (IP addresses can count as personal data, e.g. under
   GDPR. Check how long you keep logs.) Successful `/health` and `/admin` requests are not logged: health
   checks would flood the logs, and looking at the admin pages would add to them.
 - Admin actions (#133, `info`): `admin banned a user` (`bannedUsername`, `days`, `reason`),
