@@ -191,11 +191,8 @@ describe('authentication (the session cookie)', () => {
     expect(await client.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
   });
 
-  it.each([
-    ['an unknown session', 'qc.session_token=unknown.signature'],
-    ["the old login's cookies (before #131)", 'qc_access=a.b.c; qc_refresh=d.e.f'],
-  ])('%s → connection closed with 4401', async (_case, cookie) => {
-    const client = await connect(UNKNOWN_GAME_ID, cookie);
+  it('an unknown session → connection closed with 4401', async () => {
+    const client = await connect(UNKNOWN_GAME_ID, 'qc.session_token=unknown.signature');
 
     expect(await client.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
   });

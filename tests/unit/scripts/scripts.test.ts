@@ -39,7 +39,7 @@ describe('db:cleanup-test', () => {
     const cleanTestDatabase = jest.fn<(client: unknown, options: unknown) => Promise<unknown>>(
       clean ??
         (async () => ({
-          deleted: { games: 1, users: 2, refresh_tokens: 0, logs: 0 },
+          deleted: { games: 1, users: 2, sessions: 0, logs: 0 },
           olderThan: 'x',
           dryRun: false,
         })),

@@ -24,6 +24,7 @@ import type { Express } from 'express';
 import { createApp } from '../../src/app.js';
 import { createAuth, createDrizzleAuthDatabase, getAuth, setAuth } from '../../src/auth/auth.js';
 import { hashPassword } from '../../src/lib/auth/password.js';
+import { setLogListener, type LogDetails } from '../../src/lib/logger/index.js';
 import { type EndedSession, onSessionEnded } from '../../src/services/session-events.js';
 import { DAY_MS, moveClockBy } from '../support/clock.js';
 import { request } from '../support/request.js';
@@ -85,14 +86,13 @@ describe('sign-up', () => {
     expect(response.status).toBe(200);
     expect(readSessionCookie(response)).toBeDefined();
     const [user] = await database.query<Record<string, unknown>>('select * from users');
-    // Trimmed and lowercase; name = the username (none was sent); the old column stays empty.
+    // Trimmed and lowercase; name = the username (none was sent).
     expect(user).toMatchObject({
       username: 'dan-1',
       email: 'dan@example.com',
       name: 'dan-1',
       display_username: 'dan-1',
       email_verified: false,
-      password_hash: null,
     });
     expect(user!.id).toMatch(/^[0-9a-f-]{36}$/); // a UUID, like every user id
     const accounts = await database.query<Record<string, unknown>>('select * from accounts');
@@ -250,13 +250,12 @@ describe('sign-in', () => {
     expect(await count('sessions')).toBe(0);
   });
 
-  it('a user without a password account (made by the old sign-up) → 401', async () => {
+  it('a user without a password account (e.g. Google only, #135) → 401', async () => {
     await database.query(
-      "insert into users (username, email, password_hash) values ('olduser', 'old@example.com', $1)",
-      [await hashPassword('password123')],
+      "insert into users (username, email, name) values ('nopass', 'nopass@example.com', 'nopass')",
     );
 
-    expect((await signInWithUsername('olduser', 'password123')).status).toBe(401);
+    expect((await signInWithUsername('nopass', 'password123')).status).toBe(401);
   });
 
   it('the session cookie gives the session; signing out deletes it', async () => {
@@ -449,12 +448,11 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
     expect(signedIn.status).toBe(200);
 
     const [user] = await database.query<Record<string, unknown>>('select * from users');
-    expect(user).toMatchObject({ username: 'dan-1', name: 'dan-1', password_hash: null });
+    expect(user).toMatchObject({ username: 'dan-1', name: 'dan-1' });
     const accounts = await database.query<Record<string, unknown>>('select * from accounts');
     expect(accounts).toEqual([expect.objectContaining({ provider_id: 'credential' })]);
     expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/);
     expect(await count('sessions')).toBe(1); // the sign-in replaced the sign-up's session (one device)
-    expect(await count('refresh_tokens')).toBe(0); // the old login's table is no longer written
   });
 
   it('two sign-ups at once: the unique index keeps one user; the loser gets 422 FAILED_TO_CREATE_USER', async () => {
@@ -483,6 +481,75 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('sign-out when the session row cannot be deleted: still 200, cookies removed, error logged (#137)', async () => {
+    // better-auth's own behaviour (sign-out.mjs): it logs the failed delete and removes the
+    // cookies anyway, as the old /auth/logout did. Pinned so an upgrade that changes it fails here.
+    const cookie = readSessionCookie(await signUp({ ...dan, name: dan.username }))!;
+    const { adapter } = await getAuth().$context;
+    const remove = adapter.delete.bind(adapter);
+    const spy = jest.spyOn(adapter, 'delete').mockImplementation(async (query) => {
+      if (query.model === 'session') throw new Error('database down');
+      return remove(query);
+    });
+    const logs: LogDetails[] = [];
+    setLogListener((entry) => logs.push(entry.details));
+
+    try {
+      const response = await request(app).post('/api/auth/sign-out').set('Cookie', cookie).send({});
+
+      expect(response.status).toBe(200);
+      const expired = ((response.headers['set-cookie'] as unknown as string[]) ?? []).filter(
+        (line) => /Max-Age=0/.test(line),
+      );
+      expect(expired).toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/^qc\.session_token=/),
+          expect.stringMatching(/^qc\.session_data=/),
+        ]),
+      );
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          level: 'error',
+          service: 'auth',
+          message: 'Failed to delete session from database',
+        }),
+      );
+      expect(await count('sessions')).toBe(1); // the row stays until it runs out
+    } finally {
+      setLogListener(undefined);
+      spy.mockRestore();
+    }
+  });
+
+  it('impersonated_by exists for the admin plugin but stays empty: impersonation is off (#133, #137)', async () => {
+    const cookie = readSessionCookie(await signUp({ ...dan, name: dan.username }))!;
+
+    const [session] = await database.query<Record<string, unknown>>('select * from sessions');
+    expect(session).toHaveProperty('impersonated_by', null);
+    const impersonate = await request(app)
+      .post('/api/auth/admin/impersonate-user')
+      .set('Cookie', cookie)
+      .send({ userId: session!.user_id });
+    expect(impersonate.status).toBe(404);
+  });
+
+  it('the database has exactly the tables in use: nothing left of the old login (#137)', async () => {
+    const tables = await database.query<{ name: string }>(
+      "select table_name as name from information_schema.tables where table_schema = 'public' order by 1",
+    );
+
+    expect(tables.map(({ name }) => name)).toEqual([
+      'accounts',
+      'games',
+      'insight_snapshots',
+      'logs',
+      'moves',
+      'sessions',
+      'users',
+      'verifications',
+    ]);
   });
 
   it('sign-in and get-session answers carry no token and no ids', async () => {

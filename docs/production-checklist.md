@@ -19,8 +19,10 @@ Things to verify on a production server. Deploys are automatic on every merge to
       ends them (finished games are in the database).
 - [ ] **Database**: set `DATABASE_URL` (and run `npm run db:migrate` on every deploy that
       brings new migrations; 0007 adds `insight_snapshots` and two indexes for Insights, #106;
-      0008 adds better-auth's tables and `users` columns, and lets `users.password_hash` be empty,
-      #130).
+      0008 adds better-auth's tables and `users` columns, #130; 0011 drops the unused
+      `refresh_tokens` table, #137). The deploy migrates **before** it reloads, and a rollback
+      keeps the migrated database, so a migration must also work with the version still running:
+      drop a column only in a deploy after the one that stops using it.
 - [ ] **Insights** (#106): optionally set `GIT_COMMIT=$(git rev-parse --short HEAD)` on each
       deploy, so the Insights page shows which commit runs. Readiness (`/health/ready`) answers 503 while it is unreachable.
 - [ ] **Never `USE_TEST_DATABASE`** in the production `.env`: that database is public, and
@@ -36,11 +38,12 @@ Things to verify on a production server. Deploys are automatic on every merge to
       `https://chess-api.quadtekk.in`.
 - [ ] **`ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`** (GitHub issue #133): the default admin,
       created at startup if no account has that username or email. A strong password used nowhere
-      else. Add them to the server's `.env` **before** merging #133: the new version refuses to
-      start without them (the deploy then rolls back). After the deploy, check the startup log for
+      else. The server refuses to start without them. Check the startup log for
       `default admin created` (or nothing, if it already exists); `default admin not created` means
-      a player has that username or email: pick another and restart. `JWT_SECRET` is no longer
-      read and can be deleted from `.env`.
+      a player has that username or email: pick another and restart.
+- [ ] **No settings of the old login** (GitHub issue #137): `JWT_SECRET`, `ACCESS_TOKEN_TTL`,
+      `REFRESH_TOKEN_TTL` and `APP_ORIGINS` are no longer read (#131, #133, #157). Delete them from
+      `.env` if they are still there.
 - [ ] **A required setting added?** Add it to the server's `.env` before the merge that needs it,
       and to the End-to-end workflow (QuickChess_E2E's `e2e.yml`, which starts the backend with
       its own settings; older backends ignore unknown ones, so that change can go first).

@@ -286,7 +286,9 @@ export function createAuth(database: AuthDatabase) {
       }),
       // Admins and bans (GitHub issue #133): users.role, banned, banReason, banExpires. Its HTTP
       // routes are off (ADMIN_PLUGIN_PATHS); the admin API behind requireAdmin calls its
-      // functions. Impersonation is off, so sessions need no impersonatedBy column.
+      // functions. The plugin also declares sessions.impersonatedBy, so the column exists
+      // (migration 0010); it stays empty because impersonation is off (its routes are in
+      // ADMIN_PLUGIN_PATHS), and get-session sends it as null (#137).
       admin({
         bannedUserMessage: (user) => describeBan(user),
       }),

@@ -1605,8 +1605,16 @@ A second review, done one item at a time.
 
 ## Open items (known gaps)
 
-- **Production database growth** (issue #47): production `logs` and expired logins are never
-  deleted, so production storage only grows toward Neon's free 0.5 GB.
+- **Production database growth** (issue #47): production `logs` and expired sessions are never
+  deleted (better-auth deletes a session only when it is read again), so production storage only
+  grows toward Neon's free 0.5 GB.
+- **`users.password_hash` is still in the schema** (Step 90): unused, dropped in #137's second
+  part, a deploy after the first, so neither the deploy nor a rollback breaks.
+- **`games.rematch_of` is parked** (Step 90, user's call): nothing writes it since #177; past
+  games' `rematchOf` and Insights' `rematchRate30d` still read it. Needs a design review before
+  it goes (the frontend's schemas expect both fields).
+- **Three `insight_snapshots` columns are written but not shown** (Step 90, user's call to keep):
+  `players_in_games`, `event_loop_delay_ms`, `memory_rss_mb`, for future Insights charts.
 - **Guest play is shelved** (Step 46): to be redesigned and rebuilt from `_shelved/guest-module/`.
 - **Frontend bug:** a move made while disconnected is not sent, but stays on the board after
   reconnecting, until the page is reloaded (`pending` in `GamePage.tsx`).
@@ -2383,6 +2391,63 @@ The website and the app move from the temporary `/auth/*` wrappers to better-aut
   expired, row gone; bans `403 BANNED_USER` by email too; two sign-ups at once: one 422
   `FAILED_TO_CREATE_USER`), plus "the old /auth/* URLs → 404". The CSRF and app-version tests use
   `POST /games` and the better-auth routes instead of the wrappers.
-- **Not done (follow-up):** `/api/auth/sign-out` leaves the cookies in place if deleting the
-  session fails (the wrapper cleared them anyway). Rare, and the next request with a deleted
-  session gets `401` anyway; worth a small issue. The rest of the epic's cleanup is #137.
+- **Not done (follow-up):** ~~`/api/auth/sign-out` leaves the cookies in place if deleting the
+  session fails~~. Wrong, corrected in Step 90: better-auth logs the failed delete and removes the
+  cookies anyway, as the wrapper did. The rest of the epic's cleanup is #137.
+
+## Step 90 — better-auth: the old login's last pieces removed, and a schema review (GitHub issue #137, part 1)
+
+The last step of epic #138's switch-over. **The move as a whole** (Steps 71, 81, 85, 86, 89):
+sign-up, sign-in, sessions and sign-out are better-auth's (`/api/auth/*`), with bcrypt kept so
+every password still works; one httpOnly session cookie per device instead of the JWT access
+token, the rotating refresh token and the app's bearer tokens; admins are users with
+`role = 'admin'` (the admin plugin) instead of `admin_users` and an admin JWT. Gone along the
+way: `jose`, `JWT_SECRET`, the token TTLs, `APP_ORIGINS`, `/ws-tickets`, `X-QuickChess-Client`,
+`/auth/*` and the one-off deletion of pre-better-auth data.
+
+- **When** (user's call): now, for what exists. The issue said "after every other sub-issue",
+  so that the docs could cover Resend, Google and passkeys too; each of those issues documents
+  its own settings and routes instead (AGENTS.md already requires it).
+- **Migration `0011_drop_refresh_tokens`** (drizzle-kit): drops the `refresh_tokens` table.
+  Nothing has read or written it since #131 except the nightly test-database cleanup, so the
+  running version is unaffected while the deploy migrates.
+- **`users.password_hash` in a second PR** (user's call): better-auth's Drizzle adapter reads
+  with `select()`, which lists every column in our schema file, and the deploy migrates before
+  it reloads (a rollback keeps the migrated database). Dropping the column in the same deploy
+  that removes it from the schema would break sign-ins for the seconds before the reload, and a
+  rollback for good. So part 1 leaves it; part 2, deployed after, drops it.
+  _Not taken:_ one PR, accepting the moment of errors and a manual fix on rollback.
+- **Test-database cleanup:** the `refresh_tokens` step becomes `sessions where expires_at <
+now()`: better-auth deletes an expired session only when it is read again. `user_dev` may
+  delete from it (default privileges, #48).
+- **Schema review** (user's calls), every table and column against the code:
+  - dropped: `refresh_tokens` (now), `users.password_hash` (part 2);
+  - `sessions.impersonated_by` kept: the admin plugin declares it; always null, impersonation's
+    routes are off. The comment in `auth.ts` that said the column wasn't needed was wrong and
+    is corrected; a test pins it;
+  - `insight_snapshots.players_in_games`, `event_loop_delay_ms`, `memory_rss_mb` kept, though
+    nothing reads them yet: for future Insights charts;
+  - `games.rematch_of` parked for a design review (Open items);
+  - kept for planned work: `games.bot_character_id` (#141), `verifications` (#18, #20),
+    `accounts`' OAuth token columns and `users.image` (#135), `users.email_verified` (#18),
+    `sessions.ip_address`/`user_agent` (#15's session list);
+  - kept because better-auth requires them: `users.name`, `display_username`, the `updated_at`s.
+- **Sign-out when the session can't be deleted** (corrects Step 89's follow-up): better-auth
+  1.7 catches the failed delete, logs it (`error`, through our logger, so it is saved) and still
+  removes both cookies, as `/auth/logout` did. The row stays until it runs out. No issue; a test
+  pins the behaviour so an upgrade that changes it fails CI.
+- **Tests that only proved old pieces gone are removed** (user's call): the `qc_access` /
+  `qc_refresh` cookies, the old app origin, a bearer header next to the cookie,
+  `X-QuickChess-Client`, `/ws-tickets`, the leftover-variable tests, "`admin_users` is gone".
+  Kept and renamed, because they describe how sessions work today: a `Bearer` header with a real
+  session token is not a session; a token in the sign-out body ends nothing. New: the database
+  has exactly the eight tables in use; sign-out when the delete fails; `impersonated_by` empty
+  and impersonation 404. `sqlClient` on the PGlite helper had no user since #161 and goes too.
+- **Kept on purpose:** `bcrypt` (better-auth hashes through our `hashPassword`; its default is
+  scrypt); the logger's redaction of `passwordHash` until the column is gone, and of
+  `refreshToken`/`accessToken` for good (better-auth's account fields, Google's tokens after #135).
+- **Docs:** architecture (tables), codebase map, test database (cleanup), production checklist
+  (migrations must work with the running version; delete the old settings), AGENTS.md.
+- **Outside this repository:** the E2E workflow still sets `JWT_SECRET`, `ACCESS_TOKEN_TTL` and
+  `REFRESH_TOKEN_TTL` when it starts the backend (ignored: unknown settings are dropped); a small
+  E2E change. On the production server: delete the same settings and `APP_ORIGINS` from `.env`.

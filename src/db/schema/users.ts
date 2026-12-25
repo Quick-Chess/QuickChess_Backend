@@ -9,8 +9,10 @@
  * It is also better-auth's `user` model (GitHub issue #130, src/auth/auth.ts): name,
  * emailVerified, image (better-auth's own fields) and displayUsername (its username plugin).
  * better-auth keeps the password in `accounts`, not here. passwordHash belonged to the old login
- * and is unused since the switch-over (#131): empty for every account better-auth creates. The
- * column is dropped in #137.
+ * and is unused since the switch-over (#131): empty for every account better-auth creates. It is
+ * dropped in the second part of GitHub issue #137, in its own deploy: better-auth reads every
+ * column listed here, so dropping it in the same deploy that removes it from this file would
+ * break the running version for a moment, and a rollback for good.
  *
  * role, banned, banReason and banExpires are better-auth's admin plugin fields (GitHub issue #133):
  * who may use the admin API (/admin), and who may not sign in.

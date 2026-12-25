@@ -71,18 +71,6 @@ describe('parseEnv', () => {
     expect(parseError({ ...VALID, MIN_ANDROID_VERSION: '1.4' })).toContain('MIN_ANDROID_VERSION');
   });
 
-  it('a leftover APP_ORIGINS (removed in GitHub issue #157) is ignored, not an error', () => {
-    const env = parseEnv({ ...VALID, APP_ORIGINS: 'https://localhost' });
-    expect('APP_ORIGINS' in env).toBe(false);
-  });
-
-  it('leftover ACCESS_TOKEN_TTL / REFRESH_TOKEN_TTL (removed in GitHub issue #131) are ignored, even invalid', () => {
-    // The production .env and the end-to-end workflow may still set them.
-    const env = parseEnv({ ...VALID, ACCESS_TOKEN_TTL: '15', REFRESH_TOKEN_TTL: 'soon' });
-    expect('ACCESS_TOKEN_TTL' in env).toBe(false);
-    expect('REFRESH_TOKEN_TTL' in env).toBe(false);
-  });
-
   it.each(Object.keys(REQUIRED))('%s missing or blank → refuses to start, naming it', (key) => {
     expect(parseError({ ...VALID, [key]: undefined })).toContain(key);
     expect(parseError({ ...VALID, [key]: '   ' })).toContain(key);
@@ -114,11 +102,6 @@ describe('parseEnv', () => {
     expect(message).toContain('Invalid environment configuration');
     expect(message).toContain('PORT');
     expect(message).toContain('BETTER_AUTH_SECRET');
-  });
-
-  it('a leftover JWT_SECRET (removed in GitHub issue #133) is ignored, even invalid', () => {
-    const env = parseEnv({ ...VALID, JWT_SECRET: 'short' });
-    expect('JWT_SECRET' in env).toBe(false);
   });
 
   it('the default admin (#133): the username trimmed, the password kept exactly as given', () => {
