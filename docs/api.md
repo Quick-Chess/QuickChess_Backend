@@ -7,6 +7,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | Method + URL                                        | Session cookie     | Success                                                        |
 | --------------------------------------------------- | ------------------ | -------------------------------------------------------------- |
 | `GET /health`                                       | —                  | `200 { status: "ok", uptimeSeconds }`                          |
+| `GET /health/ready`                                 | —                  | `200 { status: "ready", engine, engineVersion }`, `503` no DB  |
 | `GET /app/version`                                  | —                  | `200 { android: { minVersion, latestUrl } }`                   |
 | `POST /api/auth/sign-up/email`                      | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))           |
 | `POST /api/auth/sign-in/username`, `/sign-in/email` | — (sets it)        | `200 { redirect: false, user }`                                |
@@ -315,16 +316,41 @@ every request** (not the 5-minute cookie cache), so a signed-out or banned admin
 once (GitHub issue #8): no session → `401 ADMIN_LOGIN_REQUIRED`; a session whose account isn't an
 admin → `403 NOT_AN_ADMIN`. Unknown `/admin/…` paths also answer one of those before `404`.
 
-| Method + URL                               | Success                                                                    |
-| ------------------------------------------ | -------------------------------------------------------------------------- |
-| `GET /admin/session`                       | `200 { username, role }`: which screen to show (with the 401 / 403 above)  |
-| `GET /admin/live`                          | `200 { serverStartedAt, games, playersInGames }` from this server's memory |
-| `GET /admin/logs`                          | `200 { entries, hasMore }`, newest first                                   |
-| `GET /admin/logs/summary`                  | `200` totals, time buckets, by service, problems, endpoints                |
-| `GET /admin/users`                         | `200 { users, total, page, pageSize }`, newest accounts first              |
-| `POST /admin/users/:username/ban`          | `200 { user }`: banned and signed out everywhere                           |
-| `POST /admin/users/:username/unban`        | `200 { user }`                                                             |
-| `POST /admin/users/:username/end-sessions` | `204`: signed out everywhere (not banned)                                  |
+| Method + URL                               | Success                                                                          |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| `GET /admin/session`                       | `200 { username, role }`: which screen to show (with the 401 / 403 above)        |
+| `GET /admin/live`                          | `200 { serverStartedAt, games, playersInGames, bots }` from this server's memory |
+| `GET /admin/bots?range=7d\|30d&utcOffset`  | `200 { range, from, totals, byOpponent, perDay }`: saved bot games (#95)         |
+| `GET /admin/logs`                          | `200 { entries, hasMore }`, newest first                                         |
+| `GET /admin/logs/summary`                  | `200` totals, time buckets, by service, problems, endpoints                      |
+| `GET /admin/users`                         | `200 { users, total, page, pageSize }`, newest accounts first                    |
+| `POST /admin/users/:username/ban`          | `200 { user }`: banned and signed out everywhere                                 |
+| `POST /admin/users/:username/unban`        | `200 { user }`                                                                   |
+| `POST /admin/users/:username/end-sessions` | `204`: signed out everywhere (not banned)                                        |
+
+**Bot monitoring (#95).** `/health/ready`'s `engine` is `off` (bot games switched off), `ready`,
+`degraded` (a process restarted in the last minute) or `unavailable` (bot creation answers
+`503 BOT_UNAVAILABLE`); the server stays ready whatever it says, because games between people
+don't need the engine. `engineVersion` is e.g. "Stockfish 17", or null.
+
+`/admin/live`'s `bots` (this server's memory, from its start):
+
+- `enabled`; `engine`: `state`, `reason`, `kind`, `version`, `size`, `started`, `busy`,
+  `queued`, `restartsLastMinute`, `restartsLast24h`;
+- `games`: `active` against `maxBotGames` (MAX_BOT_GAMES), `searching` (bot moves being searched);
+- `last5m`: `moves`, `queueWait` and `search` as `{ averageMs, p95Ms }` (null without moves);
+- `last24h`: `started`, `startedByLevel` (`"1"`–`"8"`, `"custom"`), `startedByCharacter`
+  (`"none"` without one), `aborted`, `abortedByCause` (`engine_failure`, `no_first_move`).
+
+For alerts (#76): `engine.state = "unavailable"`, or `last24h.abortedByCause.engine_failure` rising.
+
+`/admin/bots` reads the saved games started in the range (default `30d`; `utcOffset` in minutes,
+−840 to 840, so a day starts at the admin's midnight). `totals` and each `byOpponent` entry
+(`characterId`, `level`: null for none or a custom Elo; most played first) have `games`, `aborted`,
+`playerWins`, `botWins`, `draws`, `hintsUsed`, `takebacks`, `assisted`, and `completionRate`,
+`abortRate`, `averageHints`, `averageTakebacks`, `assistedShare` (null without games). `perDay`:
+`{ start (Unix seconds), games }`, empty days left out. Counts only: never a player. Admin only
+(not on Insights).
 
 - **Logs:** `range=1h|24h|7d|30d` (24h), `level=info|warn|error`, `service`, `search` (any
   text in an entry, up to 200), `utcOffset` (minutes, −840 to 840); the list also takes

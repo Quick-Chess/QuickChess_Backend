@@ -22,6 +22,7 @@ import {
 } from './services/insights/insight-snapshots.js';
 import { startEventLoopMonitor } from './services/insights/server-health.js';
 import { startEngine, stopEngine } from './engine/index.js';
+import { startBotMonitoring } from './services/bot-monitoring.js';
 import { startBotPlayer } from './services/bot-player.service.js';
 import { startBotHints } from './services/bot-hints.service.js';
 import { ensureDefaultAdmin } from './services/default-admin.service.js';
@@ -30,6 +31,7 @@ const logger = rootLogger.child({ service: 'server' });
 
 /** Stops the bot move loop (set at startup). */
 let stopBotPlayer: (() => void) | undefined;
+let stopBotMonitoring: (() => void) | undefined;
 let stopBotHints: (() => void) | undefined;
 
 // How long running requests get to finish during shutdown before we force-exit.
@@ -78,6 +80,7 @@ async function start(): Promise<void> {
       logger.error('bot games are on but the engine did not start', { err: error });
     });
   }
+  stopBotMonitoring = startBotMonitoring(); // bot games started and aborted (#95)
   stopBotPlayer = startBotPlayer(); // plays the bot's side of bot games (#60)
   stopBotHints = startBotHints(); // aborts a hint whose position changed (#142)
 
@@ -139,6 +142,7 @@ function shutdown(server: Server, wsServer: WebSocketServerHandle, signal: strin
   wsServer.close();
   stopInsightSnapshots();
   stopBotPlayer?.(); // no new bot moves; searches under way are aborted
+  stopBotMonitoring?.();
   stopBotHints?.(); // hints under way are aborted
 
   // server.close() calls its callback once the last running request has finished.

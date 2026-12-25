@@ -102,7 +102,9 @@ describe('UciEngine: searching', () => {
     const result = await engine.run(search(), 300, 12);
     expect(result).toEqual({
       uciMove: 'e2e4',
-      lines: [{ rank: 1, uciMove: 'e2e4', pv: ['e2e4', 'e7e5'], depth: 10, evalCp: 30 }],
+      lines: [
+        { rank: 1, uciMove: 'e2e4', pv: ['e2e4', 'e7e5'], depth: 10, nodes: 1000, evalCp: 30 },
+      ],
       evalCp: 30,
       searchMs: expect.any(Number),
       waitedMs: 12,

@@ -28,6 +28,7 @@ import {
 
 export const MAX_RESTARTS_PER_MINUTE = 3;
 const MINUTE_MS = 60_000;
+const DAY_MS = 24 * 60 * MINUTE_MS;
 
 const logger = rootLogger.child({ service: 'engine' });
 
@@ -119,6 +120,7 @@ export class EnginePool implements Engine {
 
   status(): EngineStatus {
     const restartsLastMinute = this.recentRestarts();
+    const restartsLast24h = this.restartsSince(Date.now() - DAY_MS);
     const unavailable = this.unavailableReason();
     return {
       state: unavailable ? 'unavailable' : restartsLastMinute > 0 ? 'degraded' : 'ready',
@@ -133,6 +135,7 @@ export class EnginePool implements Engine {
       busy: this.engines.filter((engine) => !engine.idle).length,
       queued: this.queuedCount(),
       restartsLastMinute,
+      restartsLast24h,
       ...(this.info && { info: this.info }),
     };
   }
@@ -239,9 +242,14 @@ export class EnginePool implements Engine {
   }
 
   private recentRestarts(): number {
-    const since = Date.now() - MINUTE_MS;
-    this.restarts = this.restarts.filter((time) => time > since);
-    return this.restarts.length;
+    return this.restartsSince(Date.now() - MINUTE_MS);
+  }
+
+  /** Restarts after `since`; older than a day are forgotten (the longest window asked for). */
+  private restartsSince(since: number): number {
+    const dayAgo = Date.now() - DAY_MS;
+    this.restarts = this.restarts.filter((time) => time > dayAgo);
+    return this.restarts.filter((time) => time > since).length;
   }
 
   private takeNext(): Waiter | undefined {

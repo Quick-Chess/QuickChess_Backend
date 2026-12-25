@@ -89,6 +89,46 @@ describe('readiness', () => {
     const { createApp: freshApp } = await import('../../src/app.js');
     const res = await request(freshApp()).get('/health/ready');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ status: 'ready' });
+    expect(res.body).toMatchObject({ status: 'ready', engine: expect.any(String) });
+  });
+});
+
+describe('readiness: the engine (#95)', () => {
+  /** /health/ready with a database that answers, bot games on or off, and this engine. */
+  async function readyAnswer(botGamesOn: boolean, engineState: 'ready' | 'stopped' | 'default') {
+    jest.resetModules();
+    const client = await import('../../src/db/client.js');
+    jest.unstable_mockModule('../../src/db/client.js', () => ({
+      ...client,
+      checkDatabaseConnection: async () => {},
+    }));
+    const { FakeEngine, setEngine } = await import('../../src/engine/index.js');
+    const { setBotGamesEnabled } = await import('../../src/services/bots.service.js');
+    if (engineState !== 'default') {
+      const engine = new FakeEngine();
+      if (engineState === 'stopped') await engine.stop();
+      setEngine(engine);
+    }
+    setBotGamesEnabled(botGamesOn);
+    const { createApp: freshApp } = await import('../../src/app.js');
+    return request(freshApp()).get('/health/ready');
+  }
+
+  it('bot games on, the engine ready: its state and version', async () => {
+    const res = await readyAnswer(true, 'ready');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: 'ready', engine: 'ready', engineVersion: 'Fake engine' });
+  });
+
+  it('the engine can’t run: still 200 (games between people work), engine unavailable', async () => {
+    const res = await readyAnswer(true, 'stopped');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ status: 'ready', engine: 'unavailable' });
+  });
+
+  it('bot games off: engine "off", no version', async () => {
+    const res = await readyAnswer(false, 'default');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ status: 'ready', engine: 'off', engineVersion: null });
   });
 });

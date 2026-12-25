@@ -97,7 +97,8 @@ export function setBotGamesEnabled(enabled: boolean | undefined): void {
   enabledOverride = enabled;
 }
 
-const areBotGamesOn = (): boolean => enabledOverride ?? env.BOT_GAMES_ENABLED;
+/** BOT_GAMES_ENABLED, unless a test switched it (setBotGamesEnabled). */
+export const areBotGamesOn = (): boolean => enabledOverride ?? env.BOT_GAMES_ENABLED;
 
 /**
  * What the engine says about itself, if bot games can be played now; otherwise

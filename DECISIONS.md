@@ -2577,3 +2577,29 @@ IP and a per-IP limit (#5, and the WebSocket's) would have put every player in o
 - **Deleted:** `game/bot-draw.ts` and its tests, and the bot loop's draw-answer queue and
   declined-offer memory (the bot's move no longer waits for an answer). `game.drawOffer` stays in
   the game object for human games; in bot games it is always `null`.
+
+## Step 95 — Bot monitoring: logs, engine health and admin numbers (GitHub issue #95, part of #16)
+
+- **One info line per bot move** (`bot move searched`): strength, queue wait, search time, depth and
+  nodes, never the position or moves (not needed, and they make logs large). The UCI parser now
+  reads `nodes` for it. A wait over 1 s is also a warning: the sign that the engine pool is too
+  small. Log fields are named `botLevel`, not `level`: the logger reserves `level` for the log
+  level and dropped it (that also fixes `bot game created`, which had lost its level).
+- **Readiness reports the engine but never fails on it.** `/health/ready` adds `engine` (`off`,
+  `ready`, `degraded`, `unavailable`) and `engineVersion`; it stays 200 when only the engine is
+  down, because games between people still work and the deploy must not roll back for it. Bot
+  creation already answers `BOT_UNAVAILABLE` then.
+- **Live numbers in memory, numbers over days from the saved games.** `/admin/live` gets `bots`
+  (engine, queue, the last 5 minutes' wait and search average and p95, bot games started and
+  aborted in the last 24 hours), counted from the game events like the rest of that page: they
+  start again at a restart. The product numbers (games per character and level, completion and
+  abort rates, hints and takebacks per game, Assisted share) come from the `games` table through a
+  new `GET /admin/bots?range=7d|30d`, so they survive restarts and need no new table.
+- **"Today" is the last 24 hours,** not a calendar day: no time zone on the server's side, and it
+  can't reset to zero at midnight. `/admin/bots` days follow the admin's `utcOffset`, like the logs.
+- **Admin only.** The maintainer chose to keep the bot numbers off Insights (which every signed-in
+  player sees). Counts only, never a player id or name.
+- **Aborts:** an engine failure is an `error` log; an opening move never played stays `info` (the
+  player's doing, not a fault). Both are counted by cause.
+- **Not done here:** the screens. The admin area in the app is frontend #153; the bot numbers get a
+  frontend issue of their own on top of it. Alerts use these fields (#76).

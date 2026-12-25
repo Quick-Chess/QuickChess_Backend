@@ -40,7 +40,7 @@ import { findCharacter, type BotCharacter } from '../engine/characters.js';
 import { getEngine } from '../engine/index.js';
 import { chooseStyledMove, hashSeed, STYLE_MULTI_PV } from '../engine/style.js';
 import { humanPaceDelayMs, searchLimitsFor } from '../engine/strength.js';
-import { EngineAbortedError, EngineError } from '../engine/types.js';
+import { EngineAbortedError, EngineError, type SearchResult } from '../engine/types.js';
 import { BOT_PLAYER_ID, botMoveToken, isBotTurn } from '../game/bot.js';
 import { describeUciMoves } from '../game/chess-rules.js';
 import { getRemainingMs } from '../game/clock.js';
@@ -53,6 +53,7 @@ import {
 } from '../game/types.js';
 import { AppError } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
+import { recordBotMove, SLOW_QUEUE_WAIT_MS } from './bot-monitoring.js';
 import { onGameRemoved, onGameUpdated } from './game-events.js';
 import { abortBotGame, findGame, makeMove } from './games.service.js';
 
@@ -215,6 +216,7 @@ async function playBotMove(game: Game): Promise<void> {
     });
     bot.engine ??= engine.status().info?.name ?? null;
     lastSearch.set(gameId, { waitedMs: result.waitedMs, searchMs: result.searchMs });
+    logSearch(game, result, engine.status().queued);
 
     // The human pace, but never more than time left / 30: in time trouble the bot just moves.
     const answeredAt = Date.now();
@@ -250,6 +252,34 @@ async function playBotMove(game: Game): Promise<void> {
     const message = error instanceof Error ? error.message : String(error);
     handleFailure(game, { gameId, code, message });
   }
+}
+
+/**
+ * One line per bot move searched (#95): its strength, the queue wait, the search time, depth and
+ * nodes. Never the position or the moves (not needed, and they make logs large). A wait over
+ * SLOW_QUEUE_WAIT_MS is also a warning: the engines are too few for the games being played.
+ */
+function logSearch(game: Game, result: SearchResult, queued: number): void {
+  const bot = game.bot!;
+  const best = result.lines[0];
+  logger.info('bot move searched', {
+    gameId: game.gameId,
+    botLevel: bot.strength.level,
+    elo: bot.strength.elo,
+    characterId: bot.characterId,
+    queueWaitMs: result.waitedMs,
+    searchMs: result.searchMs,
+    depth: best?.depth ?? null,
+    nodes: best?.nodes ?? null,
+  });
+  if (result.waitedMs > SLOW_QUEUE_WAIT_MS) {
+    logger.warn('bot move waited long for an engine', {
+      gameId: game.gameId,
+      queueWaitMs: result.waitedMs,
+      queued,
+    });
+  }
+  recordBotMove(result);
 }
 
 /** The game's character, if it plays with a style (a style other than balanced, some tolerance). */
