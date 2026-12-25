@@ -2603,3 +2603,49 @@ IP and a per-IP limit (#5, and the WebSocket's) would have put every player in o
   player's doing, not a fault). Both are counted by cause.
 - **Not done here:** the screens. The admin area in the app is frontend #153; the bot numbers get a
   frontend issue of their own on top of it. Alerts use these fields (#76).
+
+## Step 96 — Sign-in and sign-up limits per IP address (GitHub issue #5)
+
+Nothing stopped a script from trying passwords or creating accounts as fast as it could. #6
+(Step 93) made the client's address known behind nginx; this adds the limits.
+
+- **better-auth's own limiter** on its routes, per IP address and route, in this server's memory
+  (a restart forgets the counts): sign-in `RATE_LIMIT_SIGN_IN` (default 10, the issue's value) on each sign-in
+  route with a 15-minute window, sign-up `RATE_LIMIT_SIGN_UP` (default 5) with a 1-hour window;
+  its default of 100 with a 10-second window on every other `/api/auth` route. A window runs
+  from the last allowed request, so a count starts again only after a whole window without one:
+  slow guessing still adds up. Optional settings with defaults (user's choice),
+  so the end-to-end tests can set them high: all their browsers share one address. `enabled: true` is set
+  because its default depends on `NODE_ENV`. _Not taken:_ its `database` storage (a table and a
+  migration).
+- **The address: `X-Real-IP`** (`advanced.ipAddress.ipAddressHeaders`). better-auth sees only
+  headers, never Express's `req.ip`; nginx sets `X-Real-IP` to the address that connected to it,
+  replacing what the client sent. The production checklist now requires it. Without it (your
+  machine, the end-to-end tests) every client shares one count per route.
+- **Its 429 is better-auth's own:** `{ message }` and `X-Retry-After`, no `code`. Its limiter
+  answers before any hook runs, so it can't be changed there. The request log has its warn line
+  and the Insights numbers count it (every HTTP 429). The frontend doesn't yet show a proper
+  message for an error without `code` (a frontend issue).
+- **CORS exposes `Retry-After` and `X-Retry-After`** (user's choice): the website and the API are
+  different origins, and browsers hide other response headers from page JavaScript unless
+  listed. Before this, the website couldn't read the wait time in production (also `BOT_BUSY`'s
+  `Retry-After`); on your machine the dev server's proxy made them readable. Reading
+  `X-Retry-After` and errors without a `code` in the frontend is Quick-Chess/QuickChess_Frontend#177.
+- **Moved to their own issues** (user's choice): a per-account sign-in limit; a limit on creating
+  games (`POST /games`); a limit on starting bot games (`POST /games/bot`, which keeps its 30 per
+  hour from #62 here); a general rate-limit middleware for routes outside better-auth, and where
+  to use it.
+- **Tests:** `tests/support/request.ts` gives every request its own `X-Real-IP`, so the limits
+  keep their default values in the tests and a file's sign-ins don't add up; a test about the
+  limits sets one address itself. `tests/integration/http/auth-rate-limit.test.ts`: the 6th
+  sign-up and the 11th sign-in from one address → 429 (better-auth's body, `X-Retry-After`);
+  another address and the email route have their own counts; the count starts again a whole
+  window after the last allowed request, and slow requests still add up; the 429 is in the
+  request log and the Insights numbers; `app.test.ts` checks the exposed headers. Each was
+  checked to fail with the limiter off, with another IP header, and without the exposed headers.
+- **Settings, defaults and the E2E run:** the settings stay; E2E sets both to 1000 in `e2e.yml`.
+- **Live check** (port 3100, default limits): five invalid sign-ups from one address → 400, the
+  sixth → 429 with `X-Retry-After: 3600`, another address → 400; 10 wrong sign-ins → 401, the
+  11th → 429 (`X-Retry-After: 900`), email sign-in from the same address → 401 (its own count);
+  `Access-Control-Expose-Headers` lists the three headers; get-session → 200; the full game
+  script passed; no error in the log.

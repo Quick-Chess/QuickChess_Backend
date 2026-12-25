@@ -24,8 +24,10 @@ Things to verify on a production server. Deploys are automatic on every merge to
       proxy_set_header X-Real-IP $remote_addr;
       ```
 
-      and `TRUST_PROXY_HOPS=1` in `.env` (one proxy that adds to the header). The server reads only `X-Forwarded-For`
-      (the address nginx appends); the other two complete nginx's usual set. Check with
+      and `TRUST_PROXY_HOPS=1` in `.env` (one proxy that adds to the header). Express reads
+      `X-Forwarded-For` (the address nginx appends: the logs' `ip`). **`X-Real-IP` is required
+      too** (#5): the sign-in and sign-up limits count per address from it; without it, every
+      visitor shares one count. Check with
       `sudo nginx -T | grep -n proxy_set_header`; after a deploy, the `ip` of your own request's
       log line must be your public IP, not `127.0.0.1`. Port 3000 must stay closed in the
       security group: a client reaching Node directly could send any `X-Forwarded-For`.

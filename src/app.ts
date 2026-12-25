@@ -58,7 +58,9 @@ export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Ex
       done(null, {
         origin: website,
         credentials: website,
-        exposedHeaders: ['X-Request-Id'],
+        // Retry-After (ours: 503 BOT_BUSY, 429 RATE_LIMITED) and X-Retry-After (better-auth's
+        // 429, GitHub issue #5): how long to wait, readable by the website too.
+        exposedHeaders: ['X-Request-Id', 'Retry-After', 'X-Retry-After'],
         maxAge: 600,
       });
     }),

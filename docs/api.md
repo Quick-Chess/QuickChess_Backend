@@ -71,6 +71,15 @@ can't rename themselves. `GET /api/auth/list-sessions` and `POST /api/auth/chang
 switched off too (404): they answer with session tokens in the body, and nothing uses them yet. Its errors have their own shape: see
 [Errors and logs](errors-and-logs.md).
 
+**Limits per IP address** (#5, better-auth's limiter; the address is nginx's `X-Real-IP`):
+`RATE_LIMIT_SIGN_IN` (10) attempts on each sign-in route, `RATE_LIMIT_SIGN_UP` (5) sign-ups,
+100 requests on any other `/api/auth` route. A count starts again only after a whole window
+with no request: 15 minutes for sign-in, an hour for sign-up, 10 seconds for the rest (the
+window runs from the last allowed request, not the first). One more before that answers `429` with better-auth's body `{ "message": "Too many requests. Please try again later." }`
+(no `code`) and the header `X-Retry-After` (seconds), until the time is up. CORS exposes
+`Retry-After` and `X-Retry-After`, so the website can read them. The counts are in
+the server's memory: a restart forgets them.
+
 **Sessions (who is calling)**
 
 The website and the **Android app** use the cookies below (see

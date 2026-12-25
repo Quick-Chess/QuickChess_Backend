@@ -73,7 +73,11 @@ real message is **never** sent to the client; it is logged with its stack trace.
 from FE #123 on. Its own codes include `INVALID_USERNAME_OR_PASSWORD` /
 `INVALID_EMAIL_OR_PASSWORD` (401), `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422),
 `USERNAME_IS_ALREADY_TAKEN` and `PASSWORD_TOO_SHORT` (400), `INVALID_ORIGIN` (403, a cookie
-request from a page other than the website). A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
+request from a page other than the website). Over its limits per IP address (#5: sign-in,
+sign-up, any route) it answers `429` with only `{ "message": "Too many requests. Please try
+again later." }` and the header `X-Retry-After`: its limiter answers before any hook, so it
+can't be given a `code`. The request log has its warning line (with the `ip`), and the Insights
+numbers count it like every 429. A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
 shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.ts`:
 
 | Status | Code                | When                                                                                                                                                                     |

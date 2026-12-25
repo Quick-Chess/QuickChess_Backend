@@ -132,9 +132,11 @@ describe('default app', () => {
     });
   });
 
-  it('lets browser JavaScript read X-Request-Id', async () => {
+  it('lets browser JavaScript read X-Request-Id, Retry-After and X-Retry-After (#5)', async () => {
     const res = await request(app).get('/health');
-    expect(res.headers['access-control-expose-headers']).toBe('X-Request-Id');
+    expect(res.headers['access-control-expose-headers']).toBe(
+      'X-Request-Id,Retry-After,X-Retry-After',
+    );
   });
 });
 
