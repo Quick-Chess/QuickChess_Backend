@@ -85,6 +85,13 @@
       "when": 1798176438717,
       "tag": "0011_drop_refresh_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798180407477,
+      "tag": "0012_drop_users_password_hash",
+      "breakpoints": true
     }
   ]
 }

@@ -150,7 +150,7 @@ the check on connect fails (the connection closes with `1011`, the server goes o
 player was not saved` (service `game-records`, `error`, with `gameId`). Either one is a bug.
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
-- Secrets are hidden automatically: fields named `password`, `passwordHash`, `accessToken`,
+- Secrets are hidden automatically: fields named `password`, `accessToken`,
   `refreshToken`, `authorization`, `cookie` or `params` are logged as `[redacted]`. This only works for
   top-level field names. To protect another name, add it to `SENSITIVE_KEYS` in
   [console-logger.ts](../src/lib/logger/console-logger.ts).

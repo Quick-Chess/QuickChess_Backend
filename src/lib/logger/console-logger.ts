@@ -37,7 +37,6 @@ const RESERVED_KEYS = new Set(['level', 'time', 'msg']);
 // attach to their errors (they can include a password hash).
 const SENSITIVE_KEYS = new Set([
   'password',
-  'passwordHash',
   'accessToken',
   'refreshToken',
   'authorization',

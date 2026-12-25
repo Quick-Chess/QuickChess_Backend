@@ -1608,8 +1608,6 @@ A second review, done one item at a time.
 - **Production database growth** (issue #47): production `logs` and expired sessions are never
   deleted (better-auth deletes a session only when it is read again), so production storage only
   grows toward Neon's free 0.5 GB.
-- **`users.password_hash` is still in the schema** (Step 90): unused, dropped in #137's second
-  part, a deploy after the first, so neither the deploy nor a rollback breaks.
 - **`games.rematch_of` is parked** (Step 90, user's call): nothing writes it since #177; past
   games' `rematchOf` and Insights' `rematchRate30d` still read it. Needs a design review before
   it goes (the frontend's schemas expect both fields).
@@ -2417,6 +2415,10 @@ way: `jose`, `JWT_SECRET`, the token TTLs, `APP_ORIGINS`, `/ws-tickets`, `X-Quic
   that removes it from the schema would break sign-ins for the seconds before the reload, and a
   rollback for good. So part 1 leaves it; part 2, deployed after, drops it.
   _Not taken:_ one PR, accepting the moment of errors and a manual fix on rollback.
+  _Correction (Step 91):_ the split doesn't avoid that. Part 1 had to keep the column in the
+  schema file too (removing it makes drizzle-kit generate the drop), so part 2's deploy is
+  exactly "the same deploy that removes it from the schema". Avoiding it needs the schema change
+  and the migration in two further deploys; the user chose to accept the moment instead.
 - **Test-database cleanup:** the `refresh_tokens` step becomes `sessions where expires_at <
 now()`: better-auth deletes an expired session only when it is read again. `user_dev` may
   delete from it (default privileges, #48).
@@ -2451,3 +2453,31 @@ now()`: better-auth deletes an expired session only when it is read again. `user
 - **Outside this repository:** the E2E workflow still sets `JWT_SECRET`, `ACCESS_TOKEN_TTL` and
   `REFRESH_TOKEN_TTL` when it starts the backend (ignored: unknown settings are dropped); a small
   E2E change. On the production server: delete the same settings and `APP_ORIGINS` from `.env`.
+
+## Step 91 — `users.password_hash` dropped: nothing of the old login is left (GitHub issue #137, part 2)
+
+- **Migration `0012_drop_users_password_hash`** (drizzle-kit), with `passwordHash` removed from
+  `users.ts` in the same PR.
+- **The deploy's moment of errors is accepted** (user's call). The deploy migrates before it
+  reloads, and the version still running (part 1) lists the column in its schema, which
+  better-auth reads with `select()`. Between the migration and the reload (a second or two),
+  requests that read `users` through better-auth fail with 500: sign-in, sign-up, admin calls and
+  session reads that miss the 5-minute cookie cache. The reload itself interrupts the server
+  briefly anyway, and every deploy ends the live games. _Not taken:_ two more deploys (remove the
+  column from the schema without a migration, then generate the drop), which would avoid it at
+  the cost of a schema and snapshot that disagree in between. Step 90's reasoning for the split
+  was wrong (corrected there).
+- **Rollback past this deploy** (only if it fails its health check): part 1's code reads the
+  column, so sign-in stays broken until it is added back:
+  `alter table users add column password_hash text;` (empty, as every value was). Written in the
+  production checklist.
+- **The logger no longer redacts `passwordHash`**: no field has that name any more. `password`
+  (better-auth's `accounts.password`) and `params` (a failed query's values) stay.
+- **New test:** every column in the database is in the schema files and the other way round
+  (`tests/db/better-auth.test.ts`), so a column left behind by a removal, or a schema change
+  without its migration, fails CI. Checked by putting `passwordHash` back in the schema without
+  a migration: the test failed naming `users.password_hash`.
+- **Outside this repository, done:** the E2E workflow no longer passes `JWT_SECRET` or the token
+  lifetimes (QuickChess_E2E #44, PR #45).
+- **Left on purpose:** `users.name`'s default `''`, whose comment mentions the old sign-up; a
+  default is harmless and changing it is a separate migration.
