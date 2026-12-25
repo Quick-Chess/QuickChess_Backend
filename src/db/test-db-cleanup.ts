@@ -29,12 +29,13 @@ const CUTOFF = `now() - interval '${RETENTION_DAYS} days'`;
 export const CLEANUP_STEPS = [
   // Finished games (their moves go with them: ON DELETE CASCADE).
   { table: 'games', where: `ended_at < ${CUTOFF}` },
-  // Accounts (their logins go with them; their newer games stay, with the player set to null).
-  // The end-to-end suite's test accounts too: it signs them up again on its next run (#117).
-  // Admins too (#133): the default admin is created again at the next server start.
+  // Accounts (their sign-ins and sessions go with them; their newer games stay, with the player
+  // set to null). The end-to-end suite's test accounts too: it signs them up again on its next
+  // run (#117). Admins too (#133): the default admin is created again at the next server start.
   { table: 'users', where: `created_at < ${CUTOFF}` },
-  // Logins that have expired (normally none left: they are renewed or deleted with the user).
-  { table: 'refresh_tokens', where: 'expires_at < now()' },
+  // better-auth sessions that have run out (GitHub issue #137): better-auth deletes one only
+  // when it is read again, so the sessions of accounts younger than 7 days would pile up.
+  { table: 'sessions', where: 'expires_at < now()' },
   // Log entries (normally none: logs are never saved in the test database).
   { table: 'logs', where: `logged_at < ${CUTOFF}` },
 ] as const;

@@ -115,16 +115,15 @@ than 7 days is deleted every night, and new migrations are applied to it after a
 `DATABASE_URL`, `USE_TEST_DATABASE` or the test config. Two places read them on their own:
 `drizzle.config.ts` (migrations) and the cleanup script, which uses only the test config.
 
-| Table            | One row per          | Saved                                                                        |
-| ---------------- | -------------------- | ---------------------------------------------------------------------------- |
-| `users`          | account              | at sign-up; `role` (`admin`/`user`) and bans from #133                       |
-| `games`          | finished game        | when the game ends                                                           |
-| `moves`          | move of a saved game | when the game ends                                                           |
-| `refresh_tokens` | (unused since #131)  | nothing; the table is dropped in #137                                        |
-| `logs`           | log entry            | every 2 seconds (time in `logged_at`, rest JSON); never on the test database |
-| `accounts`       | way to sign in       | better-auth (#130): a `credential` row (bcrypt hash) per password user       |
-| `sessions`       | signed-in device     | at sign-up or sign-in; renewed by use; deleted at sign-out (#131)            |
-| `verifications`  | one-time code/link   | better-auth: email verification, password reset (from #18, #20)              |
+| Table           | One row per          | Saved                                                                        |
+| --------------- | -------------------- | ---------------------------------------------------------------------------- |
+| `users`         | account              | at sign-up; `role` (`admin`/`user`) and bans from #133                       |
+| `games`         | finished game        | when the game ends                                                           |
+| `moves`         | move of a saved game | when the game ends                                                           |
+| `logs`          | log entry            | every 2 seconds (time in `logged_at`, rest JSON); never on the test database |
+| `accounts`      | way to sign in       | better-auth (#130): a `credential` row (bcrypt hash) per password user       |
+| `sessions`      | signed-in device     | at sign-up or sign-in; renewed by use; deleted at sign-out (#131)            |
+| `verifications` | one-time code/link   | better-auth: email verification, password reset (from #18, #20)              |
 
 Games in progress live in memory only.
 

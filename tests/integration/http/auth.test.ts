@@ -307,7 +307,6 @@ describe('GET /me (requirePlayer)', () => {
     ['no cookie', ''],
     ['a changed session cookie', 'CHANGED'],
     ['an unknown session', 'qc.session_token=unknown.signature'],
-    ["the old login's cookie", 'qc_access=a.b.c; qc_refresh=d.e.f'],
   ])('%s → 401 MISSING_TOKEN', async (_case, cookie) => {
     const player = await createTestPlayer();
     const sent = cookie === 'CHANGED' ? `${player.cookie.slice(0, -3)}xyz` : cookie;

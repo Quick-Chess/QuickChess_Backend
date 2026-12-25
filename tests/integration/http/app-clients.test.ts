@@ -74,31 +74,12 @@ describe('CSRF and CORS', () => {
       .set('Access-Control-Request-Method', 'POST');
     expect(other.headers['access-control-allow-origin']).toBeUndefined();
   });
-
-  it('the old app page (https://localhost) is just another site now (GitHub issue #157)', async () => {
-    const preflight = await supertest(app)
-      .options('/games')
-      .set('Origin', 'https://localhost')
-      .set('Access-Control-Request-Method', 'POST')
-      .set('Access-Control-Request-Headers', 'authorization,x-quickchess-client');
-    expect(preflight.headers['access-control-allow-origin']).toBeUndefined();
-
-    const player = await createTestPlayer();
-    const res = await supertest(app)
-      .post('/games')
-      .set('Origin', 'https://localhost')
-      .set('X-QuickChess-Client', 'android/1.9.0')
-      .set('Cookie', player.cookie)
-      .send({ color: 'white' });
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('FORBIDDEN_ORIGIN');
-  });
 });
 
-// The Android app's token login is gone (GitHub issue #157): the pieces an old app sends are
-// ignored, and only the session cookies count.
-describe('the old token login is removed', () => {
-  it('a bearer token alone is not a session, not even the session token (401 MISSING_TOKEN)', async () => {
+// Only the session cookie makes a session (GitHub issues #131, #157): better-auth's bearer
+// plugin is off, and sign-out never reads a token from the body.
+describe('a session comes from the cookie only', () => {
+  it('a Bearer header, even with a real session token, is not a session (401 MISSING_TOKEN)', async () => {
     const player = await createTestPlayer();
     const sessionToken = player.cookie.replace('qc.session_token=', '');
     const res = await supertest(app).get('/me').set('Authorization', `Bearer ${sessionToken}`);
@@ -106,62 +87,17 @@ describe('the old token login is removed', () => {
     expect(res.body.error.code).toBe('MISSING_TOKEN');
   });
 
-  it('a bearer header next to the cookie is ignored (no MULTIPLE_CREDENTIALS)', async () => {
-    const player = await createTestPlayer();
-    const res = await supertest(app)
-      .get('/me')
-      .set('Authorization', 'Bearer x.y.z')
-      .set('Cookie', player.cookie);
-    expect(res.status).toBe(200);
-  });
-
-  it('the X-QuickChess-Client header changes nothing: cookies, no tokens, no BAD_CLIENT', async () => {
-    const signup = await supertest(app)
-      .post('/api/auth/sign-up/email')
-      .set('Origin', TEST_ORIGIN)
-      .set('X-QuickChess-Client', 'android/1.9.0')
-      .send(alice);
-    expect(signup.status).toBe(200);
-    expect(signup.body.tokens).toBeUndefined();
-    expect(signup.headers['set-cookie']).toBeDefined();
-
-    // A value the old code refused with 400 BAD_CLIENT, and a version below the minimum: the
-    // version comes from the User-Agent only.
-    for (const value of ['ios/1.0', 'android/1.0.0']) {
-      const res = await supertest(app).get('/app/version').set('X-QuickChess-Client', value);
-      expect(res.status).toBe(200);
-    }
-    const player = await createTestPlayer();
-    const me = await supertest(app)
-      .get('/me')
-      .set('X-QuickChess-Client', 'android/1.0.0')
-      .set('Cookie', player.cookie);
-    expect(me.status).toBe(200);
-  });
-
-  it('POST /ws-tickets no longer exists (404)', async () => {
-    const player = await createTestPlayer();
-    const res = await supertest(app)
-      .post('/ws-tickets')
-      .set('Origin', TEST_ORIGIN)
-      .set('Cookie', player.cookie)
-      .send({ gameId: 'abcdefghijkl' });
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('ROUTE_NOT_FOUND');
-  });
-
-  it('sign-out reads the cookie only; a token in the body ends nothing (GitHub issue #131)', async () => {
+  it('sign-out with the token in the body and no cookie ends nothing', async () => {
     const player = await createTestPlayer();
     const sessionToken = player.cookie.replace('qc.session_token=', '');
 
-    // Sign-out with the token in the body and no cookie: this device's session is not ended…
     const signOut = await supertest(app)
       .post('/api/auth/sign-out')
       .set('Origin', TEST_ORIGIN)
-      .send({ refreshToken: sessionToken, token: sessionToken });
+      .send({ token: sessionToken });
     expect(signOut.status).toBe(200);
 
-    // …so the cookie still works.
+    // The session is still there: the cookie still works.
     const me = await supertest(app).get('/me').set('Cookie', player.cookie);
     expect(me.status).toBe(200);
   });

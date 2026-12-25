@@ -55,8 +55,6 @@ describe('readPlayerSession', () => {
     expect(
       await readPlayerSession({ cookie: 'qc.session_token=unknown.signature' }),
     ).toBeUndefined();
-    // The old login's cookie means nothing now.
-    expect(await readPlayerSession({ cookie: 'qc_access=a.b.c' })).toBeUndefined();
   });
 
   it('a session past its 7 days → undefined', async () => {

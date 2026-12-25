@@ -37,15 +37,15 @@ function fakeClient({
 const deletes = (statements: string[]) => statements.filter((sql) => sql.startsWith('delete'));
 
 describe('cleanTestDatabase', () => {
-  it('deletes in one transaction: games, users, expired logins, logs; then commits', async () => {
+  it('deletes in one transaction: games, users, expired sessions, logs; then commits', async () => {
     const { client, statements } = fakeClient({
-      deletedRows: { games: 4, users: 2, refresh_tokens: 1, logs: 0 },
+      deletedRows: { games: 4, users: 2, sessions: 1, logs: 0 },
     });
 
     const result = await cleanTestDatabase(client, { dryRun: false });
 
     expect(result).toEqual({
-      deleted: { games: 4, users: 2, refresh_tokens: 1, logs: 0 },
+      deleted: { games: 4, users: 2, sessions: 1, logs: 0 },
       olderThan: CUTOFF.toISOString(),
       dryRun: false,
     });
@@ -54,7 +54,7 @@ describe('cleanTestDatabase', () => {
     expect(deletes(statements).map((sql) => sql.split(' ')[2])).toEqual([
       'games',
       'users',
-      'refresh_tokens',
+      'sessions',
       'logs',
     ]);
   });
@@ -70,7 +70,7 @@ describe('cleanTestDatabase', () => {
     expect(deletes(statements)).toEqual([
       `delete from games where ended_at < ${sevenDays}`,
       `delete from users where created_at < ${sevenDays}`,
-      'delete from refresh_tokens where expires_at < now()',
+      'delete from sessions where expires_at < now()',
       `delete from logs where logged_at < ${sevenDays}`,
     ]);
   });

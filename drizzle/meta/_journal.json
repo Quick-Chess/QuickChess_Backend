@@ -78,6 +78,13 @@
       "when": 1798046307203,
       "tag": "0010_free_toad",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798176438717,
+      "tag": "0011_drop_refresh_tokens",
+      "breakpoints": true
     }
   ]
 }

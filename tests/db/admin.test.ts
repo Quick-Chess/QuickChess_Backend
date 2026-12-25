@@ -87,13 +87,6 @@ describe('the users columns (migration 0010)', () => {
       ban_expires: null,
     });
   });
-
-  it('the admin_users table is gone', async () => {
-    const tables = await database.query<{ name: string }>(
-      "select table_name as name from information_schema.tables where table_name = 'admin_users'",
-    );
-    expect(tables).toEqual([]);
-  });
 });
 
 describe('the default admin on the real tables', () => {

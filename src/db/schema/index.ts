@@ -3,7 +3,6 @@ export * from './enums.js';
 export * from './users.js';
 export * from './games.js';
 export * from './moves.js';
-export * from './refresh-tokens.js';
 export * from './logs.js';
 export * from './insight-snapshots.js';
 // better-auth (GitHub issue #130)
