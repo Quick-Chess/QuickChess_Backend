@@ -15,6 +15,7 @@ function parseError(source: NodeJS.ProcessEnv): string {
 /** Every required variable, valid. */
 const REQUIRED = {
   PORT: '3000',
+  TRUST_PROXY_HOPS: '1',
   MAX_LIVE_GAMES: '5',
   CORS_ORIGINS: 'http://localhost:5173',
   DATABASE_URL: 'postgresql://user@localhost/db',
@@ -42,6 +43,7 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...VALID })).toEqual({
       ...rest,
       PORT: 3000,
+      TRUST_PROXY_HOPS: 1,
       MAX_LIVE_GAMES: 5,
       WS_MESSAGES_PER_SECOND: 5,
       WS_MESSAGE_BURST: 8,
@@ -94,6 +96,13 @@ describe('parseEnv', () => {
     expect(parseError({ ...VALID, WS_MESSAGES_PER_SECOND: 'fast' })).toContain(
       'WS_MESSAGES_PER_SECOND',
     );
+  });
+
+  it('TRUST_PROXY_HOPS (#6): 0 is allowed; negative, fractional or text → refuses, naming it', () => {
+    expect(parseEnv({ ...VALID, TRUST_PROXY_HOPS: '0' }).TRUST_PROXY_HOPS).toBe(0);
+    for (const bad of ['-1', '1.5', 'one', 'true']) {
+      expect(parseError({ ...VALID, TRUST_PROXY_HOPS: bad })).toContain('TRUST_PROXY_HOPS');
+    }
   });
 
   it('reports every invalid variable at once', () => {

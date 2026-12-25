@@ -2525,3 +2525,37 @@ existed since migration 0009: no migration).
   in past games.
 - **Left for later:** the frontend's avatars and picker (frontend #127); the calibration (#148,
   parked by the user); retiring `level` and `levels` once the frontend sends `characterId`.
+
+## Step 93 — The client's real IP behind nginx: `TRUST_PROXY_HOPS` (GitHub issue #6)
+
+Behind nginx every request and connection came from nginx's address, so the logs had no useful
+IP and a per-IP limit (#5, and the WebSocket's) would have put every player in one bucket.
+
+- **A required setting, `TRUST_PROXY_HOPS`** (a whole number, no default, Step 44): how many
+  proxies in front of the server add to `X-Forwarded-For`. 1 in production (nginx), 0 locally
+  and in the end-to-end tests (their HTTPS proxy passes headers on unchanged). Express's
+  `trust proxy` is set to it (app.ts), so `req.ip` is the address nginx appends to
+  `X-Forwarded-For`; entries further left are whatever the client sent and are never used.
+  _Not taken:_ `trust proxy = true` (the leftmost entry: any client could choose its IP).
+- **This reverses Step 42** (user's call): `TRUST_PROXY` was removed then because nothing needed
+  it and it wasn't clear what it did. Now #5 needs it, and it comes back stricter: a hop count,
+  never `true`.
+- **The WebSocket gets the same IP** through `lib/client-ip.ts` (`getClientIp`): Express doesn't
+  handle the upgrade request, so the helper applies Express's rule itself (the address
+  `TRUST_PROXY_HOPS` steps back; a shorter list gives its first address). It is kept on the
+  connection and added to every WebSocket log line. _Not taken:_ the `proxy-addr` package that
+  Express uses inside, as a direct dependency (user's choice: a few lines of our own, with a test
+  that they agree with `req.ip`); HTTP only, without the IP in WebSocket logs.
+- **nginx** (docs/production-checklist.md): `X-Forwarded-For $proxy_add_x_forwarded_for`, plus
+  `X-Forwarded-Proto` and `X-Real-IP` (user's choice: nginx's usual set; the server reads only
+  `X-Forwarded-For`). Port 3000 must stay closed (Step 53): a client reaching Node directly could
+  send any `X-Forwarded-For`.
+- **Order of release:** `TRUST_PROXY_HOPS=1` goes into the server's `.env`, and
+  `TRUST_PROXY_HOPS=0` into QuickChess_E2E's `e2e.yml`, before this is merged; without it the
+  server doesn't start.
+- **Tests:** `getClientIp` against Express's own `req.ip` on real requests (0–5 hops, one to
+  three entries, spaces, IPv6), and that too many hops lets the client choose its IP; the request
+  log's `ip` behind nginx and without the header; a WebSocket close log's `ip`; the setting's
+  validation (0 allowed; negative, fractional, text refused). Each was checked to fail when its
+  part of the code is removed.
+- **Not done here:** the rate limits themselves (#5) and a per-IP WebSocket connection limit.

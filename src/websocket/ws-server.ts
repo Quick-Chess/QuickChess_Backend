@@ -51,6 +51,7 @@ import { GAME_ID_PATTERN } from '../game/game-id.js';
 import { readAppClientFromUserAgent } from '../lib/auth/app-client.js';
 import { findRequiredUpgrade } from '../lib/auth/app-version.js';
 import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
+import { getClientIp } from '../lib/client-ip.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameUpdated, onGameRemoved, onGameUpdated } from '../services/game-events.js';
@@ -195,6 +196,7 @@ export function attachWebSocketServer(
       id: `c${++connectionCount}`,
       socket,
       gameId,
+      ip: getClientIp(req, env.TRUST_PROXY_HOPS),
       isAlive: true,
       heldMessages: [],
       rateLimiter: new MessageRateLimiter(MESSAGE_LIMITS, Date.now()),
@@ -663,6 +665,7 @@ function getConnectionLogFields(connection: Connection) {
   return {
     conn: connection.id,
     gameId: connection.gameId,
+    ip: connection.ip,
     ...(connection.player && getPlayerLogFields(connection.player)),
   };
 }

@@ -11,6 +11,7 @@ function newConnection(gameId: string, playerId: string): Connection {
     id: `c${++nextId}`,
     socket: {} as WebSocket,
     gameId,
+    ip: '203.0.113.7',
     player: { playerId, name: playerId },
     isAlive: true,
     heldMessages: [],

@@ -9,6 +9,7 @@ import cors from 'cors';
 import express, { type Express, type Router } from 'express';
 import helmet from 'helmet';
 import { getAuth } from './auth/auth.js';
+import { env } from './config/env.js';
 import { isAllowedOrigin } from './lib/auth/allowed-origins.js';
 import { checkAppVersion } from './middlewares/check-app-version.js';
 import { checkOrigin } from './middlewares/check-origin.js';
@@ -28,6 +29,12 @@ export interface CreateAppOptions {
 
 export function createApp({ router = defaultRouter }: CreateAppOptions = {}): Express {
   const app = express();
+
+  // 0. The client's IP behind nginx (GitHub issue #6): req.ip is the address TRUST_PROXY_HOPS
+  //    steps back in X-Forwarded-For (0: the connected address; the header is ignored). A number,
+  //    never `true`, so a client can't choose its IP by sending the header itself. The WebSocket
+  //    uses the same rule (lib/client-ip.ts).
+  app.set('trust proxy', env.TRUST_PROXY_HOPS);
 
   // 1. Request ID + async context — first, so everything below can log with reqId.
   app.use(requestContext);

@@ -9,6 +9,8 @@ import { TEST_ORIGIN } from './support/request.js';
 
 Object.assign(process.env, {
   PORT: '3000', // tests don't open this port: they use supertest or a random port
+  // The production value (one nginx): tests send X-Forwarded-For the way nginx does.
+  TRUST_PROXY_HOPS: '1',
   MAX_LIVE_GAMES: '10', // no test has more than a few games in memory at once
   // The production values: tests check that normal play stays under them.
   WS_MESSAGES_PER_SECOND: '10',

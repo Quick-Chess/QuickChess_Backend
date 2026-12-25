@@ -37,8 +37,8 @@ export const requestLogger: RequestHandler = (req, res, next) => {
       method: req.method,
       url: req.originalUrl,
       status: res.statusCode,
-      // Behind nginx this is nginx's IP, not the player's. Note: IPs can count as
-      // personal data (e.g. GDPR) — check your retention policy for logs.
+      // The client's IP, also behind nginx (trust proxy, app.ts, GitHub issue #6). Note: IPs
+      // can count as personal data (e.g. GDPR) — check your retention policy for logs.
       ip: req.ip,
       durationMs: Date.now() - start,
     };
