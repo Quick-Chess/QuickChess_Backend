@@ -113,6 +113,8 @@ export interface Player {
 export interface BotSettings {
   color: Color;
   strength: BotStrength;
+  /** The named opponent (#141, engine/characters.ts); null for games started before characters. */
+  characterId: string | null;
   /** The engine's name and version (e.g. "Stockfish 17"), once known; saved with the game. */
   engine: string | null;
 }
@@ -126,6 +128,11 @@ export interface BotView {
   level: number | null;
   /** The approximate Elo; null for full strength. */
   elo: number | null;
+  /**
+   * The named opponent's id (#141): the frontend finds its name and artwork in GET /bots. Null for
+   * games before characters; an id the catalogue doesn't know falls back to `name`.
+   */
+  characterId: string | null;
 }
 
 /** A player as browsers see them: no id. */

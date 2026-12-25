@@ -2481,3 +2481,47 @@ now()`: better-auth deletes an expired session only when it is read again. `user
   lifetimes (QuickChess_E2E #44, PR #45).
 - **Left on purpose:** `users.name`'s default `''`, whose comment mentions the old sign-up; a
   default is harmless and changing it is a separate migration.
+
+## Step 92 — Bot characters: named opponents and playing styles (GitHub issue #141, part of #16)
+
+Each level is now a named opponent with a style (`src/engine/characters.ts`), and levels 1–6 play
+with that style (`src/engine/style.ts`). `GET /bots` lists the characters, `POST /games/bot`
+takes `{ characterId }`, and the id is saved with the game (`bot_character_id`, which already
+existed since migration 0009: no migration).
+
+- **Characters are drafts** (user's call: "I draft, you approve"): Pip, Bramble, Juno, Ferris,
+  Vera, Atlas, Orion, Zenith and Custom, with taglines and bios, agreed in the pull request before
+  merging. Invented names; no real people or other products' characters.
+- **The anchor is the engine's own choice, not its best line.** The issue said "among the moves
+  within the level's tolerance of the best". At levels 1–6 the engine's `bestmove` already
+  carries the level's deliberate mistakes (Skill Level, or UCI_Elo, which uses it inside); a
+  band around the _best_ line would keep swapping those mistakes for near-best moves and make the
+  weak characters much stronger than their level. So the band is around the engine's choice,
+  above and below: the style changes how a character plays, not how well, and the calibration
+  (#148) measures the result with the styles on.
+  _Not taken:_ a band around the best line (as the issue worded it), for the reason above.
+- **Tolerances** 60, 50, 40, 30, 20 and 15 cp for levels 1–6 (the issue's examples: 40 at
+  Level 3, 15 at Level 6); levels 7–8 and Custom 0 (always the engine's choice: "style is
+  cosmetic there"). 4 lines (MultiPV) inside the same think time.
+- **The weights** are simple move features from chess.js (check, capture values, castling, a pawn
+  pushed on a file next to the enemy king), computed in `game/chess-rules.ts` because the engine
+  never imports chess.js. The anchor weighs 1.5 times an equally-styled alternative; no weight
+  drops below 0.25, so a style tilts the choice without forbidding moves. Mates are never touched.
+- **Seeded by the game id and the move token** (moves played + takebacks), FNV-1a + mulberry32:
+  the same position in the same game gives the same move (testable, and a reconnect or retry
+  doesn't change the bot's mind), different games vary.
+- **Display name:** "Vera · Level 5" (the level stays visible until the frontend's character
+  picker, frontend #127, shows the avatar and ≈Elo). The custom strength keeps
+  "Stockfish · 1800". Games without a character (before this step, or created in tests without
+  one) keep "Stockfish · Level N" and `characterId: null`.
+- **`level` stays accepted** in `POST /games/bot` for one release and plays as that level's
+  character, so the frontend on `main` and installed apps get the characters at once.
+  `GET /bots` keeps `levels` next to `characters` for the same reason.
+- **Tests:** characters (one per level, limits, tolerances), styles (never outside the
+  tolerance, never a mate line, same seed → same move, styles tilt as described), move features,
+  the bot loop (4 lines asked, the styled pick played; levels 7–8, Custom and no character play
+  the engine's move with one line), `GET /bots`, `POST /games/bot { characterId }` for each
+  character and the validation errors, and a finished game saved with its character id and shown
+  in past games.
+- **Left for later:** the frontend's avatars and picker (frontend #127); the calibration (#148,
+  parked by the user); retiring `level` and `levels` once the frontend sends `characterId`.

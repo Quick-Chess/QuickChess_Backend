@@ -4,6 +4,7 @@
  *
  * Pure: no engine, no game service.
  */
+import { CUSTOM_CHARACTER_ID, findCharacter } from '../engine/characters.js';
 import type { BotStrength } from '../engine/strength.js';
 import type { BotSettings, BotView, Game, Player } from './types.js';
 
@@ -17,15 +18,19 @@ export const BOT_PLAYER_ID = 'bot:stockfish';
 /** The engine's public name, before the level. */
 export const BOT_NAME = 'Stockfish';
 
-/** "Stockfish · Level 5", or "Stockfish · 1800" for a custom Elo. */
-export function botDisplayName(strength: BotStrength): string {
-  if (strength.level !== null) return `${BOT_NAME} · Level ${strength.level}`;
+/**
+ * "Vera · Level 5" for a level's character (#141), "Stockfish · Level 5" without one, or
+ * "Stockfish · 1800" for a custom Elo.
+ */
+export function botDisplayName(strength: BotStrength, characterId: string | null = null): string {
+  const character = characterId === CUSTOM_CHARACTER_ID ? undefined : findCharacter(characterId);
+  if (strength.level !== null) return `${character?.name ?? BOT_NAME} · Level ${strength.level}`;
   return `${BOT_NAME} · ${strength.elo}`; // a custom strength always has an Elo
 }
 
 /** The bot as a seat in the game. */
-export function botPlayer(strength: BotStrength): Player {
-  return { playerId: BOT_PLAYER_ID, name: botDisplayName(strength) };
+export function botPlayer(strength: BotStrength, characterId: string | null = null): Player {
+  return { playerId: BOT_PLAYER_ID, name: botDisplayName(strength, characterId) };
 }
 
 export const isBotPlayerId = (playerId: string | null | undefined): boolean =>
@@ -36,9 +41,10 @@ export function buildBotView(bot: BotSettings | null): BotView | null {
   if (!bot) return null;
   return {
     color: bot.color,
-    name: botDisplayName(bot.strength),
+    name: botDisplayName(bot.strength, bot.characterId),
     level: bot.strength.level,
     elo: bot.strength.elo,
+    characterId: bot.characterId,
   };
 }
 

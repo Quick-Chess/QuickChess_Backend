@@ -5,6 +5,7 @@
  * BOT_MAX_MOVETIME_MS, so the schema is built per request from those limits.
  */
 import { z } from 'zod';
+import { LEVEL_CHARACTER_IDS } from '../engine/characters.js';
 import { BOT_LEVELS, CUSTOM_THINK_MS, type StrengthLimits } from '../engine/strength.js';
 import { DEFAULT_TIME_CONTROL } from '../game/types.js';
 
@@ -16,14 +17,20 @@ const wholeNumber = (name: string, min: number, max: number) =>
     .max(max, `${name} must be a whole number from ${min} to ${max}`);
 
 /**
- * { level } or { elo, thinkMs? }, plus color (default 'random') and timeControl (optional; only
- * 10+0 for now). Characters (#141) will add { characterId }; `level` stays as an alias.
+ * { characterId } (#141), { level } (the level's character; an alias kept for one release) or
+ * { elo, thinkMs? } (the custom strength), plus color (default 'random') and timeControl
+ * (optional; only 10+0 for now).
  */
 export function buildCreateBotGameSchema(limits: StrengthLimits) {
   const elo = limits.eloRange ?? { min: 0, max: -1 }; // no range known: every Elo is refused
   return z
     .object(
       {
+        characterId: z
+          .enum(LEVEL_CHARACTER_IDS as [string, ...string[]], {
+            error: `characterId must be one of: ${LEVEL_CHARACTER_IDS.join(', ')}`,
+          })
+          .optional(),
         level: wholeNumber('level', 1, BOT_LEVELS.length).optional(),
         elo: wholeNumber('elo', elo.min, elo.max).optional(),
         thinkMs: wholeNumber('thinkMs', CUSTOM_THINK_MS.min, limits.maxMovetimeMs).optional(),
@@ -43,11 +50,12 @@ export function buildCreateBotGameSchema(limits: StrengthLimits) {
       { error: 'Send a JSON object, e.g. { "level": 3 }' },
     )
     .superRefine((input, ctx) => {
-      if ((input.level === undefined) === (input.elo === undefined)) {
+      const given = [input.characterId, input.level, input.elo].filter((v) => v !== undefined);
+      if (given.length !== 1) {
         ctx.addIssue({
           code: 'custom',
-          path: ['level'],
-          message: 'Give either a level (1–8) or a custom elo, not both',
+          path: ['characterId'],
+          message: 'Give one of: a characterId, a level (1–8) or a custom elo',
         });
       }
       if (input.thinkMs !== undefined && input.elo === undefined) {

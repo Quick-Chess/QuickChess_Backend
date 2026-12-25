@@ -155,8 +155,11 @@ The website and the **Android app** use the cookies below (see
   one-line text format for a chess position. `clock`, `firstMoveMsLeft` and `disconnectMsLeft`
   are times left **at the moment the response was sent** (see [Clocks](websocket.md#clocks)).
 - **Bot games** (GitHub issue #60; created through `POST /games/bot` from #62): `bot` is
-  `{ "color": "black", "name": "Stockfish · Level 5", "level": 5, "elo": 1650 }` (`level` null
-  for a custom Elo, `elo` null at full strength) and the bot's seat shows the same name. In a
+  `{ "color": "black", "name": "Vera · Level 5", "level": 5, "elo": 1650, "characterId": "vera" }`
+  (`level` null for a custom Elo, `elo` null at full strength) and the bot's seat shows the same
+  name. `characterId` is the named opponent (#141; `"custom"` for a custom Elo, null for games
+  from before characters, whose name stays "Stockfish · Level 5"): its artwork and text are in
+  `GET /bots`. In a
   game between two people `bot` is `null`. `takebacks` counts takebacks (#94, over the
   WebSocket) and hints are counted in `hintsUsed`, with `hintsLeft` the hints still allowed (#142;
   `null` in a game between people). `assisted` is `true` once there was a takeback or a hint
@@ -183,6 +186,12 @@ is what the setup screen renders from:
 {
   "enabled": true,
   "engine": { "name": "Stockfish 17" },
+  "characters": [
+    { "id": "pip", "name": "Pip", "level": 1, "approxElo": 400, "style": "aggressive",
+      "tagline": "All attack, no plan.", "bio": "…", "avatarKey": "pip" },
+    …
+    { "id": "custom", "name": "Custom", "level": null, "approxElo": null, "style": "balanced", … }
+  ],
   "levels": [
     { "level": 1, "name": "Beginner", "approxElo": 400, "description": "Just learning: …" },
     …
@@ -196,24 +205,29 @@ is what the setup screen renders from:
 
 `enabled: false` (switched off, or the engine can't run) comes with `engine: null` and
 `custom: null`; the levels are always listed. `custom`'s Elo range is the engine's own (from its
-handshake). `hintsPerGame` is the hints allowed in each game (#142). Characters (#141) will
-replace the bare levels.
+handshake). `hintsPerGame` is the hints allowed in each game (#142).
 
-**`POST /games/bot`** (logged in) body: `{ "level": 1–8 }` **or** `{ "elo": eloMin–eloMax,
-"thinkMs"?: thinkMsMin–thinkMsMax }`, plus `"color"?: "white" | "black" | "random"` (default
+`characters` (#141): one named opponent per level, then the custom strength (`level` null,
+chosen with an `elo`). `style` is `balanced`, `aggressive`, `solid`, `tactical` or
+`positional`; the frontend draws each one by `avatarKey` (no image URLs). `levels` stays for one
+release, for apps from before characters. How a style plays: [bot-strength.md](bot-strength.md#characters).
+
+**`POST /games/bot`** (logged in) body: `{ "characterId": "pip" … "zenith" }` (#141),
+`{ "level": 1–8 }` (that level's character; kept for one release) **or** `{ "elo":
+eloMin–eloMax, "thinkMs"?: thinkMsMin–thinkMsMax }` (the custom strength), plus `"color"?: "white" | "black" | "random"` (default
 random) and `"timeControl"?` (only `{ "initialMs": 600000, "incrementMs": 0 }` for now). It
 answers `201` with the same game shape as `POST /games`, already `active`, with `bot` set. Then
 connect to `/ws/games/<gameId>` as for any game; if the bot is White, its first move is on the
 way.
 
-| Status | Code               | When                                                                                                                          |
-| ------ | ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| 400    | `VALIDATION_ERROR` | a level outside 1–8, an Elo or think time out of range, both or neither, `thinkMs` with a level, a bad colour or time control |
-| 401    | `UNAUTHORIZED`     | no session                                                                                                                    |
-| 409    | `BOT_GAME_LIMIT`   | you already have an active bot game: `details.gameId` is it ("Continue")                                                      |
-| 429    | `RATE_LIMITED`     | more than 30 bot games started in an hour (`Retry-After`)                                                                     |
-| 503    | `BOT_UNAVAILABLE`  | bot games are switched off, or the engine can't run                                                                           |
-| 503    | `BOT_BUSY`         | `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games are being played; `Retry-After: 30`                                       |
+| Status | Code               | When                                                                                                                                                                                       |
+| ------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400    | `VALIDATION_ERROR` | an unknown `characterId`, a level outside 1–8, an Elo or think time out of range, more than one of character / level / Elo or none, `thinkMs` without an Elo, a bad colour or time control |
+| 401    | `UNAUTHORIZED`     | no session                                                                                                                                                                                 |
+| 409    | `BOT_GAME_LIMIT`   | you already have an active bot game: `details.gameId` is it ("Continue")                                                                                                                   |
+| 429    | `RATE_LIMITED`     | more than 30 bot games started in an hour (`Retry-After`)                                                                                                                                  |
+| 503    | `BOT_UNAVAILABLE`  | bot games are switched off, or the engine can't run                                                                                                                                        |
+| 503    | `BOT_BUSY`         | `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games are being played; `Retry-After: 30`                                                                                                    |
 
 `/me/games` lists your active bot game with `bot` set, so the app can offer "Continue".
 

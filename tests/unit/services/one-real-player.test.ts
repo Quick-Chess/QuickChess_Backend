@@ -116,7 +116,12 @@ describe('saving', () => {
 
   it('computer against computer is never saved, and the error is logged', async () => {
     saveFinishedGame(
-      finished(THE_COMPUTER, THE_COMPUTER, { color: 'white', strength: LEVEL_1, engine: null }),
+      finished(THE_COMPUTER, THE_COMPUTER, {
+        color: 'white',
+        strength: LEVEL_1,
+        characterId: null,
+        engine: null,
+      }),
     );
     await waitForGameSaves();
 
@@ -128,7 +133,12 @@ describe('saving', () => {
 
   it('a person against the computer is saved', async () => {
     saveFinishedGame(
-      finished(newPlayer(), THE_COMPUTER, { color: 'black', strength: LEVEL_1, engine: null }),
+      finished(newPlayer(), THE_COMPUTER, {
+        color: 'black',
+        strength: LEVEL_1,
+        characterId: null,
+        engine: null,
+      }),
     );
     await waitForGameSaves();
     expect(savedGames()).toHaveLength(1);

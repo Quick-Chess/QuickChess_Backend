@@ -144,7 +144,13 @@ describe('bot games (GitHub issue #60)', () => {
       assisted: false,
     });
 
-    const bot = { color: 'black', name: 'Stockfish · Level 5', level: 5, elo: 1650 };
+    const bot = {
+      color: 'black',
+      name: 'Stockfish · Level 5',
+      level: 5,
+      elo: 1650,
+      characterId: null,
+    };
     expect(await getPastGame(alice, game.gameId)).toMatchObject({
       bot,
       takebacks: 0,

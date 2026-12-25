@@ -111,19 +111,21 @@ export function createBotGame(
   colorChoice: ColorChoice,
   strength: BotStrength,
   engine: string | null,
+  characterId: string | null = null,
 ): Game {
   requireRealPlayer(player);
   requireBotGameSlot(player.playerId);
   const game = addWaitingGame(player, colorChoice);
   const botColor: Color = game.white ? 'black' : 'white';
-  game[botColor] = botPlayer(strength);
-  game.bot = { color: botColor, strength, engine };
+  game[botColor] = botPlayer(strength, characterId);
+  game.bot = { color: botColor, strength, characterId, engine };
   startGame(game, Date.now());
   logger.info('bot game created', {
     gameId: game.gameId,
     botColor,
     level: strength.level,
     elo: strength.elo,
+    characterId,
   });
   emitGameUpdated(game);
   return game;

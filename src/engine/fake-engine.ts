@@ -15,6 +15,7 @@ import {
   EngineUnavailableError,
   type Engine,
   type EngineInfo,
+  type EngineLine,
   type EngineStatus,
   type Evaluation,
   type SearchRequest,
@@ -26,6 +27,11 @@ export interface FakeEngineScript {
   move?: (request: SearchRequest) => string;
   /** The score to report, from the side to move's point of view; default 0. */
   evalCp?: (request: SearchRequest) => number;
+  /**
+   * The best lines to report (the characters' styles, #141), best first; default one line: the
+   * move with `evalCp`. Each line's move must be legal. Cut to the request's `multiPv`.
+   */
+  lines?: (request: SearchRequest) => Omit<EngineLine, 'rank' | 'pv' | 'depth'>[];
   /** How long each search "thinks", in ms; default 0 (answers on the next tick). */
   delayMs?: number;
 }
@@ -102,9 +108,21 @@ export class FakeEngine implements Engine {
           return reject(new EngineFailedError(`the engine answered an illegal move: ${move}`));
         }
         const evalCp = this.script.evalCp?.(request) ?? 0;
+        const scripted = this.script.lines?.(request)?.slice(0, request.multiPv ?? 1);
+        if (scripted?.some((line) => !isLegalUciMove(request.fen, moves, line.uciMove))) {
+          return reject(new EngineFailedError('the engine answered an illegal line'));
+        }
+        const lines: EngineLine[] = scripted?.length
+          ? scripted.map((line, index) => ({
+              ...line,
+              rank: index + 1,
+              pv: [line.uciMove],
+              depth: 1,
+            }))
+          : [{ rank: 1, uciMove: move, pv: [move], evalCp, depth: 1 }];
         resolve({
           uciMove: move,
-          lines: [{ rank: 1, uciMove: move, pv: [move], evalCp, depth: 1 }],
+          lines,
           evalCp,
           searchMs: this.script.delayMs ?? 0,
           waitedMs: 0,
