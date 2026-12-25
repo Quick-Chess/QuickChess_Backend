@@ -89,7 +89,7 @@ WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FO
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
 `DRAW_ALREADY_OFFERED` and `NO_DRAW_OFFER` (the rematch codes went with the rematch, #177;
 `GAME_OVER` is only for an action that arrives just after a deadline passed, before the game's
-timer ended it), and for takebacks (#94): `NOT_A_BOT_GAME` (409, a game between people),
+timer ended it), `NO_DRAW_IN_BOT_GAME` (409, a draw message in a bot game, #185), and for takebacks (#94): `NOT_A_BOT_GAME` (409, a game between people),
 `TAKEBACK_NOT_AVAILABLE` (409, no move of the player's to take back) and `TAKEBACK_TOO_SOON` (429,
 one a second), and for hints (#142): `HINT_LIMIT_REACHED` (409, all 3 used) and
 `HINT_NOT_AVAILABLE` (409, with `details: { retryable }`: not the player's move, one already
