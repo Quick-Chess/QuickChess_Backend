@@ -185,6 +185,114 @@ describe('activity per step', () => {
   });
 });
 
+describe('bot games (#95)', () => {
+  /** A saved bot game: the account plays White against the bot (Black) unless `botColor`. */
+  async function botGame(
+    player: { id: string; name: string },
+    startedAt: Date,
+    overrides: Parameters<typeof finishedGame>[2] = {},
+  ) {
+    const botColor = overrides.botColor ?? 'black';
+    const bot = { id: null, name: 'Pip · Level 1' };
+    const [white, black] = botColor === 'black' ? [player, bot] : [bot, player];
+    return gamePlayed(white, black, startedAt, {
+      botColor,
+      botLevel: 1,
+      botElo: 400,
+      botMovetimeMs: 50,
+      botCharacterId: 'pip',
+      ...overrides,
+    });
+  }
+
+  it('by opponent: wins, losses, draws, aborts, hints, takebacks and Assisted; people left out', async () => {
+    const a = await accountCreated('a', ago(90 * DAY));
+    const b = await accountCreated('b', ago(90 * DAY));
+    await botGame(a, ago(HOUR), { winner: 'white' }); // the player won
+    await botGame(a, ago(2 * HOUR), {
+      winner: 'black', // the bot won
+      hintsUsed: 3,
+      takebackCount: 2,
+      assisted: true,
+    });
+    await botGame(a, ago(3 * HOUR), { botColor: 'white', winner: null, endReason: 'stalemate' });
+    await botGame(a, ago(4 * HOUR), { winner: null, endReason: 'aborted', moveCount: 0 });
+    await botGame(a, ago(5 * HOUR), { botCharacterId: 'juno', botLevel: 3, winner: 'black' });
+    await botGame(a, ago(6 * HOUR), { botCharacterId: null, botLevel: null, botElo: 1500 });
+    await botGame(a, ago(40 * DAY), {}); // before the range
+    await gamePlayed(a, b, ago(HOUR)); // between people: not a bot game
+
+    const { byOpponent } = await insights.getBotGames(ago(30 * DAY), 0);
+    expect(byOpponent).toHaveLength(3);
+    const find = (characterId: string | null) =>
+      byOpponent.find((o) => o.characterId === characterId);
+    expect(find('pip')).toEqual({
+      characterId: 'pip',
+      level: 1,
+      games: 4,
+      aborted: 1,
+      playerWins: 1,
+      botWins: 1,
+      draws: 1,
+      hintsUsed: 3,
+      takebacks: 2,
+      assisted: 1,
+    });
+    expect(find('juno')).toMatchObject({ level: 3, games: 1, botWins: 1, playerWins: 0 });
+    // A custom Elo without a character: its own group, the player's win counted.
+    expect(find(null)).toMatchObject({ level: null, games: 1, playerWins: 1, aborted: 0 });
+  });
+
+  it('per day on the viewer’s clock: India (+5:30) starts the day at 18:30 UTC', async () => {
+    const a = await accountCreated('a', ago(90 * DAY));
+    const b = await accountCreated('b', ago(90 * DAY));
+    // 19:00 UTC on the 20th is already the 21st in India.
+    await gamePlayed(a, b, new Date('2026-12-20T19:00:00Z'));
+    await gamePlayed(a, b, new Date('2026-12-20T17:00:00Z'));
+
+    const india = await insights.getActivity(ago(5 * DAY), 'day', 330);
+    expect(india.map((s) => [new Date(s.start * 1000).toISOString(), s.games])).toEqual([
+      ['2026-12-19T18:30:00.000Z', 1], // 20 Dec in India
+      ['2026-12-20T18:30:00.000Z', 1], // 21 Dec in India
+    ]);
+
+    const london = await insights.getActivity(ago(5 * DAY), 'day', 0);
+    expect(london.map((s) => [new Date(s.start * 1000).toISOString(), s.games])).toEqual([
+      ['2026-12-20T00:00:00.000Z', 2],
+    ]);
+  });
+
+  it('negative offsets too (New York, −5:00)', async () => {
+    const a = await accountCreated('a', ago(90 * DAY));
+    await gamePlayed(a, { id: null, name: 'x' }, new Date('2026-12-21T03:00:00Z')); // 20 Dec, 22:00
+    const steps = await insights.getActivity(ago(5 * DAY), 'day', -300);
+    expect(new Date(steps[0]!.start * 1000).toISOString()).toBe('2026-12-20T05:00:00.000Z');
+  });
+
+  it('nothing in the range: no steps', async () => {
+    expect(await insights.getActivity(ago(DAY), 'hour', 0)).toEqual([]);
+  });
+
+  it('per day on the viewer’s clock, only bot games, oldest first', async () => {
+    const a = await accountCreated('a', ago(90 * DAY));
+    const b = await accountCreated('b', ago(90 * DAY));
+    await botGame(a, new Date('2026-12-20T19:00:00Z')); // 21 Dec in India
+    await botGame(a, new Date('2026-12-20T17:00:00Z')); // 20 Dec in India
+    await botGame(a, new Date('2026-12-20T17:30:00Z'));
+    await gamePlayed(a, b, new Date('2026-12-20T17:00:00Z')); // people: left out
+
+    const { perDay } = await insights.getBotGames(ago(5 * DAY), 330);
+    expect(perDay.map((d) => [new Date(d.start * 1000).toISOString(), d.games])).toEqual([
+      ['2026-12-19T18:30:00.000Z', 2],
+      ['2026-12-20T18:30:00.000Z', 1],
+    ]);
+  });
+
+  it('no bot games: nothing', async () => {
+    expect(await insights.getBotGames(ago(30 * DAY), 0)).toEqual({ byOpponent: [], perDay: [] });
+  });
+});
+
 describe('snapshots', () => {
   const snapshot = (takenAt: Date, onlinePlayers = 3) => ({
     takenAt,

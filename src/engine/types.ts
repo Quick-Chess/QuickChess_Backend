@@ -55,6 +55,8 @@ export interface EngineLine {
   /** Mate in this many moves: positive = the side to move mates, negative = gets mated. */
   mateIn?: number;
   depth: number;
+  /** Positions searched so far, when the engine says (logged per bot move, #95). */
+  nodes?: number;
 }
 
 export interface SearchResult {
@@ -104,6 +106,8 @@ export interface EngineStatus {
   queued: number;
   /** Processes replaced in the last minute (crash, hang, garbage output). */
   restartsLastMinute: number;
+  /** Processes replaced in the last 24 hours (the admin's live numbers, #95). */
+  restartsLast24h: number;
   /** Known after the first process finished its handshake. */
   info?: EngineInfo;
 }

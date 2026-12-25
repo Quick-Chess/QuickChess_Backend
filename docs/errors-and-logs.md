@@ -137,12 +137,20 @@ the check on connect fails (the connection closes with `1011`, the server goes o
   - `bot ran out of time` (`warn`: the player won on time; `searchRunningMs` of a search still
     under way, `lastQueueWaitMs` and `lastSearchMs` of the last answered one). Many of these
     mean the engine pool is too small for the load.
-  - `bot answered a draw offer` (`info`, with `accepted` and `basis`: `evaluation`,
-    `repeat_offer`, `material` or `engine_error`), and `bot draw evaluation failed: declined`
-    (`warn`).
+  - `bot move searched` (`info`, one per bot move, #95): `gameId`, `botLevel` (null for a
+    custom Elo), `elo`, `characterId`, `queueWaitMs`, `searchMs`, `depth`, `nodes` (null when the
+    engine doesn't say). Never the position or the moves.
+  - `bot move waited long for an engine` (`warn`, #95): a queue wait over 1 s
+    (`SLOW_QUEUE_WAIT_MS`), with `queueWaitMs` and `queued`. Many of these: raise
+    `BOT_ENGINE_POOL_SIZE` or lower `MAX_BOT_GAMES` (docs/bot-capacity.md).
   - `bot move dropped: the game moved on` (`info`: a late answer, never applied).
-  - Service `games`: `bot game created`, and `bot game aborted: no opening move` (`info`),
+  - Service `games`: `bot game created` (with `botColor`, `botLevel`, `elo`, `characterId`), and `bot game aborted: no opening move` (`info`),
     `bot game refused: server busy` (`warn`, with the bot and live game counts and limits).
+  - Service `engine`: `engine process replaced` (`warn`, with `reason` and `restartsLastMinute`)
+    and `engine unavailable: too many restarts in a minute` (`error`).
+  - An aborted bot game: `bot engine failed again: game aborted` (`error`, above) when the engine
+    failed; `bot game aborted: no opening move` stays `info` (the player didn't move, not a fault).
+    Both are counted on `/admin/live` (`bots.last24h.abortedByCause`).
   - Service `bots` (#62): `bot games unavailable: the engine cannot run` (`warn`, with the
     reason); service `server`: `bot games are on but the engine did not start` (`error`, at
     startup).

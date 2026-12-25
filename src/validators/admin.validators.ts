@@ -19,6 +19,13 @@ export const logListSchema = logFiltersSchema.extend({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
+/** GET /admin/bots?range=7d|30d&utcOffset: bot games over the range (#95). */
+export const botStatsSchema = z.object({
+  range: z.enum(['7d', '30d']).default('30d'),
+  /** Minutes the browser's time zone is ahead of UTC, so a day starts at local midnight. */
+  utcOffset: z.coerce.number().int().min(-840).max(840).default(0),
+});
+
 // ── Users (GitHub issue #133) ────────────────────────────────────────────────
 
 /** GET /admin/users?search&page&pageSize: newest accounts first. */

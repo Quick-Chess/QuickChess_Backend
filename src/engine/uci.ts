@@ -120,6 +120,7 @@ export function parseInfoLine(line: string): EngineLine | undefined {
   if (!line.startsWith('info ')) return undefined;
   const tokens = line.split(' ');
   let depth: number | undefined;
+  let nodes: number | undefined;
   let rank = 1;
   let evalCp: number | undefined;
   let mateIn: number | undefined;
@@ -129,6 +130,7 @@ export function parseInfoLine(line: string): EngineLine | undefined {
     const token = tokens[i];
     const next = tokens[i + 1];
     if (token === 'depth') depth = toInteger(next);
+    else if (token === 'nodes') nodes = toCount(next);
     else if (token === 'multipv') rank = toInteger(next) ?? rank;
     else if (token === 'score') {
       const value = toInteger(tokens[i + 2]);
@@ -151,9 +153,16 @@ export function parseInfoLine(line: string): EngineLine | undefined {
     uciMove: pv[0]!,
     pv,
     depth,
+    ...(nodes !== undefined && { nodes }),
     ...(evalCp !== undefined && { evalCp }),
     ...(mateIn !== undefined && { mateIn }),
   };
+}
+
+/** A non-negative count of up to 15 digits (nodes can pass 10^9 on long searches). */
+function toCount(token: string | undefined): number | undefined {
+  if (token === undefined || !/^\d{1,15}$/.test(token)) return undefined;
+  return Number(token);
 }
 
 function toInteger(token: string | undefined): number | undefined {

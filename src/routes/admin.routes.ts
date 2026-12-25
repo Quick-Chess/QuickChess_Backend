@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   banUser,
   endUserSessions,
+  getBotGameStats,
   getLiveStats,
   getLogsSummary,
   getSession,
@@ -22,6 +23,7 @@ adminRoutes.use(requireAdmin);
 
 adminRoutes.get('/session', getSession); // who is signed in: { username, role }
 adminRoutes.get('/live', getLiveStats); // games and players right now
+adminRoutes.get('/bots', getBotGameStats); // saved bot games over 7 or 30 days (#95)
 adminRoutes.get('/logs', listLogs); // log entries, by page
 adminRoutes.get('/logs/summary', getLogsSummary); // numbers and charts
 adminRoutes.get('/users', listUsers); // accounts, newest first, by page

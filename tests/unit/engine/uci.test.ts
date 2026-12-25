@@ -134,6 +134,7 @@ describe('parsing engine output', () => {
       uciMove: 'g1f3',
       pv: ['g1f3', 'b8c6'],
       depth: 14,
+      nodes: 9,
       evalCp: -35,
     });
     expect(parseInfoLine('info depth 9 score mate -3 upperbound pv e1e2')).toEqual({
@@ -143,6 +144,14 @@ describe('parsing engine output', () => {
       depth: 9,
       mateIn: -3,
     });
+  });
+
+  it('nodes (#95): large counts kept; missing or not a number left out', () => {
+    const line = (nodes: string) => `info depth 20 score cp 5 nodes ${nodes} nps 1 pv e2e4`;
+    expect(parseInfoLine(line('12345678901'))?.nodes).toBe(12_345_678_901);
+    expect(parseInfoLine(line('abc'))).not.toHaveProperty('nodes');
+    expect(parseInfoLine(line('-5'))).not.toHaveProperty('nodes');
+    expect(parseInfoLine('info depth 3 score cp 5 pv e2e4')).not.toHaveProperty('nodes');
   });
 
   it.each([

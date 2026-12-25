@@ -18,6 +18,7 @@ import type {
 import {
   BUCKET_SECONDS,
   type ActivityBucket,
+  type BotOpponentTotals,
   type InsightTotals,
   type InsightsRepository,
 } from '../../src/repositories/insights.repository.js';
@@ -206,5 +207,51 @@ export const memoryInsightsRepository: InsightsRepository = {
     return [...byStart.values()]
       .map(({ players, ...entry }) => ({ ...entry, activePlayers: players.size }))
       .sort((a, b) => a.start - b.start);
+  },
+
+  async getBotGames(from, utcOffsetMinutes) {
+    const step = BUCKET_SECONDS.day;
+    const offset = utcOffsetMinutes * 60;
+    const startOf = (date: Date) =>
+      Math.floor((date.getTime() / 1000 + offset) / step) * step - offset;
+    const rows = saved.map(({ game }) => toRow(game));
+    const games = rows.filter((g) => g.botColor !== null && g.startedAt >= from);
+    const byOpponent = new Map<string, BotOpponentTotals>();
+    const perDay = new Map<number, number>();
+    for (const g of games) {
+      const key = `${g.botCharacterId}|${g.botLevel}`;
+      let entry = byOpponent.get(key);
+      if (!entry) {
+        entry = {
+          characterId: g.botCharacterId,
+          level: g.botLevel,
+          games: 0,
+          aborted: 0,
+          playerWins: 0,
+          botWins: 0,
+          draws: 0,
+          hintsUsed: 0,
+          takebacks: 0,
+          assisted: 0,
+        };
+        byOpponent.set(key, entry);
+      }
+      entry.games++;
+      if (g.endReason === 'aborted') entry.aborted++;
+      else if (g.winner === null) entry.draws++;
+      else if (g.winner === g.botColor) entry.botWins++;
+      else entry.playerWins++;
+      entry.hintsUsed += g.hintsUsed;
+      entry.takebacks += g.takebackCount;
+      if (g.assisted) entry.assisted++;
+      const day = startOf(g.startedAt);
+      perDay.set(day, (perDay.get(day) ?? 0) + 1);
+    }
+    return {
+      byOpponent: [...byOpponent.values()],
+      perDay: [...perDay.entries()]
+        .map(([start, count]) => ({ start, games: count }))
+        .sort((a, b) => a.start - b.start),
+    };
   },
 };

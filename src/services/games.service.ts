@@ -123,7 +123,7 @@ export function createBotGame(
   logger.info('bot game created', {
     gameId: game.gameId,
     botColor,
-    level: strength.level,
+    botLevel: strength.level,
     elo: strength.elo,
     characterId,
   });

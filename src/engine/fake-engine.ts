@@ -155,6 +155,7 @@ export class FakeEngine implements Engine {
       busy: this.busy,
       queued: 0,
       restartsLastMinute: 0,
+      restartsLast24h: 0,
       info: FAKE_ENGINE_INFO,
     };
   }

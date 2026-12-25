@@ -11,9 +11,16 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import type { Response } from 'supertest';
 import { createApp } from '../../../src/app.js';
 import { env } from '../../../src/config/env.js';
-import { clearGames } from '../../../src/services/games.service.js';
+import { resolveBotStrength } from '../../../src/engine/index.js';
+import { clearBotMonitoring, startBotMonitoring } from '../../../src/services/bot-monitoring.js';
+import { clearGames, createBotGame } from '../../../src/services/games.service.js';
+import { finishedGame } from '../../support/db-rows.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
-import { clearUsers } from '../../support/memory-repositories.js';
+import {
+  clearSavedGames,
+  clearUsers,
+  memoryGamesRepository,
+} from '../../support/memory-repositories.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { request } from '../../support/request.js';
 import { storedSessions, storedUsers, type StoredUser } from '../../support/test-auth.js';
@@ -26,6 +33,7 @@ const PASSWORD = 'password123';
 beforeEach(() => {
   clearUsers();
   clearGames();
+  clearSavedGames();
 });
 afterEach(() => {
   jest.useRealTimers();
@@ -71,6 +79,7 @@ const ban = (admin: TestPlayer, username: string, body: object) =>
 const ADMIN_ROUTES: [method: 'get' | 'post', url: string][] = [
   ['get', '/admin/session'],
   ['get', '/admin/live'],
+  ['get', '/admin/bots'],
   ['get', '/admin/logs'],
   ['get', '/admin/logs/summary'],
   ['get', '/admin/users'],
@@ -217,8 +226,119 @@ describe('GET /admin/live', () => {
         finishedSinceServerStart: expect.any(Number),
       },
       playersInGames: { players: 0, connections: 0 },
+      bots: expect.any(Object),
     });
   });
+
+  it('→ the bot numbers (#95): engine, games, the last 5 minutes and 24 hours', async () => {
+    const admin = await createTestAdmin();
+    clearBotMonitoring();
+    const stopMonitoring = startBotMonitoring();
+    try {
+      const player = await createTestPlayer('alice');
+      const game = createBotGame(
+        player,
+        'white',
+        resolveBotStrength(
+          { level: 2 },
+          { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+        ),
+        null,
+        'pip',
+      );
+
+      const res = await request(app).get('/admin/live').set('Cookie', admin.cookie);
+
+      expect(res.status).toBe(200);
+      expect(res.body.bots).toEqual({
+        enabled: expect.any(Boolean),
+        engine: expect.objectContaining({
+          state: expect.stringMatching(/^(ready|degraded|unavailable)$/),
+          restartsLastMinute: expect.any(Number),
+          restartsLast24h: expect.any(Number),
+        }),
+        games: { active: 1, maxBotGames: env.MAX_BOT_GAMES, searching: 0 },
+        last5m: {
+          moves: 0,
+          queueWait: { averageMs: null, p95Ms: null },
+          search: { averageMs: null, p95Ms: null },
+        },
+        last24h: {
+          started: 1,
+          startedByLevel: { '2': 1 },
+          startedByCharacter: { pip: 1 },
+          aborted: 0,
+          abortedByCause: { engine_failure: 0, no_first_move: 0 },
+        },
+      });
+      // Counts only: nobody's id or name.
+      expect(JSON.stringify(res.body.bots)).not.toMatch(
+        new RegExp(`alice|${player.playerId}|${game.gameId}`),
+      );
+    } finally {
+      stopMonitoring();
+      clearBotMonitoring();
+    }
+  });
+});
+
+describe('GET /admin/bots (#95)', () => {
+  it('→ saved bot games by opponent and per day; people left out; no names', async () => {
+    const admin = await createTestAdmin();
+    const startedAt = new Date(Date.now() - 60 * 60_000);
+    const player = { id: '00000000-0000-4000-8000-000000000001', name: 'alice' };
+    await memoryGamesRepository.insertFinishedGame(
+      finishedGame(
+        player,
+        { id: null, name: 'Pip · Level 1' },
+        {
+          startedAt,
+          createdAt: startedAt,
+          endedAt: new Date(startedAt.getTime() + 60_000),
+          botColor: 'black',
+          botLevel: 1,
+          botCharacterId: 'pip',
+          hintsUsed: 1,
+          assisted: true,
+        },
+      ),
+      [],
+    );
+    await memoryGamesRepository.insertFinishedGame(
+      finishedGame(player, { id: null, name: 'bob' }, { startedAt, createdAt: startedAt }),
+      [],
+    );
+
+    const res = await request(app)
+      .get('/admin/bots?range=7d&utcOffset=330')
+      .set('Cookie', admin.cookie);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      range: '7d',
+      totals: { games: 1, playerWins: 1, hintsUsed: 1, assistedShare: 1, completionRate: 1 },
+      byOpponent: [{ characterId: 'pip', level: 1, games: 1 }],
+      perDay: [{ games: 1 }],
+    });
+    expect(JSON.stringify(res.body)).not.toMatch(/alice|bob|00000000-0000/);
+  });
+
+  it('the default range is 30 days', async () => {
+    const admin = await createTestAdmin();
+    const res = await request(app).get('/admin/bots').set('Cookie', admin.cookie);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ range: '30d', totals: { games: 0 }, byOpponent: [] });
+  });
+
+  it.each(['range=1y', 'range=24h', 'utcOffset=900', 'utcOffset=abc'])(
+    '?%s → 400 VALIDATION_ERROR',
+    async (query) => {
+      const admin = await createTestAdmin();
+      const res = await request(app).get(`/admin/bots?${query}`).set('Cookie', admin.cookie);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    },
+  );
 });
 
 // ── users ────────────────────────────────────────────────────────────────────

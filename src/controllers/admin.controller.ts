@@ -6,11 +6,15 @@
 import type { RequestHandler } from 'express';
 import { getAdmin } from '../middlewares/require-admin.js';
 import * as adminUsersService from '../services/admin-users.service.js';
+import { readBotLiveStats } from '../services/bot-monitoring.js';
+import { getPendingBotSearches } from '../services/bot-player.service.js';
+import { getBotStats } from '../services/bot-stats.service.js';
 import { getLiveGameStats } from '../services/games.service.js';
 import { countPlayersInGames } from '../websocket/ws-server.js';
 import * as logsDashboardService from '../services/logs-dashboard.service.js';
 import {
   banUserSchema,
+  botStatsSchema,
   logFiltersSchema,
   logListSchema,
   userListSchema,
@@ -42,7 +46,14 @@ export const getLiveStats: RequestHandler = (_req, res) => {
     serverStartedAt: new Date(Date.now() - process.uptime() * 1000),
     games: getLiveGameStats(),
     playersInGames: countPlayersInGames(),
+    bots: readBotLiveStats(getPendingBotSearches()),
   });
+};
+
+/** GET /admin/bots?range=7d|30d&utcOffset → 200: saved bot games by opponent and per day (#95) */
+export const getBotGameStats: RequestHandler = async (req, res) => {
+  const { range, utcOffset } = botStatsSchema.parse(req.query);
+  res.json(await getBotStats(range, utcOffset));
 };
 
 // ── Users (GitHub issue #133) ────────────────────────────────────────────────

@@ -48,6 +48,32 @@ export interface ActivityBucket {
   activePlayers: number;
 }
 
+/**
+ * Saved bot games of one opponent (character and level) since a time (#95): counts and sums, the
+ * service turns them into rates and averages. Aborted games are in `games` and `aborted`.
+ */
+export interface BotOpponentTotals {
+  /** null: a game without a named character (before #141). */
+  characterId: string | null;
+  /** null: a custom Elo. */
+  level: number | null;
+  games: number;
+  aborted: number;
+  playerWins: number;
+  botWins: number;
+  draws: number;
+  hintsUsed: number;
+  takebacks: number;
+  /** Games marked Assisted (a takeback or a hint was used). */
+  assisted: number;
+}
+
+export interface BotGameTotals {
+  byOpponent: BotOpponentTotals[];
+  /** Bot games started per day (on the viewer's clock); empty days left out. */
+  perDay: { start: number; games: number }[];
+}
+
 export type BucketSize = 'hour' | 'day';
 export const BUCKET_SECONDS: Record<BucketSize, number> = { hour: 3_600, day: 86_400 };
 
@@ -60,6 +86,8 @@ export interface InsightsRepository {
    * the viewer's clock (`utcOffsetMinutes` ahead of UTC); empty steps are left out.
    */
   getActivity(from: Date, bucket: BucketSize, utcOffsetMinutes: number): Promise<ActivityBucket[]>;
+  /** Bot games started since `from`, by opponent and per day (GET /admin/bots, #95). */
+  getBotGames(from: Date, utcOffsetMinutes: number): Promise<BotGameTotals>;
 }
 
 export interface InsightSnapshotsRepository {
@@ -201,6 +229,45 @@ export const postgresInsightsRepository: InsightsRepository = {
     for (const row of signups) at(row.start).signups = int(row.total);
     for (const row of players) at(row.start).activePlayers = int(row.total);
     return [...byStart.values()].sort((x, y) => x.start - y.start);
+  },
+
+  async getBotGames(from, utcOffsetMinutes) {
+    const step = BUCKET_SECONDS.day;
+    const offset = utcOffsetMinutes * 60;
+    const [opponents, days] = await Promise.all([
+      rows(sql`
+        select bot_character_id, bot_level,
+          count(*)::int as games,
+          count(*) filter (where end_reason = 'aborted')::int as aborted,
+          count(*) filter (where winner is not null and winner <> bot_color)::int as player_wins,
+          count(*) filter (where winner = bot_color)::int as bot_wins,
+          count(*) filter (where winner is null and end_reason <> 'aborted')::int as draws,
+          coalesce(sum(hints_used), 0)::int as hints,
+          coalesce(sum(takeback_count), 0)::int as takebacks,
+          count(*) filter (where assisted)::int as assisted
+        from games where started_at >= ${from} and bot_color is not null
+        group by bot_character_id, bot_level`),
+      rows(sql`
+        select (floor((extract(epoch from started_at) + ${offset}) / ${step}) * ${step} - ${offset})::bigint
+            as start,
+          count(*)::int as total
+        from games where started_at >= ${from} and bot_color is not null group by 1 order by 1`),
+    ]);
+    return {
+      byOpponent: opponents.map((row) => ({
+        characterId: (row.bot_character_id as string | null) ?? null,
+        level: row.bot_level === null || row.bot_level === undefined ? null : int(row.bot_level),
+        games: int(row.games),
+        aborted: int(row.aborted),
+        playerWins: int(row.player_wins),
+        botWins: int(row.bot_wins),
+        draws: int(row.draws),
+        hintsUsed: int(row.hints),
+        takebacks: int(row.takebacks),
+        assisted: int(row.assisted),
+      })),
+      perDay: days.map((row) => ({ start: int(row.start), games: int(row.total) })),
+    };
   },
 };
 

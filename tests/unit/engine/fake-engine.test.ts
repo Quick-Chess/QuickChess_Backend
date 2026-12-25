@@ -137,6 +137,7 @@ describe('FakeEngine', () => {
       busy: 0,
       queued: 0,
       restartsLastMinute: 0,
+      restartsLast24h: 0,
       info: { name: 'Fake engine', elo: { min: 1320, max: 3190 } },
     });
     await engine.stop();

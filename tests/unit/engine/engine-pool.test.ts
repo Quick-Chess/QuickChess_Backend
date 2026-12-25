@@ -282,7 +282,13 @@ describe('EnginePool', () => {
       await expect(enginePool.bestMove(request())).resolves.toMatchObject({ uciMove: 'e2e4' });
       expect(processes).toHaveLength(2);
       await jest.advanceTimersByTimeAsync(60_001);
-      expect(enginePool.status()).toMatchObject({ state: 'ready', restartsLastMinute: 0 });
+      expect(enginePool.status()).toMatchObject({
+        state: 'ready',
+        restartsLastMinute: 0,
+        restartsLast24h: 1, // still counted for the admin's live numbers (#95)
+      });
+      await jest.advanceTimersByTimeAsync(24 * 60 * 60_000);
+      expect(enginePool.status()).toMatchObject({ restartsLast24h: 0 });
       await enginePool.stop();
     });
 
