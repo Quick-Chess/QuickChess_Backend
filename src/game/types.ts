@@ -350,6 +350,75 @@ export interface PastGame {
   endedAt: Date;
 }
 
+/**
+ * A player in a public replay or a profile's list (#202): the name they played under, and the
+ * username whose profile it links to; null for the computer, or an account that is banned or
+ * no longer exists (no profile to show).
+ */
+export interface PublicPlayerView {
+  name: string;
+  profile: string | null;
+}
+
+/**
+ * A saved game for anyone signed in (GET /public-games/:id, #202): a public game, or a game you
+ * played (then `youPlayed`, so the app can open your own Past games page, which has analysis).
+ * No analysis and nothing private: no user ids, no session data.
+ */
+export interface PublicGame {
+  gameId: string;
+  visibility: GameVisibility;
+  white: PublicPlayerView;
+  black: PublicPlayerView;
+  result: GameResult;
+  timeControl: TimeControl;
+  finalClock: { whiteMs: number; blackMs: number };
+  finalFen: string;
+  movesPlayed: number;
+  moves: PlayedMove[];
+  bot: BotView | null;
+  /** Takebacks or hints were used (#94, #142). */
+  assisted: boolean;
+  takebacks: number;
+  hintsUsed: number;
+  youPlayed: boolean;
+  startedAt: Date;
+  endedAt: Date;
+}
+
+/** A player's profile (GET /players/:username, #202). */
+export interface PlayerProfile {
+  username: string;
+  joinedAt: Date;
+  /**
+   * Wins, losses and draws, counted as GET /me/stats counts them: against people and against the
+   * computer apart (#62), aborted and assisted games left out, private games included (counts
+   * only).
+   */
+  stats: { human: PlayerStats; bot: PlayerStats };
+}
+
+/** One of a profile's public games, from that player's side. */
+export interface PublicGameSummary {
+  gameId: string;
+  /** The colour the profile's player played. */
+  color: Color;
+  opponent: PublicPlayerView;
+  bot: BotView | null;
+  result: GameResult;
+  outcome: Outcome;
+  timeControl: TimeControl;
+  movesPlayed: number;
+  assisted: boolean;
+  endedAt: Date;
+}
+
+/** A page of a profile's public games, newest first; `nextCursor` null on the last page. */
+export interface PublicGamesPage {
+  games: PublicGameSummary[];
+  nextCursor: string | null;
+}
+
 /** An account's results over its saved games. */
 export interface PlayerStats {
   played: number;

@@ -14,6 +14,7 @@ import { gamesRoutes } from './games.routes.js';
 import { healthRoutes } from './health.routes.js';
 import { insightsRoutes } from './insights.routes.js';
 import { meRoutes } from './me.routes.js';
+import { playersRoutes, publicGamesRoutes } from './players.routes.js';
 
 export const router: Router = Router();
 
@@ -22,5 +23,7 @@ router.use('/app', appRoutes); // the mobile apps: which versions are served
 router.use('/games', gamesRoutes);
 router.use('/bots', botsRoutes); // games against the computer: what can be played (#62)
 router.use('/me', meRoutes);
+router.use('/players', playersRoutes); // profiles: the record and public games (#202)
+router.use('/public-games', publicGamesRoutes); // a public game's replay (#202)
 router.use('/insights', insightsRoutes); // how QuickChess is doing (logged-in players)
 router.use('/admin', adminRoutes); // the admin dashboard

@@ -103,6 +103,7 @@ export function saveFinishedGame(game: Game): void {
     hintsUsed: game.hintsUsed,
     hintPlies: [...game.hintPlies],
     assisted: isAssisted(game),
+    visibility: game.visibility, // chosen at creation, never changed (#201, #202)
     createdAt: game.createdAt,
     startedAt,
     endedAt,
@@ -224,7 +225,7 @@ const getColorIn = (row: GameRow, userId: string): Color =>
   row.whiteUserId === userId ? 'white' : 'black';
 
 /** A saved bot game's bot, as browsers see it; null for a game between two people. */
-function getBotViewOf(row: GameRow): BotView | null {
+export function getBotViewOf(row: GameRow): BotView | null {
   if (row.botColor === null) return null;
   return {
     color: row.botColor,
@@ -235,7 +236,10 @@ function getBotViewOf(row: GameRow): BotView | null {
   };
 }
 
-function getOutcomeFor(row: Pick<GameRow, 'winner' | 'endReason'>, yourColor: Color): Outcome {
+export function getOutcomeFor(
+  row: Pick<GameRow, 'winner' | 'endReason'>,
+  yourColor: Color,
+): Outcome {
   if (row.endReason === 'aborted') return 'aborted';
   if (row.winner === null) return 'draw';
   return row.winner === yourColor ? 'win' : 'loss';

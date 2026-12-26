@@ -10,10 +10,11 @@
  * support/test-auth.ts. clearUsers is re-exported from there for the tests that import it here.
  */
 import type { GameRow, NewGameRow, NewMoveRow } from '../../src/db/schema/index.js';
-import type {
-  GamesRepository,
-  OpponentFilter,
-  ResultFilter,
+import {
+  newestFirst,
+  type GamesRepository,
+  type OpponentFilter,
+  type ResultFilter,
 } from '../../src/repositories/games.repository.js';
 import {
   BUCKET_SECONDS,
@@ -49,6 +50,7 @@ function toRow(game: NewGameRow): GameRow {
     hintsUsed: game.hintsUsed ?? 0,
     hintPlies: game.hintPlies ?? [],
     assisted: game.assisted ?? false,
+    visibility: game.visibility ?? 'private',
   };
 }
 
@@ -102,6 +104,23 @@ export const memoryGamesRepository: GamesRepository = {
     const wins = mine.filter((g) => outcomeIn(g, userId) === 'win').length;
     const draws = mine.filter((g) => g.winner === null).length;
     return { played: mine.length, wins, losses: mine.length - wins - draws, draws };
+  },
+
+  async findSavedGame(gameId) {
+    const found = saved.find(({ game }) => game.id === gameId);
+    if (!found) return undefined;
+    return {
+      game: toRow(found.game),
+      moves: found.moves.map((m) => ({ ...m, promotion: m.promotion ?? null })),
+    };
+  },
+
+  async listPublicGamesOf(userId, { limit, after }) {
+    return rowsOf(userId)
+      .filter((g) => g.visibility === 'public')
+      .filter((g) => !after || newestFirst(g, after) > 0) // strictly after the keyset
+      .sort(newestFirst)
+      .slice(0, limit);
   },
 };
 

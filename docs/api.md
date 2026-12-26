@@ -4,29 +4,32 @@
 
 The REST endpoints, how sessions work, and the shape of a game. Live play uses the [WebSocket protocol](websocket.md); errors are described in [Errors and logs](errors-and-logs.md).
 
-| Method + URL                                        | Session cookie     | Success                                                          |
-| --------------------------------------------------- | ------------------ | ---------------------------------------------------------------- |
-| `GET /health`                                       | —                  | `200 { status: "ok", uptimeSeconds }`                            |
-| `GET /health/ready`                                 | —                  | `200 { status: "ready", engine, engineVersion }`, `503` no DB    |
-| `GET /app/version`                                  | —                  | `200 { android: { minVersion, latestUrl } }`                     |
-| `POST /api/auth/sign-up/email`                      | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))             |
-| `POST /api/auth/sign-in/username`, `/sign-in/email` | — (sets it)        | `200 { redirect: false, user }`                                  |
-| `POST /api/auth/sign-out`                           | — (removes it)     | `200 { success: true }`                                          |
-| `GET /me`                                           | a user             | `200 { user }`                                                   |
-| `POST /games`                                       | a user             | `201 { ...game, role, yourColor }`                               |
-| `GET /bots`                                         | —                  | `200` the bot catalogue ([below](#games-against-the-computer))   |
-| `POST /games/bot`                                   | a user             | `201 { ...game, role, yourColor }`, already active               |
-| `GET /me/game`                                      | a user             | `200 summary` or `200 null` (one game at most, #175)             |
-| `GET /me/stats?opponent=`                           | a user             | `200 { played, wins, losses, draws }`                            |
-| `GET /me/past-games`                                | a user             | `200 { games, page, pageSize, total, totalPages }`               |
-| `GET /me/past-games/:id`                            | a user             | `200 saved game with its moves`                                  |
-| `GET /games/:id`                                    | a user             | `200` by role ([below](#public-and-private-games)); `403`, `404` |
-| `POST /games/:id/join`                              | a user             | `200 { ...game, role, yourColor }`                               |
-| `DELETE /games/:id`                                 | the game's creator | `204` — cancel before anyone joined                              |
+| Method + URL                                         | Session cookie     | Success                                                                                                                  |
+| ---------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /health`                                        | —                  | `200 { status: "ok", uptimeSeconds }`                                                                                    |
+| `GET /health/ready`                                  | —                  | `200 { status: "ready", engine, engineVersion }`, `503` no DB                                                            |
+| `GET /app/version`                                   | —                  | `200 { android: { minVersion, latestUrl } }`                                                                             |
+| `POST /api/auth/sign-up/email`                       | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))                                                                     |
+| `POST /api/auth/sign-in/username`, `/sign-in/email`  | — (sets it)        | `200 { redirect: false, user }`                                                                                          |
+| `POST /api/auth/sign-out`                            | — (removes it)     | `200 { success: true }`                                                                                                  |
+| `GET /me`                                            | a user             | `200 { user }`                                                                                                           |
+| `POST /games`                                        | a user             | `201 { ...game, role, yourColor }`                                                                                       |
+| `GET /bots`                                          | —                  | `200` the bot catalogue ([below](#games-against-the-computer))                                                           |
+| `POST /games/bot`                                    | a user             | `201 { ...game, role, yourColor }`, already active                                                                       |
+| `GET /me/game`                                       | a user             | `200 summary` or `200 null` (one game at most, #175)                                                                     |
+| `GET /me/stats?opponent=`                            | a user             | `200 { played, wins, losses, draws }`                                                                                    |
+| `GET /me/past-games`                                 | a user             | `200 { games, page, pageSize, total, totalPages }`                                                                       |
+| `GET /me/past-games/:id`                             | a user             | `200 saved game with its moves`                                                                                          |
+| `GET /public-games/:id`                              | a user             | `200` a public game's replay, or any game you played (`youPlayed`) ([below](#public-replays-and-player-profiles)); `404` |
+| `GET /players/:username`                             | a user             | `200 { username, joinedAt, stats: { human, bot } }`; `404 PLAYER_NOT_FOUND`                                              |
+| `GET /players/:username/public-games?cursor=&limit=` | a user             | `200 { games, nextCursor }`, newest first; `404 PLAYER_NOT_FOUND`                                                        |
+| `GET /games/:id`                                     | a user             | `200` by role ([below](#public-and-private-games)); `403`, `404`                                                         |
+| `POST /games/:id/join`                               | a user             | `200 { ...game, role, yourColor }`                                                                                       |
+| `DELETE /games/:id`                                  | the game's creator | `204` — cancel before anyone joined                                                                                      |
 
 - **Public routes** are only those with `—` above, plus `/api/auth/*`. Every other route answers
-  `401` without a session (GitHub issue #188): `requirePlayer` guards the whole `/games`, `/me`
-  and `/insights` routers, `requireAdmin` the whole `/admin` router, and a test sends every
+  `401` without a session (GitHub issue #188): `requirePlayer` guards the whole `/games`, `/me`,
+  `/insights`, `/players` and `/public-games` routers, `requireAdmin` the whole `/admin` router, and a test sends every
   registered route a request without a session, so a route added without a guard fails CI.
 - **`/games/:id`** answers by who is asking (GitHub issues #188, #201): see
   [Public and private games](#public-and-private-games). Cancelling (`DELETE`) is for the
@@ -225,6 +228,39 @@ own (`/me/past-games`); watching gives no engine help.
 - **A waiting game is removed** when its creator has had no connection to it for 1 minute (tab
   closed, page left; counted from creation until their page connects). Its link then gives
   `404 GAME_NOT_FOUND`. A cleanup every 4 hours also removes any game still waiting after 4 hours.
+
+## Public replays and player profiles
+
+GitHub issue #202 (epic #203). A game's visibility is chosen at creation (#201), saved with the
+finished game (`games.visibility`) and never changed: no route changes it. Games saved before
+#202 are private. Every route here needs a session and shares one limit of **60 requests a
+minute per player** (`429 RATE_LIMITED` with `Retry-After`), against scraping.
+
+- **`GET /public-games/:id`** → `200`:
+  `{ gameId, visibility, white, black, result, timeControl, finalClock, finalFen, movesPlayed,
+moves, bot, assisted, takebacks, hintsUsed, youPlayed, startedAt, endedAt }`. `moves` as in
+  past games (SAN, squares, clock); the positions are worked out by the app as for Past games.
+  `white` / `black` are `{ name, profile }`: the name played under, and the username to link to,
+  or `null` for the computer, a banned account or an account that no longer exists.
+  - A **public** game: for anyone signed in. A game **you played**, public or private: the same,
+    with `youPlayed: true`, so the app opens your own Past games page (which has analysis).
+  - `404 GAME_NOT_FOUND`: no such saved game, or someone else's private game (a saved private
+    game reveals nothing; a _live_ one is `403`, #201). A game that ended a moment ago may be
+    `404` until its save is written: try once more. `400` for a malformed id.
+  - **No analysis** and no PGN for anyone else: that stays in `/me/past-games/:id` for players.
+- **`GET /players/:username`** → `200 { username, joinedAt, stats: { human, bot } }`. Each of
+  `human` and `bot` is `{ played, wins, losses, draws }`, counted as `GET /me/stats` counts them
+  (aborted and assisted games left out), private games included as counts only. Any case finds
+  the player. `404 PLAYER_NOT_FOUND`: no such account, or banned (until the ban ends), so abusers
+  aren't showcased. `400` for a malformed username.
+- **`GET /players/:username/public-games?cursor=&limit=`** → `200 { games, nextCursor }`: the
+  player's public games, newest first (by end time, then id). Each:
+  `{ gameId, color, opponent: { name, profile }, bot, result, outcome, timeControl, movesPlayed,
+assisted, endedAt }` from that player's side. `limit` 1–50 (20). `nextCursor` is opaque: pass
+  it back as `cursor` for the next page; `null` on the last. Keyset paging, never an offset.
+  `404 PLAYER_NOT_FOUND` as above; `400 VALIDATION_ERROR` for a bad `limit` or `cursor`. Both
+  players' profiles list the same game. Only private games: `{ games: [], nextCursor: null }`.
+- **Never returned:** user ids, emails, session data, or a private game's id to a non-player.
 
 ## Games against the computer
 
