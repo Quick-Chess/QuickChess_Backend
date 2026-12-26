@@ -371,17 +371,13 @@ describe('POST /games/bot', () => {
     expect(warmed).toBe(1);
   });
 
-  it('429 RATE_LIMITED after 30 bot games started in an hour', async () => {
+  it('no limit on how many bot games are started: 31 in a row, one at a time (#195)', async () => {
     const player = await createTestPlayer();
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 31; i++) {
       const res = await startBotGame(player, { level: 1, color: 'white' });
       expect(res.status).toBe(201);
       resign(res.body.gameId as string, player.playerId);
     }
-    const res = await startBotGame(player, { level: 1, color: 'white' });
-    expect(res.status).toBe(429);
-    expect(res.body.error.code).toBe('RATE_LIMITED');
-    expect(Number(res.headers['retry-after'])).toBeGreaterThan(3000);
   });
 });
 

@@ -245,7 +245,6 @@ way.
 | 400    | `VALIDATION_ERROR` | an unknown `characterId`, a level outside 1–8, an Elo or think time out of range, more than one of character / level / Elo or none, `thinkMs` without an Elo, a bad colour or time control |
 | 401    | `UNAUTHORIZED`     | no session                                                                                                                                                                                 |
 | 409    | `BOT_GAME_LIMIT`   | you already have an active bot game: `details.gameId` is it ("Continue")                                                                                                                   |
-| 429    | `RATE_LIMITED`     | more than 30 bot games started in an hour (`Retry-After`)                                                                                                                                  |
 | 503    | `BOT_UNAVAILABLE`  | bot games are switched off, or the engine can't run                                                                                                                                        |
 | 503    | `BOT_BUSY`         | `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games are being played; `Retry-After: 30`                                                                                                    |
 
