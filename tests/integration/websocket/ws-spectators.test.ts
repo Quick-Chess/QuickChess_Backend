@@ -12,7 +12,8 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
-import { clearGames } from '../../../src/services/games.service.js';
+import { resolveBotStrength } from '../../../src/engine/index.js';
+import { clearGames, createBotGame } from '../../../src/services/games.service.js';
 import { clearSpectatorCounts, getSpectatorCount } from '../../../src/services/spectator-counts.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
@@ -408,5 +409,98 @@ describe('the count is paced (spectatorCountIntervalMs)', () => {
       paced.wsServer.close();
       paced.server.close();
     }
+  });
+});
+
+describe('one game per player (#175): no watching while you have a game', () => {
+  it('someone with a waiting game → closed with 4431 "You are playing another game"; not counted', async () => {
+    const { gameId } = await playedGame();
+    const carol = await createTestPlayer();
+    await createGame(carol, {});
+
+    const client = await connect(gameId, carol);
+
+    expect(await client.closed).toEqual({
+      code: CLOSE_CODES.PLAYING_ANOTHER_GAME,
+      reason: 'You are playing another game',
+    });
+    expect(client.received.some(isState)).toBe(false);
+    expect(getSpectatorCount(gameId)).toBe(0);
+  });
+
+  it('someone playing a game → 4431 at a waiting public game too', async () => {
+    const { alice } = await playedGame();
+    const waiting = await createGame(await createTestPlayer(), { visibility: 'public' });
+
+    const client = await connect(waiting, alice);
+
+    expect((await client.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
+  });
+
+  it('a spectator who creates a game → their watching ends with 4431; the players see the count drop', async () => {
+    const { gameId, white } = await playedGame();
+    const carol = await createTestPlayer();
+    const watching = await watch(gameId, carol);
+    await white.waitFor(isCount(1));
+
+    await createGame(carol, {});
+
+    expect(await watching.closed).toEqual({
+      code: CLOSE_CODES.PLAYING_ANOTHER_GAME,
+      reason: 'You are playing another game',
+    });
+    await white.waitFor(isCount(0));
+    expect(getSpectatorCount(gameId)).toBe(0);
+  });
+
+  it('a spectator who joins another game → their watching ends with 4431', async () => {
+    const { gameId } = await playedGame();
+    const carol = await createTestPlayer();
+    const watching = await watch(gameId, carol);
+    const other = await createGame(await createTestPlayer(), {});
+
+    await join(carol, other).expect(200);
+
+    expect((await watching.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
+  });
+
+  it('a spectator who starts a game against the computer → their watching ends with 4431', async () => {
+    const { gameId } = await playedGame();
+    const carol = await createTestPlayer();
+    const watching = await watch(gameId, carol);
+
+    // Through the service, as in ws-bot.test.ts: the test server has no engine for POST /games/bot.
+    const strength = resolveBotStrength(
+      { level: 1 },
+      { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+    );
+    createBotGame({ playerId: carol.playerId, name: carol.name }, 'white', strength, null);
+
+    expect((await watching.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
+  });
+
+  it('a spectator who takes the empty seat of the game they watch keeps that connection', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, { visibility: 'public' });
+    const carol = await createTestPlayer();
+    const watching = await watch(gameId, carol);
+
+    await join(carol, gameId).expect(200);
+
+    const state = await watching.waitFor(stateWith((game) => game.status === 'active'));
+    expect(state).toMatchObject({ role: 'player' });
+    expect(watching.isClosed()).toBe(false);
+  });
+
+  it('someone whose game is over may watch again', async () => {
+    const { gameId } = await playedGame();
+    const carol = await createTestPlayer();
+    const own = await createGame(carol, {});
+    await request(server).delete(`/games/${own}`).set('Cookie', carol.cookie).expect(204);
+
+    const client = await watch(gameId, carol);
+
+    expect(client.isClosed()).toBe(false);
+    expect(getSpectatorCount(gameId)).toBe(1);
   });
 });

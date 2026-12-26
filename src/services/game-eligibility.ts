@@ -43,6 +43,16 @@ export function joinGameEligibility(
   throw new ConflictError('This game already has two players', { code: 'GAME_FULL' });
 }
 
+/**
+ * Watching a game as a spectator, or opening one that isn't yours (GET /games/:id, the
+ * WebSocket): only for someone who has no game of their own (one game per player, #175). The
+ * caller has already found that they are not a player in this game.
+ *   409 GAME_IN_PROGRESS  the user has a game; details: { gameId, status }
+ */
+export function watchGameEligibility(currentGame: Game | undefined): void {
+  if (currentGame) throw gameInProgress(currentGame);
+}
+
 /** 409 GAME_IN_PROGRESS pointing at the player's game, so the app can lead them to it. */
 function gameInProgress(currentGame: Game): ConflictError {
   return new ConflictError('You already have a game: finish or cancel it first', {

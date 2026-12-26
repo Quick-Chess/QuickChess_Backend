@@ -2797,7 +2797,7 @@ Decided by the maintainer on 26 Dec 2026 (the decisions in full are in #203).
 - **Signed-in users only**: every route still needs a session; the route inventory test is
   unchanged. Admins have no special access.
 - **Not here: one game per player for spectators** (#175, merged first as Step 101): a
-  player who has a game watching another. A follow-up PR, the maintainer's call.
+  player who has a game watching another. A follow-up PR, the maintainer's call: Step 102.
 - **E2E order:** Quick-Chess/QuickChess_E2E#59 made the stranger tests accept the old and the new
   answers first; the spectator tests (#57) keep only the new ones.
 - **Tests:** `ws-spectators.test.ts` (private `4403`, the spectator's state and count, actions
@@ -2875,3 +2875,30 @@ app couldn't take the player to "their" game (frontend #163).
   (`/me/game`: the game, `null`, 401, `/me/games` → 404), `bots.test.ts` (`GAME_IN_PROGRESS` for
   a bot game and for a game against a person, `TOO_MANY_LIVE_GAMES` without `Retry-After` on a
   full server, `/me/game` with its bot).
+
+## Step 102 — One game per player: no watching another game while you have one (GitHub issue #207)
+
+- **The rule:** someone with a game of their own (waiting or being played, against a person or
+  the computer) may not watch another. Step 100 left it out; #175's review made it a follow-up.
+- **`watchGameEligibility(currentGame)`** in `services/game-eligibility.ts`, a pure rule beside
+  the create and join rules: `409 GAME_IN_PROGRESS` with `details: { gameId, status }` of
+  their game. `readGameAccess` (`GET /games/:id`) and `verifyConnectAllowed` (the WebSocket)
+  call it after "a player in this game" and before the private check, the same order as a
+  join: they hear where their game is first.
+- **WebSocket `4431` ("You are playing another game"):** a new code, so the app can lead to the
+  player's game instead of showing "private" or "full". Don't reconnect.
+- **Watching, then taking a seat elsewhere:** a new `seat-taken` event (`game-events.ts`),
+  emitted when a game is created (against a person or the computer, `addWaitingGame`) and when
+  a seat is taken by a join. The WebSocket layer closes that player's spectator connections to
+  other games with `4431`; leaving the room drops the count. Their connections to the game
+  they sat down in stay: a spectator who took its empty seat plays on that connection (Step
+  100). _Not taken:_ emitting `game-updated` on creation (the bot loop, hints and monitoring
+  listen to it).
+- **Free again** once their game is over or cancelled: the rule reads the current game, as
+  creating does.
+- **Tests:** unit (the rule), HTTP (`games.test.ts`: 409 at a waiting and at a played public
+  game, their own and the others' games still open, free after a cancel), WebSocket
+  (`ws-spectators.test.ts`: 4431 on connect, not counted; 4431 after create, join and a bot
+  game, the count drops; the seat in the watched game keeps the connection; free after a
+  cancel). Removing each check, or closing the watched game's connection too, fails them.
+- **Frontend:** the popup for `GAME_IN_PROGRESS` and `4431` is Quick-Chess/QuickChess_Frontend#163.

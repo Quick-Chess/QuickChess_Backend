@@ -153,13 +153,14 @@ is `private` unless its creator asks for `public` (`POST /games`, `POST /games/b
 changes. Every game view carries `visibility` and `spectators` (how many watch it now, each
 signed-in user once). `GET /games/:id`, always with a session:
 
-| Who is asking | Game                        | Answer                                                                                                                                                                                         |
-| ------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| a player      | waiting or being played     | `200 { ...game, role: "player", yourColor }`                                                                                                                                                   |
-| anyone else   | waiting (private or public) | `200` a preview: `{ role: "visitor", gameId, status, visibility, creator, creatorColor, timeControl, canJoin: true, canWatch }`; never moves or clocks. `canWatch` is `true` for a public game |
-| anyone else   | public, being played        | `200 { ...game, role: "spectator", yourColor: null }`                                                                                                                                          |
-| anyone else   | private, being played       | `403 GAME_PRIVATE` ("This game is private"). This says a game exists with that id: the maintainer's choice, over #188's 404                                                                    |
-| anyone        | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                           |
+| Who is asking                        | Game                        | Answer                                                                                                                                                                                         |
+| ------------------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a player                             | waiting or being played     | `200 { ...game, role: "player", yourColor }`                                                                                                                                                   |
+| anyone else                          | waiting (private or public) | `200` a preview: `{ role: "visitor", gameId, status, visibility, creator, creatorColor, timeControl, canJoin: true, canWatch }`; never moves or clocks. `canWatch` is `true` for a public game |
+| anyone else                          | public, being played        | `200 { ...game, role: "spectator", yourColor: null }`                                                                                                                                          |
+| anyone else with a game of their own | any                         | `409 GAME_IN_PROGRESS`, `details: { gameId, status }` of theirs (one game per player, #175, #207): checked before the rows below                                                               |
+| anyone else                          | private, being played       | `403 GAME_PRIVATE` ("This game is private"). This says a game exists with that id: the maintainer's choice, over #188's 404                                                                    |
+| anyone                               | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                           |
 
 Admins get no special access. A visitor who chose to watch connects to the game WebSocket as a
 spectator ([websocket.md](websocket.md#spectators)); they may still take the empty seat

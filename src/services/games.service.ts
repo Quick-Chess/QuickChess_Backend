@@ -56,8 +56,12 @@ import {
   TooManyRequestsError,
 } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { emitGameRemoved, emitGameUpdated } from './game-events.js';
-import { createGameEligibility, joinGameEligibility } from './game-eligibility.js';
+import { emitGameRemoved, emitGameUpdated, emitSeatTaken } from './game-events.js';
+import {
+  createGameEligibility,
+  joinGameEligibility,
+  watchGameEligibility,
+} from './game-eligibility.js';
 import { saveFinishedGame } from './game-records.service.js';
 import { getSpectatorCount } from './spectator-counts.js';
 
@@ -236,6 +240,7 @@ function addWaitingGame(
   games.set(game.gameId, game);
   scheduleGameTimer(game);
   logger.info('game created', { gameId: game.gameId, creatorColor: color, visibility });
+  emitSeatTaken({ gameId: game.gameId, playerId: creator.playerId });
   return game;
 }
 
@@ -323,6 +328,9 @@ export function getGamePreview(game: Game): GamePreview {
  *   spectator  anyone else, once a public game is being played
  * Throws:
  *   404 GAME_NOT_FOUND  no such game in memory (never existed, cancelled, or finished)
+ *   409 GAME_IN_PROGRESS  anyone but its players who has a game of their own (one game per
+ *                       player, #175), whatever the game is; details: { gameId, status } of
+ *                       theirs, so the app leads them back to it
  *   403 GAME_PRIVATE    a private game being played, to anyone but its players. This tells them
  *                       that a game exists with that id: the maintainer's choice (#201), over
  *                       #188's 404.
@@ -336,6 +344,7 @@ export function readGameAccess(gameId: string, playerId: string): GameAccess {
   const game = getGame(gameId);
   const color = getColorOf(game, playerId);
   if (color) return { role: 'player', game, color };
+  watchGameEligibility(findCurrentGameOf(playerId));
   if (game.status === 'waiting') return { role: 'visitor', game };
   if (game.visibility === 'public') return { role: 'spectator', game };
   throw privateGameError();
@@ -343,7 +352,8 @@ export function readGameAccess(gameId: string, playerId: string): GameAccess {
 
 /**
  * Who this signed-in user may be on the game's WebSocket (#201): a player, or a spectator of a
- * public game (waiting or being played). Throws 404 GAME_NOT_FOUND (no such game) or
+ * public game (waiting or being played). Throws 404 GAME_NOT_FOUND (no such game),
+ * 409 GAME_IN_PROGRESS (anyone but its players who has a game of their own, #175) or
  * 403 GAME_PRIVATE (a private game, to anyone but its players).
  */
 export function verifyConnectAllowed(
@@ -352,6 +362,7 @@ export function verifyConnectAllowed(
 ): { game: Game; role: 'player' | 'spectator' } {
   const game = getGame(gameId);
   if (getColorOf(game, playerId)) return { game, role: 'player' };
+  watchGameEligibility(findCurrentGameOf(playerId));
   if (game.visibility === 'public') return { game, role: 'spectator' };
   throw privateGameError();
 }
@@ -402,6 +413,7 @@ export function joinGame(gameId: string, player: Player): Game {
   game[eligibility.color] = { ...player };
   startGame(game, Date.now());
   logger.info('game joined', { gameId });
+  emitSeatTaken({ gameId, playerId: player.playerId });
 
   // Tells the WebSocket layer, so the creator's browser learns "your opponent is here".
   emitGameUpdated(game);

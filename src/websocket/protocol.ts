@@ -153,4 +153,11 @@ export const CLOSE_CODES = {
    * reconnect automatically; try again later.
    */
   SPECTATORS_FULL: 4430,
+  /**
+   * One game per player (GitHub issue #175): this user has a game of their own, waiting or being
+   * played, so they may not watch another. Sent when they connect to someone else's game, and to
+   * their spectator connections when they create or join a game. Don't reconnect: the app leads
+   * them to their game (GET /me/game).
+   */
+  PLAYING_ANOTHER_GAME: 4431,
 } as const;
