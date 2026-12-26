@@ -38,8 +38,8 @@ import {
 import {
   clearGames,
   createBotGame,
+  getCurrentGameOf,
   getGameView,
-  listCurrentGamesOf,
   makeMove,
   resign,
   syncPresence,
@@ -416,7 +416,7 @@ describe('the bot seat', () => {
     expect(sent).not.toContain('Stockfish 17');
     expect(sent).not.toContain('thinkMs');
 
-    expect(listCurrentGamesOf(player.playerId)[0]).toMatchObject({
+    expect(getCurrentGameOf(player.playerId)).toMatchObject({
       opponent: { name: 'Stockfish · 1800' },
       bot: view.bot,
       takebacks: 0,

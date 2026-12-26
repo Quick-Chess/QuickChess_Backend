@@ -16,7 +16,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `POST /games`                                       | a user             | `201 { ...game, role, yourColor }`                               |
 | `GET /bots`                                         | —                  | `200` the bot catalogue ([below](#games-against-the-computer))   |
 | `POST /games/bot`                                   | a user             | `201 { ...game, role, yourColor }`, already active               |
-| `GET /me/games`                                     | a user             | `200 [summary, …]` newest first, max 10                          |
+| `GET /me/game`                                      | a user             | `200 summary` or `200 null` (one game at most, #175)             |
 | `GET /me/stats?opponent=`                           | a user             | `200 { played, wins, losses, draws }`                            |
 | `GET /me/past-games`                                | a user             | `200 { games, page, pageSize, total, totalPages }`               |
 | `GET /me/past-games/:id`                            | a user             | `200 saved game with its moves`                                  |
@@ -31,12 +31,25 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 - **`/games/:id`** answers by who is asking (GitHub issues #188, #201): see
   [Public and private games](#public-and-private-games). Cancelling (`DELETE`) is for the
   creator only (anyone else: `404`). Joining is open to anyone signed in with the link while the
-  game waits; a game already being played answers `409 GAME_FULL`.
+  game waits and who has no other game; a game already being played answers `409 GAME_FULL`.
+- **One game per player** (GitHub issue #175): a game waiting for an opponent, or one being
+  played, against a person or the computer. Creating (`POST /games`, `POST /games/bot`) or
+  joining while you have one answers `409 GAME_IN_PROGRESS` with
+  `details: { gameId, status: 'waiting' | 'active' }`: your game, so the app can lead you to it.
+  Your game is never cancelled for you: cancel or finish it first. Opening your own game's link
+  again (joining a game you are in) still works. The rules are two pure functions in
+  `services/game-eligibility.ts`. **Creating** (a game or a bot game): another game →
+  `GAME_IN_PROGRESS`; then a full server → `503 TOO_MANY_LIVE_GAMES` (bot games then
+  `503 BOT_BUSY` at `MAX_BOT_GAMES`). **Joining**, in this order: already in this game → the game
+  unchanged; another game → `GAME_IN_PROGRESS`; both seats taken → `GAME_FULL`; otherwise the empty
+  seat.
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
   or one that is no good.
-- **`/me/games`** lists your games in server memory that are waiting for an opponent or in
-  progress. Finished games are in `/me/past-games`.
+- **`/me/game`** is your game in server memory that is waiting for an opponent or in progress
+  (one at most, #175), or `null`. Its fields: `gameId`, `status`, `yourColor`, `opponent`
+  (`null` while nobody has joined), `movesPlayed`, `bot`, `takebacks`, `createdAt`. Finished games
+  are in `/me/past-games`.
 - **`/me/past-games?result=all|win|loss|draw&opponent=all|human|bot&page=1`** lists the account's
   saved games, 20 per page, newest first (by end time). Every parameter is optional (`all`, `all`,
   1). `opponent=human` is games against people, `bot` against the computer (#62). Aborted and
@@ -159,8 +172,9 @@ own (`/me/past-games`); watching gives no engine help.
   (GitHub issue #201): see [Public and private games](#public-and-private-games).
 - **Live game limit:** the server holds at most `MAX_LIVE_GAMES` games at once (from `.env`):
   waiting and being played (a finished game leaves memory at once, #177). At the limit,
-  `POST /games` answers `503 TOO_MANY_LIVE_GAMES` ("Too many live games are being played. Wait
-  for some time to start a new game."). Joining a waiting game still works. A slot is free again
+  `POST /games` and `POST /games/bot` answer `503 TOO_MANY_LIVE_GAMES` ("Too many live games are
+  being played. Wait for some time to start a new game."; before #175 a bot game said `BOT_BUSY`
+  here). Joining a waiting game still works. A slot is free again
   once a game leaves memory.
 - A **game** looks like this:
   ```json
@@ -201,7 +215,7 @@ own (`/me/past-games`); watching gives no engine help.
   game between two people `bot` is `null`. `takebacks` counts takebacks (#94, over the
   WebSocket) and hints are counted in `hintsUsed`, with `hintsLeft` the hints still allowed (#142;
   `null` in a game between people). `assisted` is `true` once there was a takeback or a hint
-  (such a game isn't counted in the stats). No engine output (evaluations, lines) is ever sent. `/me/games`, `/me/past-games` and
+  (such a game isn't counted in the stats). No engine output (evaluations, lines) is ever sent. `/me/game`, `/me/past-games` and
   `/me/past-games/:id` carry `bot` and `takebacks` too.
 - **Game ids** are 8 characters without look-alikes (no `0 O o 1 I l`), e.g. `FASBwuRQ`. Share
   the id (or a link containing it) with the opponent.
@@ -258,15 +272,16 @@ answers `201` with the same game shape as `POST /games`, already `active`, with 
 connect to `/ws/games/<gameId>` as for any game; if the bot is White, its first move is on the
 way.
 
-| Status | Code               | When                                                                                                                                                                                       |
-| ------ | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | `VALIDATION_ERROR` | an unknown `characterId`, a level outside 1–8, an Elo or think time out of range, more than one of character / level / Elo or none, `thinkMs` without an Elo, a bad colour or time control |
-| 401    | `UNAUTHORIZED`     | no session                                                                                                                                                                                 |
-| 409    | `BOT_GAME_LIMIT`   | you already have an active bot game: `details.gameId` is it ("Continue")                                                                                                                   |
-| 503    | `BOT_UNAVAILABLE`  | bot games are switched off, or the engine can't run                                                                                                                                        |
-| 503    | `BOT_BUSY`         | `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games are being played; `Retry-After: 30`                                                                                                    |
+| Status | Code                  | When                                                                                                                                                                                       |
+| ------ | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400    | `VALIDATION_ERROR`    | an unknown `characterId`, a level outside 1–8, an Elo or think time out of range, more than one of character / level / Elo or none, `thinkMs` without an Elo, a bad colour or time control |
+| 401    | `UNAUTHORIZED`        | no session                                                                                                                                                                                 |
+| 409    | `GAME_IN_PROGRESS`    | you already have a game, against a person or the computer (#175): `details: { gameId, status }` is it ("Continue")                                                                         |
+| 503    | `BOT_UNAVAILABLE`     | bot games are switched off, or the engine can't run                                                                                                                                        |
+| 503    | `TOO_MANY_LIVE_GAMES` | the server holds `MAX_LIVE_GAMES` games, as for `POST /games` (checked with the rules for every create and join, #175)                                                                     |
+| 503    | `BOT_BUSY`            | `MAX_BOT_GAMES` bot games are being played; `Retry-After: 30`                                                                                                                              |
 
-`/me/games` lists your active bot game with `bot` set, so the app can offer "Continue".
+`/me/game` is your bot game with `bot` set, so the app can offer "Continue".
 
 ## The Android app
 
