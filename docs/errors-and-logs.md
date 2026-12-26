@@ -57,15 +57,15 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 404    | `USER_NOT_FOUND`       | Admin API: no account with this username (#133)                                                                                                             |
 | 409    | `GAME_FULL`            | Joining a game that already has two players                                                                                                                 |
 | 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                                                                                                |
-| 409    | `BOT_GAME_LIMIT`       | `POST /games/bot` while you have an active bot game; `details: { gameId }` (#62)                                                                            |
+| 409    | `GAME_IN_PROGRESS`     | Creating, joining or starting a bot game while you have a game, waiting or being played (one per player, #175); `details: { gameId, status }`               |
 | 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`                                                                                |
 | 429    | `RATE_LIMITED`         | Too many requests on a limited route: Insights (30/min per player, #189); `Retry-After`                                                                     |
 | 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                                                                                                            |
 | 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                                                                                                           |
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                                                                                              |
-| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game while the server holds `MAX_LIVE_GAMES` games                                                                                               |
+| 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game (`POST /games` or `POST /games/bot`, #175) while the server holds `MAX_LIVE_GAMES` games                                                    |
 | 503    | `BOT_UNAVAILABLE`      | `POST /games/bot` while bot games are off (`BOT_GAMES_ENABLED`) or the engine can't run (#62)                                                               |
-| 503    | `BOT_BUSY`             | `POST /games/bot` at `MAX_BOT_GAMES` bot games or `MAX_LIVE_GAMES` games; `Retry-After: 30` (#62)                                                           |
+| 503    | `BOT_BUSY`             | `POST /games/bot` at `MAX_BOT_GAMES` bot games; `Retry-After: 30` (#62)                                                                                     |
 
 **better-auth (`/api/auth/*`, GitHub issue #130)** answers with its own, flatter shape,
 `{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`); the frontend reads them

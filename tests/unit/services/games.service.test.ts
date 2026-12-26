@@ -8,9 +8,9 @@ import {
   clearGames,
   createGame,
   declineDraw,
+  getCurrentGameOf,
   getGame,
   joinGame,
-  listCurrentGamesOf,
   makeMove,
   offerDraw,
   removeStaleWaitingGames,
@@ -446,8 +446,9 @@ describe('resign', () => {
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
 
-    const waiting = createGame(alice, 'white');
-    expect(() => resign(waiting.gameId, alice.playerId)).toThrow(
+    const carol = newPlayer(); // one game per player (#175): a waiting game of someone else's
+    const waiting = createGame(carol, 'white');
+    expect(() => resign(waiting.gameId, carol.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_ACTIVE' }),
     );
 
@@ -716,7 +717,7 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
     const g = activeGame();
     resign(g.gameId, g.alice.playerId);
 
-    expect(listCurrentGamesOf(g.alice.playerId)).toEqual([]);
+    expect(getCurrentGameOf(g.alice.playerId)).toBeNull();
     expect(() => joinGame(g.gameId, g.bob)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
@@ -847,7 +848,7 @@ describe('disconnects (syncPresence, 1 minute to come back)', () => {
   });
 });
 
-describe('listCurrentGamesOf', () => {
+describe('getCurrentGameOf (GET /me/game, one game at most, #175)', () => {
   beforeEach(() => {
     jest.useFakeTimers();
   });
@@ -855,36 +856,40 @@ describe('listCurrentGamesOf', () => {
     jest.useRealTimers();
   });
 
-  it("the player's games, newest first, with their color and opponent", () => {
+  it('a waiting game: your color, nobody yet', () => {
     const alice = newPlayer();
-    const bob = newPlayer();
-    const first = createGame(alice, 'white');
-    joinGame(first.gameId, bob);
-    jest.advanceTimersByTime(1);
-    const second = createGame(bob, 'white');
-    jest.advanceTimersByTime(1);
+    const { gameId, createdAt } = createGame(alice, 'black');
     createGame(newPlayer(), 'white'); // someone else's
 
-    const mine = listCurrentGamesOf(bob.playerId);
-
-    expect(mine.map((g) => g.gameId)).toEqual([second.gameId, first.gameId]);
-    expect(mine[1]).toMatchObject({
-      status: 'active',
+    expect(getCurrentGameOf(alice.playerId)).toEqual({
+      gameId,
+      status: 'waiting',
       yourColor: 'black',
+      opponent: null,
       movesPlayed: 0,
+      bot: null,
+      takebacks: 0,
+      createdAt,
     });
-    expect(mine[1]!.opponent).toEqual({ name: alice.name }); // no id
-    expect(mine[0]).toMatchObject({ status: 'waiting', yourColor: 'white', opponent: null });
   });
 
-  it('at most `limit` games', () => {
-    const alice = newPlayer();
-    for (let i = 0; i < 4; i++) {
-      createGame(alice, 'white');
-      jest.advanceTimersByTime(1);
-    }
+  it('a game being played, for each player: their color and the opponent (a name, no id)', () => {
+    const { gameId, alice, bob } = activeGame();
+    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
 
-    expect(listCurrentGamesOf(alice.playerId, 3)).toHaveLength(3);
+    expect(getCurrentGameOf(alice.playerId)).toMatchObject({
+      gameId,
+      status: 'active',
+      yourColor: 'white',
+      opponent: { name: bob.name },
+      movesPlayed: 1,
+    });
+    expect(getCurrentGameOf(bob.playerId)?.opponent).toEqual({ name: alice.name });
+  });
+
+  it('no game → null', () => {
+    createGame(newPlayer(), 'white');
+    expect(getCurrentGameOf(newPlayer().playerId)).toBeNull();
   });
 
   it('a game whose deadline passed is finished first, so it is left out', () => {
@@ -892,7 +897,7 @@ describe('listCurrentGamesOf', () => {
     const game = getGame(gameId);
     jest.setSystemTime(Date.now() + 60_500); // White missed the opening move; no timer ran
 
-    expect(listCurrentGamesOf(alice.playerId)).toEqual([]);
+    expect(getCurrentGameOf(alice.playerId)).toBeNull();
     expect(game.result).toEqual({ winner: 'black', reason: 'no_first_move' });
   });
 });
@@ -964,7 +969,7 @@ describe('a waiting game whose creator is away (1 minute, then removed)', () => 
     const { gameId } = createGame(alice, 'white');
     jest.setSystemTime(Date.now() + CREATOR_AWAY_TIMEOUT_MS); // no timer has run
 
-    expect(listCurrentGamesOf(alice.playerId)).toEqual([]);
+    expect(getCurrentGameOf(alice.playerId)).toBeNull();
     expect(() => getGame(gameId)).toThrow(notFound);
   });
 
@@ -989,7 +994,7 @@ describe('cancelWaitingGame', () => {
     expect(() => joinGame(gameId, newPlayer())).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
-    expect(listCurrentGamesOf(alice.playerId)).toEqual([]);
+    expect(getCurrentGameOf(alice.playerId)).toBeNull();
   });
 
   it('someone already joined → 409 GAME_NOT_WAITING, the game goes on', () => {
@@ -1018,10 +1023,9 @@ describe('cancelWaitingGame', () => {
 
 describe('removeStaleWaitingGames', () => {
   it('removes games nobody joined in time, keeps the rest', () => {
-    const alice = newPlayer();
-    const bob = newPlayer();
+    const [alice, bob, carol] = [newPlayer(), newPlayer(), newPlayer()];
     const waiting = createGame(alice, 'white');
-    const active = createGame(alice, 'white');
+    const active = createGame(carol, 'white'); // one game per player (#175)
     joinGame(active.gameId, bob);
 
     const later = Date.now() + WAITING_GAME_TTL_MS + 1;

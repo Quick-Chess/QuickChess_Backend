@@ -3,7 +3,7 @@
  *
  *   /api/auth/*          better-auth's routes, the only way to sign up, in and out (the old /auth/*
  *                        wrappers were removed in #161); no session token or ids in their answers
- *   GET /me, /me/games   a route behind requirePlayer
+ *   GET /me, /me/game    a route behind requirePlayer
  *
  * better-auth runs on its in-memory adapter (tests/support/test-auth.ts). bcrypt is slow on
  * purpose (~0.2 s per hash), so these tests sign up as few users as possible; createTestPlayer
@@ -368,47 +368,54 @@ describe('GET /me (requirePlayer)', () => {
   });
 });
 
-describe('GET /me/games', () => {
-  it("lists the player's games, newest first, with their color and opponent", async () => {
+describe('GET /me/game (one game at most, #175)', () => {
+  it('your game, waiting then being played, with your colour and the opponent (a name only)', async () => {
     const [alice, bob] = [await createTestPlayer('alice'), await createTestPlayer('bob')];
-    const first = await request(app)
+    const created = await request(app)
       .post('/games')
       .set('Cookie', alice.cookie)
       .send({ color: 'black' });
-    await request(app).post(`/games/${first.body.gameId}/join`).set('Cookie', bob.cookie);
-    await new Promise((r) => setTimeout(r, 5)); // a later createdAt
-    const second = await request(app).post('/games').set('Cookie', bob.cookie);
 
-    const aliceGames = await request(app).get('/me/games').set('Cookie', alice.cookie);
-    const bobGames = await request(app).get('/me/games').set('Cookie', bob.cookie);
+    const waiting = await request(app).get('/me/game').set('Cookie', alice.cookie);
+    expect(waiting.status).toBe(200);
+    expect(waiting.body).toEqual({
+      gameId: created.body.gameId,
+      status: 'waiting',
+      yourColor: 'black',
+      opponent: null,
+      movesPlayed: 0,
+      bot: null,
+      takebacks: 0,
+      createdAt: expect.any(String),
+    });
 
-    expect(aliceGames.status).toBe(200);
-    expect(aliceGames.body).toEqual([
-      expect.objectContaining({
-        gameId: first.body.gameId,
-        status: 'active',
-        yourColor: 'black',
-        opponent: { name: 'bob' },
-        movesPlayed: 0,
-      }),
-    ]);
-    expect(bobGames.body.map((g: { gameId: string }) => g.gameId)).toEqual([
-      second.body.gameId,
-      first.body.gameId,
-    ]);
+    await request(app).post(`/games/${created.body.gameId}/join`).set('Cookie', bob.cookie);
+    const aliceGame = await request(app).get('/me/game').set('Cookie', alice.cookie);
+    const bobGame = await request(app).get('/me/game').set('Cookie', bob.cookie);
+    expect(aliceGame.body).toMatchObject({
+      gameId: created.body.gameId,
+      status: 'active',
+      yourColor: 'black',
+      opponent: { name: 'bob' },
+    });
+    expect(bobGame.body).toMatchObject({ yourColor: 'white', opponent: { name: 'alice' } });
   });
 
-  it('no games yet → []', async () => {
+  it('no game → 200 null', async () => {
     const player = await createTestPlayer();
 
-    const res = await request(app).get('/me/games').set('Cookie', player.cookie);
+    const res = await request(app).get('/me/game').set('Cookie', player.cookie);
 
-    expect(res.body).toEqual([]);
+    expect(res.status).toBe(200);
+    expect(res.text).toBe('null');
   });
 
-  it('requires a login (and "games" is not read as a game id)', async () => {
-    const res = await request(app).get('/me/games');
+  it('requires a login; the old list route /me/games is gone', async () => {
+    expect((await request(app).get('/me/game')).status).toBe(401);
 
-    expect(res.status).toBe(401);
+    const player = await createTestPlayer();
+    const old = await request(app).get('/me/games').set('Cookie', player.cookie);
+    expect(old.status).toBe(404);
+    expect(old.body.error.code).toBe('ROUTE_NOT_FOUND');
   });
 });
