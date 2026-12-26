@@ -271,7 +271,7 @@ is one connection per user per game, with one role.
   `request_hint`) answers `error` `NOT_A_PLAYER`; the connection stays open.
 - **Taking the seat:** while a public game waits, a spectator may take the empty seat with
   `POST /games/:id/join`. Their open connection becomes a player's at once, with no reconnect:
-  the next `game_state` has `role: "player"` and their colour, `opponent_presence` follows, and
+  `opponent_presence` comes first, then a `game_state` with `role: "player"` and their colour, and
   their actions are accepted. Two at once: one plays, the other gets `409 GAME_FULL` and keeps
   watching.
 - **The count:** `game.spectators` in every state, and `{ type: "spectators", count }` to
