@@ -5,14 +5,19 @@ import type { MessageRateLimiter } from '../../../src/websocket/message-rate-lim
 
 let nextId = 0;
 
-/** A connection to this game for this player (the rooms only read gameId and player). */
-function newConnection(gameId: string, playerId: string): Connection {
+/** A connection to this game for this user (the rooms only read gameId, player and role). */
+function newConnection(
+  gameId: string,
+  playerId: string,
+  role: 'player' | 'spectator' = 'player',
+): Connection {
   return {
     id: `c${++nextId}`,
     socket: {} as WebSocket,
     gameId,
     ip: '203.0.113.7',
     player: { playerId, name: playerId },
+    role,
     isAlive: true,
     heldMessages: [],
     rateLimiter: {} as MessageRateLimiter,
@@ -77,5 +82,36 @@ describe('GameRooms', () => {
 
     expect(rooms.leave(alice)).toBe(true);
     expect(rooms.leave(alice)).toBe(false);
+  });
+
+  it('spectators (#201): never a present player; counted once per user, however many tabs', () => {
+    const rooms = new GameRooms();
+    const carolTab1 = newConnection('g1', 'carol', 'spectator');
+    const carolTab2 = newConnection('g1', 'carol', 'spectator');
+    rooms.enter(newConnection('g1', 'alice'));
+    rooms.enter(carolTab1);
+    rooms.enter(carolTab2);
+    rooms.enter(newConnection('g1', 'dave', 'spectator'));
+    rooms.enter(newConnection('g2', 'erin', 'spectator'));
+
+    expect(rooms.hasPlayer('g1', 'carol')).toBe(false);
+    expect(rooms.hasPlayer('g1', 'alice')).toBe(true);
+    expect(rooms.spectatorIdsIn('g1')).toEqual(new Set(['carol', 'dave']));
+
+    rooms.leave(carolTab1);
+    expect(rooms.spectatorIdsIn('g1')).toEqual(new Set(['carol', 'dave']));
+    rooms.leave(carolTab2);
+    expect(rooms.spectatorIdsIn('g1')).toEqual(new Set(['dave']));
+  });
+
+  it('a spectator connection switched to a player counts as that player at once', () => {
+    const rooms = new GameRooms();
+    const carol = newConnection('g1', 'carol', 'spectator');
+    rooms.enter(carol);
+
+    carol.role = 'player';
+
+    expect(rooms.hasPlayer('g1', 'carol')).toBe(true);
+    expect(rooms.spectatorIdsIn('g1').size).toBe(0);
   });
 });

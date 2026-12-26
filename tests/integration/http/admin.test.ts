@@ -221,11 +221,13 @@ describe('GET /admin/live', () => {
       games: {
         waiting: 0,
         active: 0,
+        publicGames: 0,
         maxLiveGames: env.MAX_LIVE_GAMES,
         startedSinceServerStart: expect.any(Number),
         finishedSinceServerStart: expect.any(Number),
       },
       playersInGames: { players: 0, connections: 0 },
+      spectators: 0,
       bots: expect.any(Object),
     });
   });

@@ -10,14 +10,14 @@ import * as gamesService from '../services/games.service.js';
 import { createGameSchema, gameIdSchema } from '../validators/games.validators.js';
 
 /**
- * POST /games { color? } (logged in) → 201 { ...game, yourColor }.
+ * POST /games { color?, visibility? } (logged in) → 201 { ...game, role: 'player', yourColor }.
  * 409 GAME_IN_PROGRESS (you already have a game, #175), 503 TOO_MANY_LIVE_GAMES.
  */
 export const createGame: RequestHandler = (req, res) => {
-  const { color } = createGameSchema.parse(req.body);
+  const { color, visibility } = createGameSchema.parse(req.body);
   const player = getPlayer(res);
 
-  const game = gamesService.createGame(player, color);
+  const game = gamesService.createGame(player, color, visibility);
   res.status(201).json(gamesService.getGameViewForPlayer(game, player.playerId));
 };
 
@@ -46,13 +46,28 @@ export const cancelGame: RequestHandler = (req, res) => {
 };
 
 /**
- * GET /games/:id (its players only, GitHub issue #188) → 200 { ...game, yourColor }.
- * 404 GAME_NOT_FOUND: never existed, cancelled, finished (a finished game is in past games), or
- * not one of its players: the same answer, so an id tells nobody else that a live game exists.
+ * GET /games/:id (signed in) → 200, by who is asking (GitHub issues #188, #201):
+ *   a player          { ...game, role: 'player', yourColor }
+ *   anyone else, waiting game         a preview: { role: 'visitor', creator, creatorColor,
+ *                                     timeControl, visibility, canJoin, canWatch }; no moves
+ *                                     or clocks
+ *   anyone else, public game played   { ...game, role: 'spectator', yourColor: null }
+ * 403 GAME_PRIVATE: a private game being played, to anyone but its players.
+ * 404 GAME_NOT_FOUND: never existed, cancelled, or finished (a finished game is in past games).
  */
 export const getGame: RequestHandler = (req, res) => {
   const { id: gameId } = gameIdSchema.parse(req.params);
   const player = getPlayer(res);
-  const { game } = gamesService.verifyPlayerInGame(gameId, player.playerId);
-  res.json(gamesService.getGameViewForPlayer(game, player.playerId));
+  const access = gamesService.readGameAccess(gameId, player.playerId);
+  switch (access.role) {
+    case 'player':
+      res.json(gamesService.getGameViewForPlayer(access.game, player.playerId));
+      return;
+    case 'spectator':
+      res.json(gamesService.getGameViewForSpectator(access.game));
+      return;
+    case 'visitor':
+      res.json(gamesService.getGamePreview(access.game));
+      return;
+  }
 };

@@ -1,8 +1,9 @@
 /**
  * The WebSocket server: real-time connection between the players' browsers and the server.
  *
- * It shares the HTTP server's port. One connection = one player's seat in one game (GitHub
- * issue #86): the browser connects to /ws/games/<gameId> (ws://localhost:3000/ws/games/<gameId>).
+ * It shares the HTTP server's port. One connection = one user in one game (GitHub issue #86): a
+ * player in their seat, or a spectator of a public game (GitHub issue #201). The browser connects
+ * to /ws/games/<gameId> (ws://localhost:3000/ws/games/<gameId>) either way.
  *
  * Life of a connection:
  *   1. browser connects; the connection request carries the session cookie and an Origin
@@ -11,16 +12,22 @@
  *   2. the server checks, in order:
  *        the session   (better-auth's, read from the database: none, expired or ended → closed
  *                       with AUTH_FAILED; sign in again)
- *        the game      (not in memory, or not one of its players → closed with GAME_NOT_FOUND,
- *                       the same for both, GitHub issue #188; a finished game isn't in memory:
- *                       it is read only from the database, GitHub issue #177)
- *        the limit     (too many connections → closed with TOO_MANY_REQUESTS)
- *      then sends 'authenticated', 'game_state' and 'opponent_presence'; nothing to send first.
+ *        the game      (not in memory → closed with GAME_NOT_FOUND; a finished game isn't in
+ *                       memory: it is read only from the database, GitHub issue #177)
+ *        the role      one of its players → a player; anyone else → a spectator of a public game
+ *                       (GitHub issue #201), or closed with GAME_PRIVATE for a private one, or
+ *                       with SPECTATORS_FULL once MAX_SPECTATORS_PER_GAME people watch it
+ *        the limit     (too many connections → closed with TOO_MANY_REQUESTS; spectators' count)
+ *      then sends 'authenticated', 'game_state' and, to a player, 'opponent_presence'; nothing to
+ *      send first.
  *      Messages that arrive during the check (up to MAX_HELD_MESSAGES) are held and handled
  *      after that, in order; a refused connection drops them
- *   3. from then on the server pushes 'game_state' whenever the game changes, and
- *      'opponent_presence' when the opponent connects or disconnects
- *   4. browser sends game actions (move, resign, draw offers, takeback, hint), all on this game
+ *   3. from then on the server pushes 'game_state' whenever the game changes, 'opponent_presence'
+ *      to players when the opponent connects or disconnects, and 'spectators' when the number
+ *      watching changes (at most every SPECTATOR_COUNT_INTERVAL_MS)
+ *   4. a player's browser sends game actions (move, resign, draw offers, takeback, hint), all on
+ *      this game; a spectator's get NOT_A_PLAYER. A spectator who takes the empty seat (HTTP join)
+ *      becomes a player on this same connection: there is never a second socket for the switch
  *   5. it ends when:
  *        the game leaves server memory (it ended, or a waiting game was cancelled or removed)
  *        → closed with GAME_ENDED, after the last 'game_state' (the result)
@@ -69,6 +76,7 @@ import { onSessionEnded, type SessionEndReason } from '../services/session-event
 import { buildPlayerView } from '../game/clock.js';
 import type { Game, Player } from '../game/types.js';
 import { recordRateLimited } from '../services/insights/live-metrics.js';
+import { getSpectatorCount, setSpectatorCount } from '../services/spectator-counts.js';
 import { GameRooms, type Connection } from './game-rooms.js';
 import { MessageRateLimiter, type MessageLimits } from './message-rate-limiter.js';
 import { CLOSE_CODES, clientMessage, type ClientMessage, type ServerMessage } from './protocol.js';
@@ -119,6 +127,11 @@ export interface WebSocketServerOptions {
    * noticed within 10–20 s, so the 1-minute disconnect rule starts close to when it happened.
    */
   heartbeatIntervalMs?: number;
+  /**
+   * The 'spectators' count goes out at most this often per game (GitHub issue #201), so a crowd
+   * arriving at once doesn't flood the players. Default 2 seconds; 0 sends every change at once.
+   */
+  spectatorCountIntervalMs?: number;
 }
 
 export interface WebSocketServerHandle {
@@ -136,8 +149,8 @@ const openConnections = new Set<Connection>();
 /** Ids of the players with a game open, for "online now" (#106); they never leave the server. */
 export function playerIdsInGames(): Set<string> {
   const players = new Set<string>();
-  for (const { player } of openConnections) {
-    if (player) players.add(player.playerId);
+  for (const { player, role } of openConnections) {
+    if (player && role === 'player') players.add(player.playerId);
   }
   return players;
 }
@@ -153,6 +166,7 @@ export function attachWebSocketServer(
   options: WebSocketServerOptions = {},
 ): WebSocketServerHandle {
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
+  const spectatorCountIntervalMs = options.spectatorCountIntervalMs ?? 2_000;
 
   // The game id read from the URL in verifyClient, handed to the 'connection' handler (`ws`
   // passes the same request object to both). Weak, so a request that never connects is dropped.
@@ -255,6 +269,8 @@ export function attachWebSocketServer(
 
   // ── Push game changes to the players in that game's room ──────────────────
   const stopListening = onGameUpdated((game) => {
+    // A spectator who just took the empty seat (HTTP join) plays on this same connection (#201).
+    promoteSeatedSpectators(game);
     // E.g. the opponent just joined over HTTP and has not connected yet: their reconnect
     // countdown starts now. The state sent below includes it.
     syncPresenceOf(game);
@@ -271,6 +287,7 @@ export function attachWebSocketServer(
     for (const connection of rooms.connectionsIn(gameId)) {
       connection.socket.close(CLOSE_CODES.GAME_ENDED, 'Game ended');
     }
+    forgetSpectatorCount(gameId);
   });
 
   // ── A session ended: its connections close (services/session-events.ts) ──────
@@ -352,6 +369,15 @@ export function attachWebSocketServer(
       return;
     }
 
+    // A spectator watches (#201): no action of theirs reaches the game, hints included.
+    if (connection.role !== 'player') {
+      send(connection, {
+        type: 'error',
+        code: 'NOT_A_PLAYER',
+        message: 'You are watching this game: only its players can play',
+      });
+      return;
+    }
     if (message.data.type === 'request_hint') {
       void answerHint(connection, player);
       return;
@@ -462,8 +488,18 @@ export function attachWebSocketServer(
       return;
     }
 
-    const game = findSeat(connection, session.player.playerId);
-    if (!game) return; // closed with GAME_NOT_FOUND
+    const access = findAccess(connection, session.player.playerId);
+    if (!access) return; // closed with GAME_NOT_FOUND or GAME_PRIVATE
+    const { game, role } = access;
+    if (role === 'spectator' && !hasRoomToWatch(game.gameId, session.player.playerId)) {
+      logger.warn('spectator refused: too many spectators', {
+        ...getConnectionLogFields(connection),
+        limit: env.MAX_SPECTATORS_PER_GAME,
+        ...getPlayerLogFields(session.player),
+      });
+      connection.socket.close(CLOSE_CODES.SPECTATORS_FULL, 'Too many spectators');
+      return;
+    }
 
     if (countConnectionsOf(session.player.playerId) >= env.WS_MAX_CONNECTIONS_PER_PLAYER) {
       logger.warn('websocket refused: too many connections', {
@@ -478,14 +514,19 @@ export function attachWebSocketServer(
 
     connection.player = session.player;
     connection.session = { id: session.sessionId };
+    connection.role = role;
     send(connection, { type: 'authenticated', player: buildPlayerView(session.player) });
 
     const alreadySent = enterRoom(connection);
     if (!alreadySent) sendGameState(connection, game);
-    send(connection, {
-      type: 'opponent_presence',
-      connected: isOpponentPresent(connection.gameId, session.player.playerId),
-    });
+    if (role === 'player') {
+      send(connection, {
+        type: 'opponent_presence',
+        connected: isOpponentPresent(connection.gameId, session.player.playerId),
+      });
+    } else {
+      logger.info('spectator connected', getConnectionLogFields(connection));
+    }
 
     // What the page sent meanwhile, in order, now that the state above went first. (A refused
     // connection returned earlier and closed; its held messages go with it.)
@@ -498,18 +539,35 @@ export function attachWebSocketServer(
   }
 
   /**
-   * The connection's game, if this player has a seat in it. Otherwise (no such game, or not one
-   * of its players: GitHub issue #188) the connection is closed with GAME_NOT_FOUND and undefined
-   * is returned.
+   * The connection's game and this user's role in it: a player, or a spectator of a public game
+   * (GitHub issue #201). Otherwise the connection is closed, with GAME_PRIVATE (a private game:
+   * not theirs to watch) or GAME_NOT_FOUND (no such game), and undefined is returned.
    */
-  function findSeat(connection: Connection, playerId: string): Game | undefined {
+  function findAccess(
+    connection: Connection,
+    playerId: string,
+  ): { game: Game; role: 'player' | 'spectator' } | undefined {
     try {
-      return gamesService.verifyPlayerInGame(connection.gameId, playerId).game;
+      return gamesService.verifyConnectAllowed(connection.gameId, playerId);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
-      connection.socket.close(CLOSE_CODES.GAME_NOT_FOUND, 'Game not found');
+      if (error.code === 'GAME_PRIVATE') {
+        logger.info('spectator refused: private game', getConnectionLogFields(connection));
+        connection.socket.close(CLOSE_CODES.GAME_PRIVATE, 'This game is private');
+      } else {
+        connection.socket.close(CLOSE_CODES.GAME_NOT_FOUND, 'Game not found');
+      }
       return undefined;
     }
+  }
+
+  /**
+   * May this user watch the game? Yes if fewer than MAX_SPECTATORS_PER_GAME people watch it, or
+   * if they already do (another tab adds no one).
+   */
+  function hasRoomToWatch(gameId: string, playerId: string): boolean {
+    const watching = rooms.spectatorIdsIn(gameId);
+    return watching.has(playerId) || watching.size < env.MAX_SPECTATORS_PER_GAME;
   }
 
   /** Open, authenticated connections of this player (one per game tab). */
@@ -566,6 +624,12 @@ export function attachWebSocketServer(
   function enterRoom(connection: Connection): boolean {
     const { gameId } = connection;
     const playerId = connection.player!.playerId;
+    if (connection.role === 'spectator') {
+      // Watching changes no presence and no deadline: only the count (#201).
+      rooms.enter(connection);
+      updateSpectatorCount(gameId);
+      return false;
+    }
     const wasPresent = rooms.hasPlayer(gameId, playerId);
     rooms.enter(connection);
     if (!wasPresent) tellOpponent(gameId, playerId, true);
@@ -576,8 +640,43 @@ export function attachWebSocketServer(
     if (!rooms.leave(connection)) return; // never entered (refused while connecting)
     const { gameId } = connection;
     const playerId = connection.player!.playerId;
+    if (connection.role === 'spectator') {
+      logger.info('spectator left', getConnectionLogFields(connection));
+      updateSpectatorCount(gameId);
+      return;
+    }
     if (!rooms.hasPlayer(gameId, playerId)) tellOpponent(gameId, playerId, false);
     syncPresenceAndTell(gameId);
+  }
+
+  /**
+   * After a game update: every spectator connection whose user now has a seat in the game (they
+   * took the empty seat over HTTP) becomes a player's, on the same connection (GitHub issue #201).
+   * Their opponent hears they are here, and they hear whether the opponent is; the 'game_state'
+   * sent next carries their colour.
+   */
+  function promoteSeatedSpectators(game: Game): void {
+    const promoted = new Set<string>();
+    for (const connection of rooms.connectionsIn(game.gameId)) {
+      const playerId = connection.player?.playerId;
+      if (connection.role !== 'spectator' || !playerId) continue;
+      if (!gamesService.getColorOf(game, playerId)) continue;
+      connection.role = 'player';
+      promoted.add(playerId);
+      logger.info('spectator took the seat', getConnectionLogFields(connection));
+    }
+    for (const playerId of promoted) {
+      tellOpponent(game.gameId, playerId, true);
+      for (const connection of rooms.connectionsIn(game.gameId)) {
+        if (connection.player?.playerId === playerId) {
+          send(connection, {
+            type: 'opponent_presence',
+            connected: isOpponentPresent(game.gameId, playerId),
+          });
+        }
+      }
+    }
+    if (promoted.size > 0) updateSpectatorCount(game.gameId);
   }
 
   /**
@@ -608,32 +707,92 @@ export function attachWebSocketServer(
     return true;
   }
 
+  /** Tell the other player (never a spectator) that this player connected or left. */
   function tellOpponent(gameId: string, playerId: string, connected: boolean): void {
     for (const other of rooms.connectionsIn(gameId)) {
-      if (other.player?.playerId !== playerId)
+      if (other.role === 'player' && other.player?.playerId !== playerId)
         send(other, { type: 'opponent_presence', connected });
     }
   }
 
-  /** Only the two players can enter a room, so anyone else in it is the opponent. */
+  /** Whether the other player has a connection in the room (spectators don't count, #201). */
   function isOpponentPresent(gameId: string, playerId: string): boolean {
     // The bot never connects, and is always there (#60).
     if (gamesService.findGame(gameId)?.bot) return true;
-    return rooms.connectionsIn(gameId).some((c) => c.player?.playerId !== playerId);
+    return rooms
+      .connectionsIn(gameId)
+      .some((c) => c.role === 'player' && c.player?.playerId !== playerId);
+  }
+
+  // ── The spectator count (#201) ────────────────────────────────────────────
+  // Kept in services/spectator-counts.ts (every game view carries it) and sent as 'spectators'
+  // to everyone in the game when it changes: at once, then at most every
+  // spectatorCountIntervalMs, so a crowd arriving together is one or two messages.
+  const countTimers = new Map<string, NodeJS.Timeout>();
+  const countChangedMeanwhile = new Set<string>();
+  const lastSentCount = new Map<string, number>();
+
+  function updateSpectatorCount(gameId: string): void {
+    setSpectatorCount(gameId, rooms.spectatorIdsIn(gameId).size);
+    if (countTimers.has(gameId)) {
+      countChangedMeanwhile.add(gameId);
+      return;
+    }
+    sendSpectatorCount(gameId);
+    if (spectatorCountIntervalMs <= 0) return;
+    const timer = setTimeout(() => {
+      countTimers.delete(gameId);
+      if (countChangedMeanwhile.delete(gameId)) updateSpectatorCount(gameId);
+    }, spectatorCountIntervalMs);
+    timer.unref();
+    countTimers.set(gameId, timer);
+  }
+
+  function sendSpectatorCount(gameId: string): void {
+    const count = getSpectatorCount(gameId);
+    if ((lastSentCount.get(gameId) ?? 0) === count) return;
+    lastSentCount.set(gameId, count);
+    for (const connection of rooms.connectionsIn(gameId)) {
+      send(connection, { type: 'spectators', count });
+    }
+  }
+
+  function forgetSpectatorCount(gameId: string): void {
+    clearTimeout(countTimers.get(gameId));
+    countTimers.delete(gameId);
+    countChangedMeanwhile.delete(gameId);
+    lastSentCount.delete(gameId);
+    setSpectatorCount(gameId, 0);
   }
 
   // ── Outgoing messages ──────────────────────────────────────────────────────
   function sendGameState(connection: Connection, game: Game): void {
+    if (connection.role === 'spectator') {
+      send(connection, {
+        type: 'game_state',
+        game: gamesService.getGameView(game),
+        role: 'spectator',
+        yourColor: null,
+      });
+      return;
+    }
     const yourColor =
       connection.player && gamesService.getColorOf(game, connection.player.playerId);
     if (yourColor) {
-      send(connection, { type: 'game_state', game: gamesService.getGameView(game), yourColor });
+      send(connection, {
+        type: 'game_state',
+        game: gamesService.getGameView(game),
+        role: 'player',
+        yourColor,
+      });
     }
   }
 
   return {
     close() {
       clearInterval(heartbeat);
+      for (const timer of countTimers.values()) clearTimeout(timer);
+      countTimers.clear();
       stopListening();
       stopListeningToRemovals();
       stopListeningToSessions();

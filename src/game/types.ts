@@ -15,6 +15,14 @@ export type Color = 'white' | 'black';
 export type GameStatus = 'waiting' | 'active' | 'finished';
 
 /**
+ * Who may see a game (GitHub issue #201), chosen by its creator and never changed:
+ * public  → anyone signed in with the link may watch it live (a spectator), and choose to join
+ *           while a seat is empty; saved public when it ends (#202)
+ * private → its players only (the rules of #188); saved private
+ */
+export type GameVisibility = 'public' | 'private';
+
+/**
  * Why a game ended.
  *
  * Win/loss:  checkmate, resignation, timeout,
@@ -215,6 +223,8 @@ export interface Game {
   result: GameResult | null;
   /** A game against the computer; null for a game between two people. */
   bot: BotSettings | null;
+  /** Public or private (#201): chosen at creation, never changed. */
+  visibility: GameVisibility;
   /** Moves taken back so far (bot games, #94); part of the bot's move token. */
   takebacks: number;
   /** Hints shown so far (bot games, #142; at most HINTS_PER_GAME). */
@@ -249,6 +259,10 @@ export interface GameView {
   drawOffer: Color | null;
   result: GameResult | null;
   bot: BotView | null;
+  /** Public or private (#201). */
+  visibility: GameVisibility;
+  /** People watching it now (#201): signed-in users, each counted once; 0 for a private game. */
+  spectators: number;
   takebacks: number;
   /** Hints shown so far (#142); 0 in a game between people. */
   hintsUsed: number;

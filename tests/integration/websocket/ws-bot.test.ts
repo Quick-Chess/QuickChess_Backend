@@ -340,6 +340,29 @@ describe('hints over the WebSocket (#142)', () => {
     await client.waitFor(stateWith((game) => game.moves.length === 2));
   });
 
+  it('a public bot game (#201): a spectator sees the bot move and the hint count, never the hint', async () => {
+    const alice = await createTestPlayer();
+    const { gameId } = createBotGame(alice, 'white', level1(), null, null, 'public');
+    const client = await connect(gameId, alice.cookie);
+    await client.waitFor((m) => m.type === 'game_state');
+    const carol = await createTestPlayer();
+    const spectator = await connect(gameId, carol.cookie);
+    expect(await spectator.waitFor((m) => m.type === 'game_state')).toMatchObject({
+      role: 'spectator',
+      yourColor: null,
+    });
+
+    client.send({ type: 'request_hint' });
+    const hint = await client.waitFor((m) => m.type === 'hint');
+    await spectator.waitFor(
+      (m) => m.type === 'game_state' && (m.game as { hintsUsed: number }).hintsUsed === 1,
+    );
+    client.send({ type: 'move', from: hint.from, to: hint.to });
+    await spectator.waitFor(stateWith((game) => game.moves.length === 2)); // the bot answered
+
+    expect(spectator.received.some((m) => m.type === 'hint')).toBe(false);
+  });
+
   it('3 hints, then HINT_LIMIT_REACHED', async () => {
     const { client } = await botGame();
     const hintsLeft: unknown[] = [];

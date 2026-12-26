@@ -112,7 +112,7 @@ describe('POST /games', () => {
 
 // GitHub issue #188: a live game is for its players only; anyone else is told the same as for an
 // id with no live game.
-describe('GET /games/:id (its players only)', () => {
+describe('GET /games/:id (players; a preview or a spectator view for anyone else, #188 #201)', () => {
   const read = (player: TestPlayer, gameId: string) =>
     request(app).get(`/games/${gameId}`).set('Cookie', player.cookie);
 
@@ -186,33 +186,50 @@ describe('GET /games/:id (its players only)', () => {
     expect(black.body).toMatchObject({ status: 'active', yourColor: 'black' });
   });
 
-  it('anyone else (waiting or played) → 404, the same answer as an id with no live game', async () => {
-    const [alice, bob, carol, dave] = [
-      await newPlayer(),
-      await newPlayer(),
-      await newPlayer(),
-      await newPlayer(),
-    ];
-    const waiting = await createGame(alice);
-    const played = await createGame(dave); // one game per player (#175)
+  it('anyone else, a private game while it waits → 200 a preview to join it: no moves, clocks or ids (#201)', async () => {
+    const [alice, carol] = [await newPlayer(), await newPlayer()];
+    const waiting = await createGame(alice, { color: 'black' });
+
+    const res = await read(carol, waiting.body.gameId);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      role: 'visitor',
+      gameId: waiting.body.gameId,
+      status: 'waiting',
+      visibility: 'private',
+      creator: { name: alice.name },
+      creatorColor: 'black',
+      timeControl: { initialMs: 600_000, incrementMs: 0 },
+      canJoin: true,
+      canWatch: false,
+    });
+    expect(JSON.stringify(res.body)).not.toContain(alice.playerId);
+  });
+
+  it('anyone else, a private game being played → 403 GAME_PRIVATE; an unknown id → 404 (#201)', async () => {
+    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+    const played = await createGame(alice);
     await joinGame(bob, played.body.gameId).expect(200);
 
+    const res = await read(carol, played.body.gameId);
+    expect(res.status).toBe(403);
+    expect(errorOf(res)).toEqual({ code: 'GAME_PRIVATE', message: 'This game is private' });
+
     const unknown = await read(carol, 'ABCDEFGH');
-    for (const gameId of [waiting.body.gameId, played.body.gameId]) {
-      const res = await read(carol, gameId);
-      expect(res.status).toBe(404);
-      expect(errorOf(res)).toEqual(errorOf(unknown));
-    }
+    expect(unknown.status).toBe(404);
     expect(errorOf(unknown)).toEqual({ code: 'GAME_NOT_FOUND', message: 'Game not found' });
   });
 
-  it('an admin who is not in the game → 404 too (no special access)', async () => {
-    const created = await createGame(await newPlayer());
+  it('an admin who is not in a private game → 403 too (no special access)', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const created = await createGame(alice);
+    await joinGame(bob, created.body.gameId).expect(200);
 
     const res = await read(await createTestAdmin(), created.body.gameId);
 
-    expect(res.status).toBe(404);
-    expect(res.body.error.code).toBe('GAME_NOT_FOUND');
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('GAME_PRIVATE');
   });
 
   it('a cancelled or finished game → 404 for its players too (a finished one is in past games)', async () => {
@@ -240,6 +257,104 @@ describe('GET /games/:id (its players only)', () => {
 
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual([{ path: 'id', message: 'Must be a valid game id' }]);
+  });
+});
+
+describe('public and private games (#201)', () => {
+  const read = (player: TestPlayer, gameId: string) =>
+    request(app).get(`/games/${gameId}`).set('Cookie', player.cookie);
+
+  it('visibility: private when not given; public when asked; never in the body as anything else', async () => {
+    // One game per player (#175): each game its own creator.
+    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+
+    const plain = await createGame(alice);
+    const publicGame = await createGame(bob, { visibility: 'public' });
+    const privateGame = await createGame(carol, { visibility: 'private', color: 'white' });
+
+    expect(plain.body).toMatchObject({ visibility: 'private', role: 'player', spectators: 0 });
+    expect(publicGame.body).toMatchObject({ visibility: 'public', role: 'player', spectators: 0 });
+    expect(privateGame.body).toMatchObject({ visibility: 'private', yourColor: 'white' });
+  });
+
+  it('a visibility other than "public" or "private" → 400 VALIDATION_ERROR', async () => {
+    const res = await createGame(await newPlayer(), { visibility: 'friends' });
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    expect(JSON.stringify(res.body.error.details)).toContain('visibility');
+  });
+
+  it('a public game while it waits → a preview that also offers to watch', async () => {
+    const [alice, carol] = [await newPlayer(), await newPlayer()];
+    const waiting = await createGame(alice, { color: 'white', visibility: 'public' });
+
+    const res = await read(carol, waiting.body.gameId);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      role: 'visitor',
+      visibility: 'public',
+      creator: { name: alice.name },
+      creatorColor: 'white',
+      canJoin: true,
+      canWatch: true,
+    });
+    expect(res.body).not.toHaveProperty('moves');
+    expect(res.body).not.toHaveProperty('clock');
+  });
+
+  it('a public game being played → the spectator view: the whole game, role spectator, no colour', async () => {
+    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+    const played = await createGame(alice, { color: 'white', visibility: 'public' });
+    await joinGame(bob, played.body.gameId).expect(200);
+
+    const res = await read(carol, played.body.gameId);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      gameId: played.body.gameId,
+      status: 'active',
+      role: 'spectator',
+      yourColor: null,
+      visibility: 'public',
+      spectators: 0,
+      white: { name: alice.name },
+      black: { name: bob.name },
+      moves: [],
+    });
+    expect(res.body.clock).toBeDefined();
+    const body = JSON.stringify(res.body);
+    for (const id of [alice.playerId, bob.playerId, carol.playerId]) expect(body).not.toContain(id);
+  });
+
+  it('its players keep their own view of a public game (role player, their colour)', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const played = await createGame(alice, { color: 'black', visibility: 'public' });
+    await joinGame(bob, played.body.gameId).expect(200);
+
+    expect((await read(alice, played.body.gameId)).body).toMatchObject({
+      role: 'player',
+      yourColor: 'black',
+    });
+    expect((await read(bob, played.body.gameId)).body).toMatchObject({
+      role: 'player',
+      yourColor: 'white',
+    });
+  });
+
+  it('two visitors take the one empty seat at once: one plays, the other gets 409 GAME_FULL', async () => {
+    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+    const waiting = await createGame(alice, { visibility: 'public' });
+
+    const [first, second] = await Promise.all([
+      joinGame(bob, waiting.body.gameId),
+      joinGame(carol, waiting.body.gameId),
+    ]);
+
+    expect([first.status, second.status].sort()).toEqual([200, 409]);
+    const loser = first.status === 409 ? first : second;
+    expect(loser.body.error.code).toBe('GAME_FULL');
   });
 });
 

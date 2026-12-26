@@ -11,6 +11,7 @@ import { getPendingBotSearches } from '../services/bot-player.service.js';
 import { getBotStats } from '../services/bot-stats.service.js';
 import { getLiveGameStats } from '../services/games.service.js';
 import { countPlayersInGames } from '../websocket/ws-server.js';
+import { countAllSpectators } from '../services/spectator-counts.js';
 import * as logsDashboardService from '../services/logs-dashboard.service.js';
 import {
   banUserSchema,
@@ -46,6 +47,8 @@ export const getLiveStats: RequestHandler = (_req, res) => {
     serverStartedAt: new Date(Date.now() - process.uptime() * 1000),
     games: getLiveGameStats(),
     playersInGames: countPlayersInGames(),
+    /** People watching public games now (#201), each counted once per game. */
+    spectators: countAllSpectators(),
     bots: readBotLiveStats(getPendingBotSearches()),
   });
 };

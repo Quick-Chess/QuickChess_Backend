@@ -7,11 +7,13 @@ Live updates use a WebSocket on the same port. **One connection = your seat in o
 JSON object with a `type`.
 
 1. Connect to `/ws/games/<gameId>`. The browser sends the session cookie with the connection
-   request. The server checks the session, that the game exists, and that you play in it, then
-   sends `{ "type": "authenticated", "player" }`, the current `game_state` and
+   request. The server checks the session, that the game exists, and your role in it (a player,
+   or a spectator of a public game: [Spectators](#spectators)), then sends
+   `{ "type": "authenticated", "player" }`, the current `game_state` and, to a player,
    `opponent_presence`, with no message from you. Otherwise it closes the connection: `4401` (no
-   session, or it expired or ended: sign in again), `4404` (no such game, or not
-   your game: the same code, GitHub issue #188). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
+   session, or it expired or ended: sign in again), `4404` (no such game), `4403` (a private game
+   that isn't yours, GitHub issue #201) or `4430` (a public game with as many spectators as it
+   takes). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
    are held while the session is checked and handled in order after the state; if the
    connection is refused they are dropped. Older pages send a move right after a reload, #131.)
    **The Android app** connects like the website, with its cookie
@@ -34,17 +36,18 @@ JSON object with a `type`.
    [Session expiry and sign-out](#session-expiry-and-sign-out)). A session that only runs out
    never closes a game connection.
 
-| Direction        | Message                                    | Meaning                                        |
-| ---------------- | ------------------------------------------ | ---------------------------------------------- |
-| browser → server | `{ type: "move", from, to, promotion? }`   | Play a move                                    |
-| browser → server | `{ type: "resign" }`                       | Give up; the opponent wins                     |
-| browser → server | `{ type: "offer_draw" }`                   | Offer a draw                                   |
-| browser → server | `{ type: "accept_draw" }`                  | Accept the opponent's offer; the game is drawn |
-| browser → server | `{ type: "decline_draw" }`                 | Decline the opponent's offer                   |
-| server → browser | `{ type: "authenticated", player }`        | Session and seat accepted                      |
-| server → browser | `{ type: "game_state", game, yourColor }`  | Full current state of your game                |
-| server → browser | `{ type: "opponent_presence", connected }` | Opponent has the game open (`true`) or not     |
-| server → browser | `{ type: "error", code, message }`         | A message was refused; connection stays open   |
+| Direction        | Message                                         | Meaning                                                                              |
+| ---------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
+| browser → server | `{ type: "move", from, to, promotion? }`        | Play a move                                                                          |
+| browser → server | `{ type: "resign" }`                            | Give up; the opponent wins                                                           |
+| browser → server | `{ type: "offer_draw" }`                        | Offer a draw                                                                         |
+| browser → server | `{ type: "accept_draw" }`                       | Accept the opponent's offer; the game is drawn                                       |
+| browser → server | `{ type: "decline_draw" }`                      | Decline the opponent's offer                                                         |
+| server → browser | `{ type: "authenticated", player }`             | Session and game accepted                                                            |
+| server → browser | `{ type: "game_state", game, role, yourColor }` | Full current state; `role` `player` (your colour) or `spectator` (`yourColor: null`) |
+| server → browser | `{ type: "opponent_presence", connected }`      | Players only: opponent has the game open (`true`) or not                             |
+| server → browser | `{ type: "spectators", count }`                 | How many watch the game (#201), when it changes, at most every 2 s                   |
+| server → browser | `{ type: "error", code, message }`              | A message was refused; connection stays open                                         |
 
 **Moves.** The server is the only judge: it checks, in order, that the game has started, that it
 is your turn, and that the chess rules allow the move
@@ -216,22 +219,23 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                                                            |
-| ------ | ------------------------------------------------------------------------------------------------- |
-| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it                |
-| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                     |
-| `4404` | No such game (never existed, removed, or finished: see past games), or not your game: don't retry |
-| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in     |
-| `4429` | Too many messages, or too many connections: don't retry                                           |
-| `1001` | Server shutting down (reconnect when it is back)                                                  |
-| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later       |
+| Code   | Reason                                                                                        |
+| ------ | --------------------------------------------------------------------------------------------- |
+| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it            |
+| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                 |
+| `4403` | A private game that isn't yours (#201): nobody may watch it. Don't retry                      |
+| `4404` | No such game (never existed, removed, or finished: see past games): don't retry               |
+| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in |
+| `4429` | Too many messages, or too many connections: don't retry                                       |
+| `4430` | A public game already has `MAX_SPECTATORS_PER_GAME` spectators (#201): try again later        |
+| `1001` | Server shutting down (reconnect when it is back)                                              |
+| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later   |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
 `/ws/games/<well-formed game id>` (e.g. the old `/ws`). Whether the game exists is checked only
-after the session (`4404`), so an anonymous request can't probe for game ids; a signed-in
-player who isn't in the game gets the same `4404` (GitHub issue #188), so an id tells nobody
-else that a live game exists.
+after the session (`4404`), so an anonymous request can't probe for game ids. A signed-in user
+who isn't in a private game gets `4403` (GitHub issue #201; before it, #188's `4404`).
 
 The server pings every connection every 10 seconds and drops connections that stop answering
 (closed laptop, lost Wi-Fi). Messages over 16 KB close the connection.
@@ -244,10 +248,39 @@ below them.
   over the limit is ignored, and the server answers `RATE_LIMITED`, at most once a second.
   `WS_STRIKES_BEFORE_CLOSE` (3) such answers within one minute close the connection with `4429`.
 - **Connections per player:** at most `WS_MAX_CONNECTIONS_PER_PLAYER` (10) open at once (one per
-  game tab). One more is closed with `4429` right after the session check. Closing a tab frees
-  its place.
+  game tab, spectating included). One more is closed with `4429` right after the session check.
+  Closing a tab frees its place.
+- **Spectators per game:** at most `MAX_SPECTATORS_PER_GAME` (50) people watch one game, each
+  counted once however many tabs they have. One more is closed with `4430`; a watcher's next tab
+  and the players are never refused.
 - **Per IP:** not yet. The real client IP is known since GitHub issue #6 (`TRUST_PROXY_HOPS`,
   `lib/client-ip.ts`; it is in every WebSocket log line), so a per-IP limit can be added later.
+
+## Spectators
+
+GitHub issue #201. A **public** game (`visibility: "public"`, chosen at creation) may be watched
+live by anyone signed in, on the **same connection** as players use: `/ws/games/<gameId>`. There
+is one connection per user per game, with one role.
+
+- **What a spectator gets:** `authenticated`, then `game_state` with `role: "spectator"` and
+  `yourColor: null`, then every change, like the players: moves, clocks, draw offers,
+  takebacks, the result. A player's absence is `game.disconnectMsLeft`; spectators get no
+  `opponent_presence`. **Never a hint answer**: `hint` goes only to the player's connection
+  that asked.
+- **What a spectator can't do:** any action (`move`, `resign`, draw offers, `takeback`,
+  `request_hint`) answers `error` `NOT_A_PLAYER`; the connection stays open.
+- **Taking the seat:** while a public game waits, a spectator may take the empty seat with
+  `POST /games/:id/join`. Their open connection becomes a player's at once, with no reconnect:
+  `opponent_presence` comes first, then a `game_state` with `role: "player"` and their colour, and
+  their actions are accepted. Two at once: one plays, the other gets `409 GAME_FULL` and keeps
+  watching.
+- **The count:** `game.spectators` in every state, and `{ type: "spectators", count }` to
+  everyone in the game when it changes (at once, then at most every 2 seconds, so a crowd is one
+  or two messages). Players see the number, never who.
+- **Watching changes nothing for the players:** no presence message, no deadline.
+- **The end:** spectators get the last `game_state` (the result), then `4000`, like the players.
+  A waiting game that is cancelled closes them with `4000` too.
+- **Private games:** `4403` to anyone but their players.
 
 ## Session expiry and sign-out
 

@@ -166,5 +166,5 @@ export function startBotGame(player: Player, input: CreateBotGameInput, info: En
   const strength = resolveBotStrength(request, strengthLimitsOf(info));
   const characterId =
     strength.level !== null ? (characterOfLevel(strength.level)?.id ?? null) : CUSTOM_CHARACTER_ID;
-  return createBotGame(player, input.color, strength, info.name, characterId);
+  return createBotGame(player, input.color, strength, info.name, characterId, input.visibility);
 }

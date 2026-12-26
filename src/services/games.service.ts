@@ -40,12 +40,16 @@ import {
   type GameSummary,
   type AbortCause,
   type GameView,
+  type GameVisibility,
   type MoveRequest,
   type Player,
+  type PlayerView,
+  type TimeControl,
 } from '../game/types.js';
 import {
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   InternalError,
   NotFoundError,
   ServiceUnavailableError,
@@ -55,6 +59,7 @@ import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameRemoved, emitGameUpdated } from './game-events.js';
 import { createGameEligibility, joinGameEligibility } from './game-eligibility.js';
 import { saveFinishedGame } from './game-records.service.js';
+import { getSpectatorCount } from './spectator-counts.js';
 
 const logger = rootLogger.child({ service: 'games' });
 
@@ -88,11 +93,15 @@ function generateUniqueGameId(): string {
  * The checks, in order: a real player; createGameEligibility (409 GAME_IN_PROGRESS, #175);
  * 503 TOO_MANY_LIVE_GAMES.
  */
-export function createGame(creator: Player, colorChoice: ColorChoice): Game {
+export function createGame(
+  creator: Player,
+  colorChoice: ColorChoice,
+  visibility: GameVisibility = 'private',
+): Game {
   requireRealPlayer(creator);
   createGameEligibility(findCurrentGameOf(creator.playerId));
   requireLiveGameSlot();
-  return addWaitingGame(creator, colorChoice);
+  return addWaitingGame(creator, colorChoice, visibility);
 }
 
 /**
@@ -111,12 +120,13 @@ export function createBotGame(
   strength: BotStrength,
   engine: string | null,
   characterId: string | null = null,
+  visibility: GameVisibility = 'private',
 ): Game {
   requireRealPlayer(player);
   createGameEligibility(findCurrentGameOf(player.playerId));
   requireLiveGameSlot();
   requireBotGameSlot();
-  const game = addWaitingGame(player, colorChoice);
+  const game = addWaitingGame(player, colorChoice, visibility);
   const botColor: Color = game.white ? 'black' : 'white';
   game[botColor] = botPlayer(strength, characterId);
   game.bot = { color: botColor, strength, characterId, engine };
@@ -127,6 +137,7 @@ export function createBotGame(
     botLevel: strength.level,
     elo: strength.elo,
     characterId,
+    visibility,
   });
   emitGameUpdated(game);
   return game;
@@ -187,7 +198,11 @@ function requireLiveGameSlot(): void {
 }
 
 /** A new waiting game in memory, without the limit check. */
-function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
+function addWaitingGame(
+  creator: Player,
+  colorChoice: ColorChoice,
+  visibility: GameVisibility,
+): Game {
   const color: Color =
     colorChoice === 'random' ? (randomInt(2) === 0 ? 'white' : 'black') : colorChoice;
 
@@ -209,6 +224,7 @@ function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
     drawOffer: null,
     result: null,
     bot: null,
+    visibility,
     takebacks: 0,
     hintsUsed: 0,
     hintPlies: [],
@@ -219,7 +235,7 @@ function addWaitingGame(creator: Player, colorChoice: ColorChoice): Game {
 
   games.set(game.gameId, game);
   scheduleGameTimer(game);
-  logger.info('game created', { gameId: game.gameId, creatorColor: color });
+  logger.info('game created', { gameId: game.gameId, creatorColor: color, visibility });
   return game;
 }
 
@@ -245,18 +261,103 @@ export function getGame(gameId: string): Game {
  * stored game: the stored clock numbers are only correct together with `runningSince`.
  */
 export function getGameView(game: Game): GameView {
-  return buildGameView(game, Date.now());
+  return buildGameView(game, Date.now(), getSpectatorCount(game.gameId));
 }
 
 /**
  * The game as this player sees it: getGameView() plus `yourColor`, so their page knows which side
- * of the board to show (the create and join responses).
+ * of the board to show (the create and join responses), and `role: 'player'` (#201).
  */
 export function getGameViewForPlayer(
   game: Game,
   playerId: string,
-): GameView & { yourColor?: Color } {
-  return { ...getGameView(game), yourColor: getColorOf(game, playerId) };
+): GameView & { role: 'player'; yourColor?: Color } {
+  return { ...getGameView(game), role: 'player', yourColor: getColorOf(game, playerId) };
+}
+
+/** A public game as a spectator sees it (#201): everything players see, and no colour. */
+export function getGameViewForSpectator(
+  game: Game,
+): GameView & { role: 'spectator'; yourColor: null } {
+  return { ...getGameView(game), role: 'spectator', yourColor: null };
+}
+
+/**
+ * What someone who isn't a player sees of a **waiting** game (#201): enough to choose to join it
+ * (or to watch it, if it is public). Never the moves, clocks or deadlines.
+ */
+export interface GamePreview {
+  role: 'visitor';
+  gameId: string;
+  status: 'waiting';
+  visibility: GameVisibility;
+  /** The player waiting for an opponent, and the colour they play. */
+  creator: PlayerView;
+  creatorColor: Color;
+  timeControl: TimeControl;
+  /** A seat is empty: POST /games/:id/join takes it. */
+  canJoin: true;
+  /** Public: the visitor may watch instead (the WebSocket connects them as a spectator). */
+  canWatch: boolean;
+}
+
+export function getGamePreview(game: Game): GamePreview {
+  const creatorColor: Color = game.white ? 'white' : 'black';
+  return {
+    role: 'visitor',
+    gameId: game.gameId,
+    status: 'waiting',
+    visibility: game.visibility,
+    creator: buildPlayerView(game[creatorColor]!),
+    creatorColor,
+    timeControl: game.timeControl,
+    canJoin: true,
+    canWatch: game.visibility === 'public',
+  };
+}
+
+/**
+ * Who this signed-in user is to a live game (#201), for reading it (GET /games/:id):
+ *   player     one of its players
+ *   visitor    anyone else, while a seat is empty (they may join it; watch too, if it is public)
+ *   spectator  anyone else, once a public game is being played
+ * Throws:
+ *   404 GAME_NOT_FOUND  no such game in memory (never existed, cancelled, or finished)
+ *   403 GAME_PRIVATE    a private game being played, to anyone but its players. This tells them
+ *                       that a game exists with that id: the maintainer's choice (#201), over
+ *                       #188's 404.
+ */
+export type GameAccess =
+  | { role: 'player'; game: Game; color: Color }
+  | { role: 'visitor'; game: Game }
+  | { role: 'spectator'; game: Game };
+
+export function readGameAccess(gameId: string, playerId: string): GameAccess {
+  const game = getGame(gameId);
+  const color = getColorOf(game, playerId);
+  if (color) return { role: 'player', game, color };
+  if (game.status === 'waiting') return { role: 'visitor', game };
+  if (game.visibility === 'public') return { role: 'spectator', game };
+  throw privateGameError();
+}
+
+/**
+ * Who this signed-in user may be on the game's WebSocket (#201): a player, or a spectator of a
+ * public game (waiting or being played). Throws 404 GAME_NOT_FOUND (no such game) or
+ * 403 GAME_PRIVATE (a private game, to anyone but its players).
+ */
+export function verifyConnectAllowed(
+  gameId: string,
+  playerId: string,
+): { game: Game; role: 'player' | 'spectator' } {
+  const game = getGame(gameId);
+  if (getColorOf(game, playerId)) return { game, role: 'player' };
+  if (game.visibility === 'public') return { game, role: 'spectator' };
+  throw privateGameError();
+}
+
+function privateGameError(): ForbiddenError {
+  return new ForbiddenError('This game is private', { code: 'GAME_PRIVATE' });
 }
 
 /** Which color this player plays in this game, or undefined if they are not a player. */
@@ -923,10 +1024,16 @@ export function removeStaleWaitingGames(now: number = Date.now()): number {
 export function getLiveGameStats() {
   // Memory holds only waiting and active games (a finished one leaves at once, #177).
   const byStatus = { waiting: 0, active: 0, finished: 0 };
-  for (const game of games.values()) byStatus[game.status]++;
+  let publicGames = 0;
+  for (const game of games.values()) {
+    byStatus[game.status]++;
+    if (game.visibility === 'public') publicGames++;
+  }
   return {
     waiting: byStatus.waiting,
     active: byStatus.active,
+    /** Live games that anyone signed in may watch (#201). */
+    publicGames,
     /** MAX_LIVE_GAMES: creating a game is refused once waiting + active reach it. */
     maxLiveGames: env.MAX_LIVE_GAMES,
     startedSinceServerStart: gamesStarted,

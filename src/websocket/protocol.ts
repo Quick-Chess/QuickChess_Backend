@@ -1,11 +1,18 @@
 /**
  * The WebSocket message protocol: every message is one JSON object with a `type`.
  *
- * One connection = one player's seat in one game (GitHub issue #86). The browser connects to
- * /ws/games/<gameId>; who is connecting comes from the session cookie sent with the connection
- * request. No message is needed to start: once the server has checked the session and the seat,
- * it sends 'authenticated', 'game_state' and 'opponent_presence'. Wait for 'authenticated'
- * before sending anything.
+ * One connection = one user in one game, as a **player** (their seat, GitHub issue #86) or, in a
+ * public game, a **spectator** (GitHub issue #201). There is one kind of connection: the browser
+ * connects to /ws/games/<gameId>, and who is connecting comes from the session cookie sent with
+ * the connection request. No message is needed to start: once the server has checked the session
+ * and the game, it sends 'authenticated', 'game_state' (with `role`) and, to a player,
+ * 'opponent_presence'. Wait for 'authenticated' before sending anything.
+ *
+ * A spectator sees everything players see in 'game_state' (a player's absence is its
+ * `disconnectMsLeft`), never a hint answer, and may send no game action (each gets an 'error'
+ * NOT_A_PLAYER; the connection stays open). A spectator who takes the empty seat of a waiting
+ * public game (POST /games/:id/join) keeps this connection: the next 'game_state' has
+ * `role: 'player'` and their colour, and their actions are accepted from then on.
  *
  * Browser → server (validated with zod, like HTTP request bodies). Every action is on the game
  * the connection was opened for:
@@ -29,11 +36,17 @@
  * anyone joins, the creator being away for 1 minute removes the game (CREATOR_AWAY_TIMEOUT_MS).
  *
  * Server → browser:
- *   { type: 'authenticated', player }          the session and the seat were accepted
- *   { type: 'game_state', game, yourColor }    the full current state of your game; game.clock
- *                                              is the time left at the moment of sending
- *   { type: 'opponent_presence', connected }   whether the opponent has the game open; sent when
- *                                              you connect and whenever it changes
+ *   { type: 'authenticated', player }          the session and the game were accepted
+ *   { type: 'game_state', game, role, yourColor }
+ *                                              the full current state of the game; game.clock
+ *                                              is the time left at the moment of sending.
+ *                                              role 'player' with your colour, or 'spectator'
+ *                                              with yourColor null (#201)
+ *   { type: 'opponent_presence', connected }   players only: whether the opponent has the game
+ *                                              open; sent when you connect and whenever it changes
+ *   { type: 'spectators', count }              how many are watching (#201), to everyone in the
+ *                                              game when it changes, at most every 2 seconds; the
+ *                                              count is also in every game_state (game.spectators)
  *   { type: 'hint', from, to, promotion?, hintsLeft }
  *                                              your hint (#142), after the 'game_state' with
  *                                              the new count; only to the connection that asked
@@ -80,8 +93,10 @@ export type ClientMessage = z.infer<typeof clientMessage>;
 
 export type ServerMessage =
   | { type: 'authenticated'; player: PlayerView }
-  | { type: 'game_state'; game: GameView; yourColor: Color }
+  | { type: 'game_state'; game: GameView; role: 'player'; yourColor: Color }
+  | { type: 'game_state'; game: GameView; role: 'spectator'; yourColor: null }
   | { type: 'opponent_presence'; connected: boolean }
+  | { type: 'spectators'; count: number }
   | { type: 'hint'; from: string; to: string; promotion?: PromotionPiece; hintsLeft: number }
   | { type: 'error'; code: string; message: string; details?: unknown };
 
@@ -106,9 +121,14 @@ export const CLOSE_CODES = {
   /** No session cookie, or its session is unknown, expired or ended: sign in again. */
   AUTH_FAILED: 4401,
   /**
-   * No such game in server memory (never existed, finished, or removed), or you are not one of
-   * its players: the same code, so an id tells nobody else that a live game exists (GitHub issue
-   * #188). Don't reconnect. A finished game is read from the database (past games).
+   * A private game, to someone who isn't one of its players (GitHub issue #201): nobody may watch
+   * it. Don't reconnect.
+   */
+  GAME_PRIVATE: 4403,
+  /**
+   * No such game in server memory (never existed, finished, or removed). Don't reconnect. A
+   * finished game is read from the database (past games). (A private game that does exist closes
+   * a non-player with GAME_PRIVATE, GitHub issue #201.)
    */
   GAME_NOT_FOUND: 4404,
   /**
@@ -128,4 +148,9 @@ export const CLOSE_CODES = {
    * WS_MAX_CONNECTIONS_PER_PLAYER connections open. Don't reconnect automatically.
    */
   TOO_MANY_REQUESTS: 4429,
+  /**
+   * A public game already has MAX_SPECTATORS_PER_GAME people watching (GitHub issue #201). Don't
+   * reconnect automatically; try again later.
+   */
+  SPECTATORS_FULL: 4430,
 } as const;
