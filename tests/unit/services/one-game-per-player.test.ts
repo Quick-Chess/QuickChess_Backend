@@ -1,8 +1,9 @@
 /**
- * One game per player (GitHub issue #175): every create, bot game and join goes through one set of
- * checks (checkCanTakeSeat). In order: already in this game → opened unchanged; another game →
- * 409 GAME_IN_PROGRESS; creating on a full server → 503 TOO_MANY_LIVE_GAMES; joining with both
- * seats taken → 409 GAME_FULL. Then 503 BOT_BUSY for bot games at MAX_BOT_GAMES.
+ * One game per player (GitHub issue #175), through the games service: creating and bot games
+ * check createGameEligibility, then the server limit (503 TOO_MANY_LIVE_GAMES), then for bot games
+ * 503 BOT_BUSY; joining checks joinGameEligibility (already in this game → opened unchanged;
+ * another game → 409 GAME_IN_PROGRESS; both seats taken → 409 GAME_FULL). The rules alone:
+ * game-eligibility.test.ts.
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';

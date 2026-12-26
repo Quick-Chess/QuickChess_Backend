@@ -53,6 +53,7 @@ import {
 } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { emitGameRemoved, emitGameUpdated } from './game-events.js';
+import { createGameEligibility, joinGameEligibility } from './game-eligibility.js';
 import { saveFinishedGame } from './game-records.service.js';
 
 const logger = rootLogger.child({ service: 'games' });
@@ -84,10 +85,13 @@ function generateUniqueGameId(): string {
 
 /**
  * Create a game with the creator in their chosen seat. The other seat stays empty.
- * The checks: checkCanTakeSeat (409 GAME_IN_PROGRESS, 503 TOO_MANY_LIVE_GAMES).
+ * The checks, in order: a real player; createGameEligibility (409 GAME_IN_PROGRESS, #175);
+ * 503 TOO_MANY_LIVE_GAMES.
  */
 export function createGame(creator: Player, colorChoice: ColorChoice): Game {
-  checkCanTakeSeat(creator);
+  requireRealPlayer(creator);
+  createGameEligibility(findCurrentGameOf(creator.playerId));
+  requireLiveGameSlot();
   return addWaitingGame(creator, colorChoice);
 }
 
@@ -95,8 +99,9 @@ export function createGame(creator: Player, colorChoice: ColorChoice): Game {
  * Start a game against the computer (GitHub issue #60): the player in their chosen seat, the bot
  * in the other, already active. The bot loop (services/bot-player.service.ts) hears the update
  * and plays the bot's moves; if the bot is White it moves first.
- * The checks: checkCanTakeSeat for the player (409 GAME_IN_PROGRESS, 503 TOO_MANY_LIVE_GAMES),
- * then 503 BOT_BUSY when MAX_BOT_GAMES bot games are being played.
+ * The checks, in order: a real player; createGameEligibility (409 GAME_IN_PROGRESS, #175);
+ * 503 TOO_MANY_LIVE_GAMES, as for any game; 503 BOT_BUSY when MAX_BOT_GAMES bot games are being
+ * played.
  * The strength is checked by the caller (engine/strength.ts, resolveBotStrength), and whether
  * bot games are on (services/bots.service.ts, #62).
  */
@@ -107,7 +112,9 @@ export function createBotGame(
   engine: string | null,
   characterId: string | null = null,
 ): Game {
-  checkCanTakeSeat(player);
+  requireRealPlayer(player);
+  createGameEligibility(findCurrentGameOf(player.playerId));
+  requireLiveGameSlot();
   requireBotGameSlot();
   const game = addWaitingGame(player, colorChoice);
   const botColor: Color = game.white ? 'black' : 'white';
@@ -134,7 +141,7 @@ export function countActiveBotGames(): number {
 
 /**
  * 503 BOT_BUSY when MAX_BOT_GAMES bot games are being played. The server's limit on all games
- * (MAX_LIVE_GAMES) is checked before, in checkCanTakeSeat.
+ * (MAX_LIVE_GAMES) is checked before it.
  */
 function requireBotGameSlot(): void {
   const botGames = countActiveBotGames();
@@ -147,39 +154,7 @@ function requireBotGameSlot(): void {
   }
 }
 
-// ── Taking a seat: one game per player (GitHub issue #175) ───────────────────
-
-/**
- * Every check before a player takes a seat, in one place: creating a game (`game` not given),
- * starting one against the computer, and joining (`game` given). In order:
- *   'already-in'              joining a game the player is already in (their own link, a
- *                             refresh, another tab or device): the caller opens it unchanged
- *   409 GAME_IN_PROGRESS      the player has a game, waiting for an opponent or being played,
- *                             against a person or the computer: one at a time (#175). Never
- *                             cancelled for them. details: { gameId, status }
- *   503 TOO_MANY_LIVE_GAMES   creating, and the server already holds MAX_LIVE_GAMES games
- *   409 GAME_FULL             joining, and both seats are taken
- * Your own game comes before the server's limit, so a player who has one is told where it is.
- */
-function checkCanTakeSeat(player: Player, game?: Game): 'already-in' | 'ok' {
-  requireRealPlayer(player);
-  if (game && getColorOf(game, player.playerId)) return 'already-in';
-
-  const current = findCurrentGameOf(player.playerId);
-  if (current) {
-    throw new ConflictError('You already have a game: finish or cancel it first', {
-      code: 'GAME_IN_PROGRESS',
-      details: { gameId: current.gameId, status: current.status },
-    });
-  }
-
-  if (!game) {
-    requireLiveGameSlot();
-  } else if (game.white && game.black) {
-    throw new ConflictError('This game already has two players', { code: 'GAME_FULL' });
-  }
-  return 'ok';
-}
+// ── One game per player (GitHub issue #175; the rules: game-eligibility.ts) ──
 
 /**
  * The player's game in memory, waiting for an opponent or being played (at most one, #175).
@@ -310,17 +285,20 @@ export function verifyPlayerInGame(gameId: string, playerId: string): { game: Ga
  *
  * Calling it again as someone who is already a player (the creator opening their own link,
  * a refresh, another tab or device) is harmless: the game is returned unchanged.
- * Throws 404 GAME_NOT_FOUND, then checkCanTakeSeat's 409 GAME_IN_PROGRESS and 409 GAME_FULL.
+ * Throws 404 GAME_NOT_FOUND, then joinGameEligibility's 409 GAME_IN_PROGRESS (#175) and
+ * 409 GAME_FULL.
  */
 export function joinGame(gameId: string, player: Player): Game {
   const game = getGame(gameId);
-  if (checkCanTakeSeat(player, game) === 'already-in') return game;
+  requireRealPlayer(player);
+  const eligibility = joinGameEligibility(
+    game,
+    player.playerId,
+    findCurrentGameOf(player.playerId),
+  );
+  if (eligibility.kind === 'rejoin') return game;
 
-  if (game.white === null) {
-    game.white = { ...player };
-  } else {
-    game.black = { ...player };
-  }
+  game[eligibility.color] = { ...player };
   startGame(game, Date.now());
   logger.info('game joined', { gameId });
 

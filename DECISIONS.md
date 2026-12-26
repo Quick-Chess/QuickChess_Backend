@@ -2777,20 +2777,26 @@ app couldn't take the player to "their" game (frontend #163).
   (`WAITING_GAME_EXISTS`, `LIVE_GAME_EXISTS`) as frontend #163 first planned; one code with
   `status` says the same (user's call). An automatic cancel of the waiting game, and
   `endCurrentGame: true` (resign the live game and go on), were dropped earlier (25 Dec 2026).
-- **One set of checks, `checkCanTakeSeat(player, game?)`** (user's design): creating and bot games
-  call it without a game, joining with one. In order: already in this game → `'already-in'` (the
-  join returns the game unchanged: the creator's own link, a refresh, another tab or device);
-  another game → `GAME_IN_PROGRESS`; creating on a full server → `503 TOO_MANY_LIVE_GAMES`; joining
-  with both seats taken → `409 GAME_FULL`. "Already in" comes first, so a player's own game never
-  blocks them; your own game comes before the server's limit, so a player who has one is told
-  where it is. _Alternative:_ one `takeSeat` function that also assigns the seat, with the game
-  stored only after it (more change for the same rules; not taken, user's call).
+- **Two pure rule functions, `src/services/game-eligibility.ts`** (user's call, after the review):
+  `createGameEligibility(currentGame)` (another game → `GAME_IN_PROGRESS`) and
+  `joinGameEligibility(game, playerId, currentGame)` → `{ kind: 'rejoin' }` or
+  `{ kind: 'take-seat', color }`, or throws. `games.service.ts` passes `findCurrentGameOf` and
+  applies the answer in the same synchronous step (no `await` in between, so two requests can't
+  both pass). **Creating** (a game or a bot game): a real player, `GAME_IN_PROGRESS`, then
+  `503 TOO_MANY_LIVE_GAMES` (bot games then `BOT_BUSY`). **Joining:** already in this game →
+  `'rejoin'` (the creator's own link, a refresh, another tab or device); another game →
+  `GAME_IN_PROGRESS`; both seats taken → `409 GAME_FULL`; otherwise the empty seat. "Already in"
+  comes first, so a player's own game never blocks them; your own game comes before `GAME_FULL`
+  and the server's limit, so a player who has one is told where it is (user's call; #175's
+  "second round" put `GAME_FULL` first). _Alternatives:_ one `checkCanTakeSeat(player, game?)`
+  for both (the first version of this PR; two functions read more simply); one `takeSeat` that
+  also assigns the seat (more change for the same rules).
 - **`GAME_FULL` means both seats taken** (it was "not waiting"): the same games, since a game with
   two players is active and a finished game has left memory (#177).
 - **`BOT_GAME_LIMIT` removed**; `findActiveBotGameOf` replaced by `findCurrentGameOf` (any game of
   the player, deadlines checked first).
-- **A full server is `TOO_MANY_LIVE_GAMES` for bot games too** (user's call): the limit is checked
-  with the rest in `checkCanTakeSeat`. `BOT_BUSY` (with `Retry-After: 30`) is now only
+- **A full server is `TOO_MANY_LIVE_GAMES` for bot games too** (user's call, kept after the
+  review): the same check as for any create, before `BOT_BUSY`. `BOT_BUSY` (with `Retry-After: 30`) is now only
   `MAX_BOT_GAMES`. The bot page counts down only for `BOT_BUSY`, so on a full server it shows the
   message without a countdown (noted on Quick-Chess/QuickChess_Frontend#183). _Alternative:_
   the limit beside each create, which kept `BOT_BUSY` for bot games.
@@ -2818,7 +2824,9 @@ app couldn't take the player to "their" game (frontend #163).
   at `MAX_BOT_GAMES`; free again after a resignation, a cancel, the creator's away minute or a
   missed first move (the last two before their timers run). Each was checked to fail with "already
   in" moved after the other-game check, the server limit moved first, or the deadlines left
-  unchecked. `games.service.test.ts`: `getCurrentGameOf` (waiting, played, none); two tests that
+  unchecked. `game-eligibility.test.ts` (8): the two rule functions alone, the join's four steps
+  in order (each checked to fail with `GAME_FULL` moved first or "rejoin" moved after the
+  other-game check), and that they change nothing. `games.service.test.ts`: `getCurrentGameOf` (waiting, played, none); two tests that
   gave one player two games now use two. HTTP: `games.test.ts` (the 409 for create and join, both
   games untouched, free again after the end), `auth.test.ts` and `past-games.test.ts`
   (`/me/game`: the game, `null`, 401, `/me/games` → 404), `bots.test.ts` (`GAME_IN_PROGRESS` for

@@ -1,8 +1,9 @@
 /**
  * Games against the computer over HTTP (GitHub issue #62), with the fake engine:
  * GET /bots, POST /games/bot (every level and colour, a custom Elo, each validation error,
- * BOT_GAME_LIMIT, BOT_BUSY with Retry-After, BOT_UNAVAILABLE, 401, 429), the lobby, and the
- * past-games and stats filters with a mix of games.
+ * GAME_IN_PROGRESS (#175), TOO_MANY_LIVE_GAMES, BOT_BUSY with Retry-After, BOT_UNAVAILABLE, 401,
+ * no request limit, #195),
+ * the lobby (GET /me/game), and the past-games and stats filters with a mix of games.
  */
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { createApp } from '../../../src/app.js';

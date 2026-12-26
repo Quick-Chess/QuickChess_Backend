@@ -39,10 +39,12 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   joining while you have one answers `409 GAME_IN_PROGRESS` with
   `details: { gameId, status: 'waiting' | 'active' }`: your game, so the app can lead you to it.
   Your game is never cancelled for you: cancel or finish it first. Opening your own game's link
-  again (joining a game you are in) still works. Every create and join goes through one set of
-  checks (`checkCanTakeSeat` in `games.service.ts`), in this order: already in this game → the
-  game unchanged; another game → `GAME_IN_PROGRESS`; creating on a full server →
-  `503 TOO_MANY_LIVE_GAMES`; joining a game with both seats taken → `GAME_FULL`.
+  again (joining a game you are in) still works. The rules are two pure functions in
+  `services/game-eligibility.ts`. **Creating** (a game or a bot game): another game →
+  `GAME_IN_PROGRESS`; then a full server → `503 TOO_MANY_LIVE_GAMES` (bot games then
+  `503 BOT_BUSY` at `MAX_BOT_GAMES`). **Joining**, in this order: already in this game → the game
+  unchanged; another game → `GAME_IN_PROGRESS`; both seats taken → `GAME_FULL`; otherwise the empty
+  seat.
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
   or one that is no good.
