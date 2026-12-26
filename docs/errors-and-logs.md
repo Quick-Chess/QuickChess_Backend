@@ -59,7 +59,7 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 409    | `GAME_NOT_WAITING`     | Cancelling a game someone has already joined                                                                                                                |
 | 409    | `BOT_GAME_LIMIT`       | `POST /games/bot` while you have an active bot game; `details: { gameId }` (#62)                                                                            |
 | 426    | `UPGRADE_REQUIRED`     | App older than `MIN_ANDROID_VERSION`; `details: { minVersion, downloadUrl }`                                                                                |
-| 429    | `RATE_LIMITED`         | Too many Insights requests (30/min), or bot games started (30/hour, #62); `Retry-After`                                                                     |
+| 429    | `RATE_LIMITED`         | Too many requests on a limited route: Insights (30/min per player, #189); `Retry-After`                                                                     |
 | 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                                                                                                            |
 | 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                                                                                                           |
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                                                                                              |

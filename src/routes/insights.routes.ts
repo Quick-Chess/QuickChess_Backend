@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getInsightsSummary, getInsightsTrends } from '../controllers/insights.controller.js';
-import { limitPerPlayer } from '../middlewares/limit-per-player.js';
+import { limitRequests } from '../middlewares/limit-requests.js';
 import { requirePlayer } from '../middlewares/require-player.js';
 
 /**
@@ -12,7 +12,8 @@ export const insightsRoutes: Router = Router();
 
 insightsRoutes.use(requirePlayer);
 
-const limit = limitPerPlayer({ limit: 30, windowMs: 60_000 });
+// One count for both routes (GitHub issue #189).
+const limit = limitRequests({ limit: 30, windowMs: 60_000, key: 'player' });
 
 insightsRoutes.get('/summary', limit, getInsightsSummary); // the numbers now
 insightsRoutes.get('/trends', limit, getInsightsTrends); // over 24 h / 7 d / 30 d

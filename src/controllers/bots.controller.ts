@@ -28,7 +28,6 @@ export const getBots: RequestHandler = async (_req, res) => {
  * → 201 { ...game, yourColor }: an active game against the computer.
  *   400 VALIDATION_ERROR  a bad level, elo, thinkMs, color or time control
  *   409 BOT_GAME_LIMIT    already playing the computer (details.gameId)
- *   429 RATE_LIMITED      too many bot games started this hour
  *   503 BOT_UNAVAILABLE   bot games are off, or the engine can't run
  *   503 BOT_BUSY          too many games on the server (Retry-After: 30)
  */

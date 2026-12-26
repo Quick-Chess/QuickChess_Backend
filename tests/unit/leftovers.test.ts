@@ -1,7 +1,7 @@
 /**
  * Small library and middleware paths not reached by the feature tests (#120): version
- * comparison, error defaults, origins, deep error causes, the error handler's rarer cases, the
- * per-player limit's cleanup, aborted requests and route mistakes.
+ * comparison, error defaults, origins, deep error causes, the error handler's rarer cases,
+ * aborted requests and route mistakes. (The request limit's cleanup: middlewares/limit-requests.)
  */
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { EventEmitter } from 'node:events';
@@ -17,7 +17,6 @@ import {
 import { createConsoleLogger } from '../../src/lib/logger/console-logger.js';
 import { setLogListener, type LogEntry } from '../../src/lib/logger/index.js';
 import { errorHandler } from '../../src/middlewares/error-handler.js';
-import { limitPerPlayer } from '../../src/middlewares/limit-per-player.js';
 import { requestLogger } from '../../src/middlewares/request-logger.js';
 import { getPlayer, getSessionUser } from '../../src/middlewares/require-player.js';
 
@@ -117,30 +116,6 @@ describe('route mistakes', () => {
     const res = { locals: {} } as Response;
     expect(() => getPlayer(res)).toThrow(InternalError);
     expect(() => getSessionUser(res)).toThrow(InternalError);
-  });
-});
-
-describe('per-player limit', () => {
-  it('forgets windows that are over, so the memory stays small', () => {
-    jest.useFakeTimers({ now: 1_000_000 });
-    const middleware = limitPerPlayer({ limit: 1, windowMs: 1000 });
-    /** One request; returns the error it was refused with (thrown, as Express 5 expects). */
-    const call = (playerId: string): unknown => {
-      const res = { locals: { player: { playerId } }, setHeader: jest.fn() };
-      try {
-        middleware({} as Request, res as unknown as Response, () => {});
-        return undefined;
-      } catch (error) {
-        expect(res.setHeader).toHaveBeenCalledWith('Retry-After', '1');
-        return error;
-      }
-    };
-    expect(call('a')).toBeUndefined();
-    expect(call('a')).toBeInstanceOf(TooManyRequestsError);
-
-    jest.advanceTimersByTime(1500); // a's window is over; the next request cleans up
-    expect(call('b')).toBeUndefined();
-    expect(call('a')).toBeUndefined(); // a fresh window
   });
 });
 

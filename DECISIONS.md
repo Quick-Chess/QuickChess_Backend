@@ -1626,8 +1626,8 @@ A second review, done one item at a time.
 - **Active games are never removed from memory** while being played (they end by themselves
   through the clocks and the absence rules). Finished games leave at once (Step 88); waiting
   ones when the creator is away for 1 minute (Step 47).
-- No limits on how many games one client can create (no rate limiting on HTTP).
-- **No per-IP WebSocket limit** until the real client IP reaches Node (issue #6; Step 58).
+- No limit on how many games one player creates (`POST /games`). The request limit for our own
+  routes exists (Step 99); which routes use it is GitHub issue #190.
 - No limit on repeated draw offers: a player can offer again right after a decline (annoying
   for the opponent, harmless otherwise).
 - Clock display ignores network delay (see step 5).
@@ -2721,3 +2721,45 @@ Nothing stopped a script from trying passwords or creating accounts as fast as i
   code. `bcrypt` stays (better-auth checks the existing passwords with it), and so do
   `accounts.refresh_token` (better-auth's, for Google sign-in) and `sessions.impersonated_by`
   (the admin plugin's, Step 90).
+
+## Step 99 — A request limit for our own routes; no limit on starting bot games (GitHub issues #189, #195)
+
+better-auth limits its own routes (Step 96). Our routes only had `limitPerPlayer`, which counts
+signed-in players and so can't limit a route without a session.
+
+- **`limitRequests({ limit, windowMs, key: 'ip' | 'player', message? })`**
+  (`src/middlewares/limit-requests.ts`) replaces `limitPerPlayer`. `'ip'` counts by `req.ip`
+  (the client's address behind nginx, Step 93); `'player'` by the signed-in player (after
+  `requirePlayer`). A fixed window per key, as before. Over the limit: `429 RATE_LIMITED`
+  (`TooManyRequestsError`) with `Retry-After`; the code the frontend already handles.
+- **Each call has its own counts:** routes given the same middleware share one count (Insights'
+  two routes), and `router.use(limitRequests(…))` covers a whole router.
+- **The name** starts with a verb, like the project's other functions, and doesn't read as
+  better-auth's `rateLimit` setting. _Alternative:_ `rateLimit`, as the issue wrote it.
+- **Expired counts are deleted once per window; there is no cap** on how many are kept (user's
+  call). A cap only matters for a flood from many addresses, which is to be stopped in front of
+  the backend (nginx's `limit_req` now, a load balancer later), and no route is limited per
+  address yet (#190). _Alternatives:_ a cap that drops the oldest count (a flood could reset a
+  real client's count), or one that refuses new addresses (a flood would lock new users out).
+  Not listed under Open items (user's call).
+- **Open items:** "no rate limiting on HTTP" now says what is left (creating games, #190); "no
+  per-IP WebSocket limit until the client IP reaches Node" removed (user's call; #6 is done).
+- **Insights keeps its limit:** 30 requests a minute per player, one count for both routes.
+- **No limit on starting bot games** (#195, decided 26 Dec 2026): the 30 an hour from #62 is
+  removed. One bot game at a time per player (`409 BOT_GAME_LIMIT`) and `MAX_BOT_GAMES`
+  (`503 BOT_BUSY`) protect the engine. The frontend's text for that 429 is removed in its own
+  issue (Quick-Chess/QuickChess_Frontend#178).
+- **Not done here:** which routes get a limit, nginx's `limit_req` (#190); a per-account sign-in
+  limit (#191). The test helper still sets only `X-Real-IP`, not `X-Forwarded-For`: every
+  request's `req.ip` is the same in tests, which matters once #190 limits a route per address.
+- **Live check** (port 3100): 15 `/insights/summary` + 15 `/insights/trends` → all 200 (one
+  count); the 31st → `429 RATE_LIMITED`, `Retry-After: 60`; another player at the same time → 200.
+  A full game played. Bot games are off locally, so starting more than 30 is checked by the tests.
+- **Tests:** `tests/unit/middlewares/limit-requests.test.ts`, real requests to a small Express app
+  (`trust proxy` 1, the real error handler, the clock moved with `Date.now`): per player and per
+  address (a client's own `X-Forwarded-For` entries don't change its count), `Retry-After`, a new
+  window, shared and separate counts, `router.use`, a custom message, the cleanup (only expired
+  counts, only after a window), and `key: 'player'` without a player → 500. Each was checked to
+  fail with the cleanup, the address key, `Retry-After` or the new window broken. The old
+  cleanup test in `leftovers.test.ts` moved there. `bots.test.ts`: 31 bot games in a row → all
+  201 (#195). Insights' 429 test is unchanged.
