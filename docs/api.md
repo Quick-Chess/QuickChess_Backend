@@ -4,36 +4,34 @@
 
 The REST endpoints, how sessions work, and the shape of a game. Live play uses the [WebSocket protocol](websocket.md); errors are described in [Errors and logs](errors-and-logs.md).
 
-| Method + URL                                        | Session cookie     | Success                                                        |
-| --------------------------------------------------- | ------------------ | -------------------------------------------------------------- |
-| `GET /health`                                       | —                  | `200 { status: "ok", uptimeSeconds }`                          |
-| `GET /health/ready`                                 | —                  | `200 { status: "ready", engine, engineVersion }`, `503` no DB  |
-| `GET /app/version`                                  | —                  | `200 { android: { minVersion, latestUrl } }`                   |
-| `POST /api/auth/sign-up/email`                      | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))           |
-| `POST /api/auth/sign-in/username`, `/sign-in/email` | — (sets it)        | `200 { redirect: false, user }`                                |
-| `POST /api/auth/sign-out`                           | — (removes it)     | `200 { success: true }`                                        |
-| `GET /me`                                           | a user             | `200 { user }`                                                 |
-| `POST /games`                                       | a user             | `201 { ...game, yourColor }`                                   |
-| `GET /bots`                                         | —                  | `200` the bot catalogue ([below](#games-against-the-computer)) |
-| `POST /games/bot`                                   | a user             | `201 { ...game, yourColor }`, already active                   |
-| `GET /me/games`                                     | a user             | `200 [summary, …]` newest first, max 10                        |
-| `GET /me/stats?opponent=`                           | a user             | `200 { played, wins, losses, draws }`                          |
-| `GET /me/past-games`                                | a user             | `200 { games, page, pageSize, total, totalPages }`             |
-| `GET /me/past-games/:id`                            | a user             | `200 saved game with its moves`                                |
-| `GET /games/:id`                                    | one of its players | `200 { ...game, yourColor }`                                   |
-| `POST /games/:id/join`                              | a user             | `200 { ...game, yourColor }`                                   |
-| `DELETE /games/:id`                                 | the game's creator | `204` — cancel before anyone joined                            |
+| Method + URL                                        | Session cookie     | Success                                                          |
+| --------------------------------------------------- | ------------------ | ---------------------------------------------------------------- |
+| `GET /health`                                       | —                  | `200 { status: "ok", uptimeSeconds }`                            |
+| `GET /health/ready`                                 | —                  | `200 { status: "ready", engine, engineVersion }`, `503` no DB    |
+| `GET /app/version`                                  | —                  | `200 { android: { minVersion, latestUrl } }`                     |
+| `POST /api/auth/sign-up/email`                      | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))             |
+| `POST /api/auth/sign-in/username`, `/sign-in/email` | — (sets it)        | `200 { redirect: false, user }`                                  |
+| `POST /api/auth/sign-out`                           | — (removes it)     | `200 { success: true }`                                          |
+| `GET /me`                                           | a user             | `200 { user }`                                                   |
+| `POST /games`                                       | a user             | `201 { ...game, role, yourColor }`                               |
+| `GET /bots`                                         | —                  | `200` the bot catalogue ([below](#games-against-the-computer))   |
+| `POST /games/bot`                                   | a user             | `201 { ...game, role, yourColor }`, already active               |
+| `GET /me/games`                                     | a user             | `200 [summary, …]` newest first, max 10                          |
+| `GET /me/stats?opponent=`                           | a user             | `200 { played, wins, losses, draws }`                            |
+| `GET /me/past-games`                                | a user             | `200 { games, page, pageSize, total, totalPages }`               |
+| `GET /me/past-games/:id`                            | a user             | `200 saved game with its moves`                                  |
+| `GET /games/:id`                                    | a user             | `200` by role ([below](#public-and-private-games)); `403`, `404` |
+| `POST /games/:id/join`                              | a user             | `200 { ...game, role, yourColor }`                               |
+| `DELETE /games/:id`                                 | the game's creator | `204` — cancel before anyone joined                              |
 
 - **Public routes** are only those with `—` above, plus `/api/auth/*`. Every other route answers
   `401` without a session (GitHub issue #188): `requirePlayer` guards the whole `/games`, `/me`
   and `/insights` routers, `requireAdmin` the whole `/admin` router, and a test sends every
   registered route a request without a session, so a route added without a guard fails CI.
-- **`/games/:id`** is for the game's players only (GitHub issue #188): its creator while it waits,
-  White and Black once it's played (in a bot game, its one person). Anyone else, an admin
-  included, gets `404 GAME_NOT_FOUND`: the same answer as an id with no live game, so an id
-  tells nobody else that a game exists. The same rule cancels (`DELETE`: the creator only) and
-  connects the game WebSocket (`4404`). Joining is open to anyone signed in with the link while
-  the game waits; a game already being played answers `409 GAME_FULL`.
+- **`/games/:id`** answers by who is asking (GitHub issues #188, #201): see
+  [Public and private games](#public-and-private-games). Cancelling (`DELETE`) is for the
+  creator only (anyone else: `404`). Joining is open to anyone signed in with the link while the
+  game waits; a game already being played answers `409 GAME_FULL`.
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
   or one that is no good.
@@ -137,8 +135,28 @@ The website and the **Android app** use the cookies below (see
 
 **Games**
 
-- `POST /games` body: `{ "color": "white" | "black" | "random" }` (optional; default `random`,
-  decided by the server at creation). The creator takes that seat; the other stays empty.
+<a id="public-and-private-games"></a>**Public and private games** (GitHub issue #201). Every game
+is `private` unless its creator asks for `public` (`POST /games`, `POST /games/bot`); it never
+changes. Every game view carries `visibility` and `spectators` (how many watch it now, each
+signed-in user once). `GET /games/:id`, always with a session:
+
+| Who is asking | Game                        | Answer                                                                                                                                                                                         |
+| ------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a player      | waiting or being played     | `200 { ...game, role: "player", yourColor }`                                                                                                                                                   |
+| anyone else   | waiting (private or public) | `200` a preview: `{ role: "visitor", gameId, status, visibility, creator, creatorColor, timeControl, canJoin: true, canWatch }`; never moves or clocks. `canWatch` is `true` for a public game |
+| anyone else   | public, being played        | `200 { ...game, role: "spectator", yourColor: null }`                                                                                                                                          |
+| anyone else   | private, being played       | `403 GAME_PRIVATE` ("This game is private"). This says a game exists with that id: the maintainer's choice, over #188's 404                                                                    |
+| anyone        | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                           |
+
+Admins get no special access. A visitor who chose to watch connects to the game WebSocket as a
+spectator ([websocket.md](websocket.md#spectators)); they may still take the empty seat
+(`POST /games/:id/join`) and then play on that same connection. Analysis stays the players'
+own (`/me/past-games`); watching gives no engine help.
+
+- `POST /games` body: `{ "color": "white" | "black" | "random", "visibility": "public" | "private" }`
+  (both optional; default `random`, decided by the server at creation, and `private`). The
+  creator takes that seat; the other stays empty. `visibility` is fixed for the game's life
+  (GitHub issue #201): see [Public and private games](#public-and-private-games).
 - **Live game limit:** the server holds at most `MAX_LIVE_GAMES` games at once (from `.env`):
   waiting and being played (a finished game leaves memory at once, #177). At the limit,
   `POST /games` answers `503 TOO_MANY_LIVE_GAMES` ("Too many live games are being played. Wait
@@ -334,17 +352,17 @@ every request** (not the 5-minute cookie cache), so a signed-out or banned admin
 once (GitHub issue #8): no session → `401 ADMIN_LOGIN_REQUIRED`; a session whose account isn't an
 admin → `403 NOT_AN_ADMIN`. Unknown `/admin/…` paths also answer one of those before `404`.
 
-| Method + URL                               | Success                                                                          |
-| ------------------------------------------ | -------------------------------------------------------------------------------- |
-| `GET /admin/session`                       | `200 { username, role }`: which screen to show (with the 401 / 403 above)        |
-| `GET /admin/live`                          | `200 { serverStartedAt, games, playersInGames, bots }` from this server's memory |
-| `GET /admin/bots?range=7d\|30d&utcOffset`  | `200 { range, from, totals, byOpponent, perDay }`: saved bot games (#95)         |
-| `GET /admin/logs`                          | `200 { entries, hasMore }`, newest first                                         |
-| `GET /admin/logs/summary`                  | `200` totals, time buckets, by service, problems, endpoints                      |
-| `GET /admin/users`                         | `200 { users, total, page, pageSize }`, newest accounts first                    |
-| `POST /admin/users/:username/ban`          | `200 { user }`: banned and signed out everywhere                                 |
-| `POST /admin/users/:username/unban`        | `200 { user }`                                                                   |
-| `POST /admin/users/:username/end-sessions` | `204`: signed out everywhere (not banned)                                        |
+| Method + URL                               | Success                                                                                      |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `GET /admin/session`                       | `200 { username, role }`: which screen to show (with the 401 / 403 above)                    |
+| `GET /admin/live`                          | `200 { serverStartedAt, games, playersInGames, spectators, bots }` from this server's memory |
+| `GET /admin/bots?range=7d\|30d&utcOffset`  | `200 { range, from, totals, byOpponent, perDay }`: saved bot games (#95)                     |
+| `GET /admin/logs`                          | `200 { entries, hasMore }`, newest first                                                     |
+| `GET /admin/logs/summary`                  | `200` totals, time buckets, by service, problems, endpoints                                  |
+| `GET /admin/users`                         | `200 { users, total, page, pageSize }`, newest accounts first                                |
+| `POST /admin/users/:username/ban`          | `200 { user }`: banned and signed out everywhere                                             |
+| `POST /admin/users/:username/unban`        | `200 { user }`                                                                               |
+| `POST /admin/users/:username/end-sessions` | `204`: signed out everywhere (not banned)                                                    |
 
 **Bot monitoring (#95).** `/health/ready`'s `engine` is `off` (bot games switched off), `ready`,
 `degraded` (a process restarted in the last minute) or `unavailable` (bot creation answers

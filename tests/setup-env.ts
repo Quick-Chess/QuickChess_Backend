@@ -17,6 +17,8 @@ Object.assign(process.env, {
   WS_MESSAGE_BURST: '20',
   WS_STRIKES_BEFORE_CLOSE: '3',
   WS_MAX_CONNECTIONS_PER_PLAYER: '10',
+  // Small, so the spectator tests can reach it (GitHub issue #201; production default 50).
+  MAX_SPECTATORS_PER_GAME: '3',
   CORS_ORIGINS: TEST_ORIGIN,
   // 1.9.0, so the tests can check that 1.10.0 counts as newer (GitHub issue #100).
   MIN_ANDROID_VERSION: '1.9.0',

@@ -303,7 +303,7 @@ describe('connecting to a game (GitHub issue #86)', () => {
     expect((await client.closed).code).toBe(CLOSE_CODES.GAME_NOT_FOUND);
   });
 
-  it("someone else's game (waiting or played) → 4404, as for no such game (#188); nothing is sent", async () => {
+  it("someone else's private game (waiting or played) → 4403 GAME_PRIVATE (#201); nothing of it is sent", async () => {
     const alice = await createTestPlayer();
     const mallory = await createTestPlayer();
     const gameId = await createGame(alice, 'white');
@@ -316,8 +316,8 @@ describe('connecting to a game (GitHub issue #86)', () => {
       client.ws.on('message', (data) => received.push(data));
 
       expect(await client.closed).toEqual({
-        code: CLOSE_CODES.GAME_NOT_FOUND,
-        reason: 'Game not found',
+        code: CLOSE_CODES.GAME_PRIVATE,
+        reason: 'This game is private',
       });
       expect(received).toEqual([]);
     }

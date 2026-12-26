@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { LEVEL_CHARACTER_IDS } from '../engine/characters.js';
 import { BOT_LEVELS, CUSTOM_THINK_MS, type StrengthLimits } from '../engine/strength.js';
 import { DEFAULT_TIME_CONTROL } from '../game/types.js';
+import { visibilitySchema } from './games.validators.js';
 
 const wholeNumber = (name: string, min: number, max: number) =>
   z
@@ -37,6 +38,7 @@ export function buildCreateBotGameSchema(limits: StrengthLimits) {
         color: z
           .enum(['white', 'black', 'random'], { error: 'Must be "white", "black" or "random"' })
           .default('random'),
+        visibility: visibilitySchema,
         timeControl: z
           .object(
             {

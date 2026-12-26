@@ -9,7 +9,8 @@
  * values differ (your machine's .env, the server's .env). A missing or blank one stops the
  * server at startup, naming it. .env.example lists them all.
  *
- * Exception: the WebSocket limits (WS_*), the sign-in limits (RATE_LIMIT_*) and the chess engine
+ * Exception: the WebSocket limits (WS_*, MAX_SPECTATORS_PER_GAME), the sign-in limits
+ * (RATE_LIMIT_*) and the chess engine
  * settings (BOT_*, STOCKFISH_PATH) are optional, with defaults in the schema below (user's
  * choice: they are tuning values that rarely differ between machines, and a server without
  * Stockfish simply has no bot games). A
@@ -71,6 +72,9 @@ const envSchema = z.object({
   WS_STRIKES_BEFORE_CLOSE: z.coerce.number().int().min(1).default(3),
   // Per player: open WebSocket connections at once (one per game tab). One more is closed with 4429.
   WS_MAX_CONNECTIONS_PER_PLAYER: z.coerce.number().int().min(1).default(10),
+  // Per public game: people watching at once (GitHub issue #201), each counted once however many
+  // tabs they have open. One more is closed with 4430.
+  MAX_SPECTATORS_PER_GAME: z.coerce.number().int().min(1).default(50),
 
   // Sign-in and sign-up limits per IP address (GitHub issue #5, better-auth's limiter in
   // auth/auth.ts): this many attempts in a row, per route; the count starts again after 15

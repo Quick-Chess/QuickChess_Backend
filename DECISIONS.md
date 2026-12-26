@@ -2763,3 +2763,44 @@ signed-in players and so can't limit a route without a session.
   fail with the cleanup, the address key, `Retry-After` or the new window broken. The old
   cleanup test in `leftovers.test.ts` moved there. `bots.test.ts`: 31 bot games in a row → all
   201 (#195). Insights' 429 test is unchanged.
+
+## Step 100 — Public games, part 1: watching live (GitHub issue #201, epic #203)
+
+Decided by the maintainer on 26 Dec 2026 (the decisions in full are in #203).
+
+- **Public or private, chosen at creation, never changed.** `visibility` on `POST /games` and
+  `POST /games/bot`, default `private`. One setting for watching live now and for the saved game
+  later (#202). _Alternatives:_ two settings (spectators, saved visibility); changing it later.
+  Both refused: one clear choice that can't surprise the other player.
+- **This replaces part of Step 97 (#188)** ("spectating is not a feature"). Private games keep
+  every #188 rule except one: someone who isn't a player of a private game **being played** gets
+  `403 GAME_PRIVATE` (WebSocket `4403`), not `404`. That tells them a game exists with that id:
+  the maintainer's choice, for a clearer message. A waiting game shows anyone signed in a preview
+  (creator, colour, time control, `canJoin`, `canWatch`), never moves or clocks: the link was
+  shared to invite someone.
+- **One connection per user per game, one role.** Spectators use the players' WebSocket
+  (`/ws/games/<id>`), with `role` in `game_state`. A spectator who takes the empty seat keeps
+  the connection: the server switches it to a player's when the join's game update reaches the
+  WebSocket layer (`promoteSeatedSpectators`). _Alternative:_ a separate spectator socket, or
+  reconnecting after the join; refused (two sockets, a gap in updates).
+- **Spectators see what players see**, from the same `game_state`; a player's absence is
+  `disconnectMsLeft`, so spectators get no `opponent_presence` (it means "your opponent"). Hint
+  answers go only to the asking connection, as before; a spectator's actions get `NOT_A_PLAYER`
+  and the connection stays open. No delay: games aren't rated yet.
+- **The count, not the names.** `spectators` in every game view (`services/spectator-counts.ts`,
+  kept by the WebSocket layer), and a `spectators` message when it changes, at once and then at
+  most every 2 seconds per game, so a crowd doesn't flood the players. Each user counts once,
+  however many tabs. `playerIdsInGames` (online now, the admin's players in games) counts
+  players only; `/admin/live` adds `spectators` and `games.publicGames`.
+- **`MAX_SPECTATORS_PER_GAME`, default 50** (3 in the tests). The players and a watcher's next
+  tab are never refused. Spectator connections count toward `WS_MAX_CONNECTIONS_PER_PLAYER`.
+- **Signed-in users only**: every route still needs a session; the route inventory test is
+  unchanged. Admins have no special access.
+- **E2E order:** Quick-Chess/QuickChess_E2E#59 made the stranger tests accept the old and the new
+  answers first; the spectator tests (#57) keep only the new ones.
+- **Tests:** `ws-spectators.test.ts` (private `4403`, the spectator's state and count, actions
+  refused, two tabs counted once, the limit, joining on the same connection and the race, cancel,
+  the end, the 2-second pace); `ws-bot.test.ts` (a spectator of a public bot game never gets the
+  hint); `games.test.ts` and `bots.test.ts` (every `GET /games/:id` row, `visibility`
+  validation); `game-rooms.test.ts`; `env.test.ts`. Breaking the spectator guard, the seat
+  switch or the limit each made tests fail.

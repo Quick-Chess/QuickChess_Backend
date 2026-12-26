@@ -4,14 +4,23 @@
 import { z } from 'zod';
 import { GAME_ID_PATTERN } from '../game/game-id.js';
 
-/** POST /games — body is optional; no color means 'random'. */
+/**
+ * Public or private (GitHub issue #201), chosen at creation and never changed; private when not
+ * given. Also in POST /games/bot (validators/bots.validators.ts).
+ */
+export const visibilitySchema = z
+  .enum(['public', 'private'], { error: 'Must be "public" or "private"' })
+  .default('private');
+
+/** POST /games — body is optional; no color means 'random', no visibility means 'private'. */
 export const createGameSchema = z
   .object({
     color: z
       .enum(['white', 'black', 'random'], { error: 'Must be "white", "black" or "random"' })
       .default('random'),
+    visibility: visibilitySchema,
   })
-  .default({ color: 'random' });
+  .default({ color: 'random', visibility: 'private' });
 
 /**
  * GET /me/past-games?result=&opponent=&page= — all optional: all results, every opponent

@@ -49,6 +49,7 @@ describe('parseEnv', () => {
       WS_MESSAGE_BURST: 8,
       WS_STRIKES_BEFORE_CLOSE: 2,
       WS_MAX_CONNECTIONS_PER_PLAYER: 4,
+      MAX_SPECTATORS_PER_GAME: 50,
       RATE_LIMIT_SIGN_IN: 10,
       RATE_LIMIT_SIGN_UP: 5,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
@@ -91,6 +92,18 @@ describe('parseEnv', () => {
 
     expect(parseEnv({ ...REQUIRED })).toMatchObject(defaults);
     expect(parseEnv({ ...REQUIRED, ...blank })).toMatchObject(defaults);
+  });
+
+  it('MAX_SPECTATORS_PER_GAME (#201): optional, 50; a set value must be a whole number from 1', () => {
+    expect(parseEnv({ ...REQUIRED })).toMatchObject({ MAX_SPECTATORS_PER_GAME: 50 });
+    expect(parseEnv({ ...REQUIRED, MAX_SPECTATORS_PER_GAME: '200' })).toMatchObject({
+      MAX_SPECTATORS_PER_GAME: 200,
+    });
+    for (const bad of ['0', '-1', '2.5', 'many']) {
+      expect(parseError({ ...VALID, MAX_SPECTATORS_PER_GAME: bad })).toContain(
+        'MAX_SPECTATORS_PER_GAME',
+      );
+    }
   });
 
   it('a WebSocket limit set to a bad value → refuses to start, naming it', () => {

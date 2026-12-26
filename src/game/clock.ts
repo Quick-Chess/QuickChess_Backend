@@ -100,9 +100,10 @@ export function buildPlayerView(player: Player): PlayerView {
 
 /**
  * The game as browsers see it, with times as of `now`. Every field is listed, so a field added
- * to Game is not sent until it is added here too.
+ * to Game is not sent until it is added here too. `spectators`: how many are watching (#201),
+ * known only to the WebSocket layer (services/spectator-counts.ts).
  */
-export function buildGameView(game: Game, now: number): GameView {
+export function buildGameView(game: Game, now: number, spectators = 0): GameView {
   const getMsLeft = (deadline: number | null) =>
     deadline === null ? null : Math.max(0, deadline - now);
   return {
@@ -123,6 +124,8 @@ export function buildGameView(game: Game, now: number): GameView {
     drawOffer: game.drawOffer,
     result: game.result,
     bot: buildBotView(game.bot),
+    visibility: game.visibility,
+    spectators,
     takebacks: game.takebacks,
     hintsUsed: game.hintsUsed,
     hintsLeft: game.bot ? Math.max(0, HINTS_PER_GAME - game.hintsUsed) : null,

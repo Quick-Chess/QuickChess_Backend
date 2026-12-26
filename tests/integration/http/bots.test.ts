@@ -207,7 +207,7 @@ describe('POST /games/bot', () => {
     expect(['white', 'black']).toContain(random.body.yourColor);
   });
 
-  it('GET /games/:id: its one person reads it with their colour; anyone else → 404 (#188)', async () => {
+  it('GET /games/:id: its one person reads it with their colour; anyone else → 403 GAME_PRIVATE (#188, #201)', async () => {
     const player = await createTestPlayer();
     const started = await startBotGame(player, { level: 2, color: 'white' });
     const gameId = started.body.gameId as string;
@@ -219,11 +219,40 @@ describe('POST /games/bot', () => {
     expect(own.status).toBe(200);
     expect(own.body).toMatchObject({
       status: 'active',
+      role: 'player',
       yourColor: 'white',
+      visibility: 'private',
       bot: { color: 'black' },
     });
-    expect(other.status).toBe(404);
-    expect(other.body.error.code).toBe('GAME_NOT_FOUND');
+    expect(other.status).toBe(403);
+    expect(other.body.error.code).toBe('GAME_PRIVATE');
+  });
+
+  it('a public bot game (#201): visibility in the request; anyone signed in reads the spectator view', async () => {
+    const player = await createTestPlayer();
+    const started = await startBotGame(player, { level: 2, color: 'white', visibility: 'public' });
+    expect(started.status).toBe(201);
+    expect(started.body).toMatchObject({ visibility: 'public', role: 'player' });
+
+    const stranger = await createTestPlayer();
+    const watched = await request(app)
+      .get(`/games/${started.body.gameId as string}`)
+      .set('Cookie', stranger.cookie);
+
+    expect(watched.status).toBe(200);
+    expect(watched.body).toMatchObject({
+      role: 'spectator',
+      yourColor: null,
+      status: 'active',
+      bot: { color: 'black' },
+    });
+  });
+
+  it('a bad visibility in a bot game → 400 VALIDATION_ERROR', async () => {
+    const res = await startBotGame(await createTestPlayer(), { level: 2, visibility: 'everyone' });
+
+    expect(res.status).toBe(400);
+    expect(JSON.stringify(res.body.error.details)).toContain('visibility');
   });
 
   it('a custom Elo, with and without a think time; 10+0 may be named', async () => {

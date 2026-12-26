@@ -1,8 +1,8 @@
 /**
  * Game rooms — which connections should receive updates for which game.
  *
- * A "room" is the set of connections to one game (normally the two players; one player with two
- * tabs open is two connections). A connection belongs to one game for its whole life (the game
+ * A "room" is the set of connections to one game: its players' and, in a public game, its
+ * spectators' (GitHub issue #201). One user with two tabs open is two connections. A connection belongs to one game for its whole life (the game
  * id is in the URL it was opened with), and is in that game's room once its session and seat
  * were checked.
  */
@@ -23,6 +23,11 @@ export interface Connection {
   player?: Player;
   /** Set with `player`: the better-auth session it was opened with (GitHub issue #131). */
   session?: ConnectionSession;
+  /**
+   * Set with `player` (GitHub issue #201): one of the game's players, or a spectator of a public
+   * game. A spectator who takes the empty seat becomes a player on this same connection.
+   */
+  role?: 'player' | 'spectator';
   /**
    * Messages that arrived while the session was still being checked, handled in order once
    * 'authenticated' is sent and dropped if the connection is refused (ws-server.ts). Empty after.
@@ -74,9 +79,20 @@ export class GameRooms {
     return true;
   }
 
-  /** Does this player have at least one connection in this game's room? */
+  /** Does this player have at least one connection in this game's room, as a player? */
   hasPlayer(gameId: string, playerId: string): boolean {
-    return this.connectionsIn(gameId).some((c) => c.player?.playerId === playerId);
+    return this.connectionsIn(gameId).some(
+      (c) => c.role === 'player' && c.player?.playerId === playerId,
+    );
+  }
+
+  /** The users watching this game now (#201), each once however many connections they have. */
+  spectatorIdsIn(gameId: string): Set<string> {
+    const ids = new Set<string>();
+    for (const c of this.connectionsIn(gameId)) {
+      if (c.role === 'spectator' && c.player) ids.add(c.player.playerId);
+    }
+    return ids;
   }
 
   /** Every connection in this game's room. */
