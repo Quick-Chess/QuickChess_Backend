@@ -221,6 +221,47 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
     expect(errorOf(unknown)).toEqual({ code: 'GAME_NOT_FOUND', message: 'Game not found' });
   });
 
+  it('anyone else who has a game of their own → 409 GAME_IN_PROGRESS pointing at theirs, whatever the game (#175)', async () => {
+    const [alice, bob, carol, dave] = [
+      await newPlayer(),
+      await newPlayer(),
+      await newPlayer(),
+      await newPlayer(),
+    ];
+    const publicWaiting = await createGame(alice, { visibility: 'public' });
+    const publicPlayed = await createGame(bob, { visibility: 'public' });
+    await joinGame(dave, publicPlayed.body.gameId).expect(200);
+    const carolsGame = await createGame(carol);
+
+    for (const gameId of [publicWaiting.body.gameId, publicPlayed.body.gameId]) {
+      const res = await read(carol, gameId);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatchObject({
+        code: 'GAME_IN_PROGRESS',
+        details: { gameId: carolsGame.body.gameId, status: 'waiting' },
+      });
+    }
+    // Her own game, and the others' own games, still open.
+    expect((await read(carol, carolsGame.body.gameId)).status).toBe(200);
+    expect((await read(dave, publicPlayed.body.gameId)).status).toBe(200);
+  });
+
+  it('free again once their game is cancelled: a public game opens as before', async () => {
+    const [alice, carol] = [await newPlayer(), await newPlayer()];
+    const publicWaiting = await createGame(alice, { visibility: 'public' });
+    const carolsGame = await createGame(carol);
+    expect((await read(carol, publicWaiting.body.gameId)).status).toBe(409);
+
+    await request(app)
+      .delete(`/games/${carolsGame.body.gameId}`)
+      .set('Cookie', carol.cookie)
+      .expect(204);
+
+    const res = await read(carol, publicWaiting.body.gameId);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ role: 'visitor', canWatch: true });
+  });
+
   it('an admin who is not in a private game → 403 too (no special access)', async () => {
     const [alice, bob] = [await newPlayer(), await newPlayer()];
     const created = await createGame(alice);

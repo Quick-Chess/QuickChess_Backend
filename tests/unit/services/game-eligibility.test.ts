@@ -8,6 +8,7 @@ import type { Game, Player } from '../../../src/game/types.js';
 import {
   createGameEligibility,
   joinGameEligibility,
+  watchGameEligibility,
 } from '../../../src/services/game-eligibility.js';
 import { clearGames, createGame, joinGame } from '../../../src/services/games.service.js';
 
@@ -94,5 +95,19 @@ describe('joinGameEligibility, in order', () => {
     joinGameEligibility(game, newPlayer().playerId, undefined);
 
     expect(seatsOf(game)).toBe(before);
+  });
+});
+
+describe('watchGameEligibility (someone who is not a player in the game)', () => {
+  it('no game of their own → allowed', () => {
+    expect(() => watchGameEligibility(undefined)).not.toThrow();
+  });
+
+  it('a waiting or an active game of their own → 409 GAME_IN_PROGRESS pointing at it', () => {
+    const waiting = createGame(newPlayer(), 'white');
+    expect(() => watchGameEligibility(waiting)).toThrow(inProgress(waiting));
+
+    const active = joinGame(createGame(newPlayer(), 'white').gameId, newPlayer());
+    expect(() => watchGameEligibility(active)).toThrow(inProgress(active));
   });
 });

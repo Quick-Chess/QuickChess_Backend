@@ -61,7 +61,12 @@ import { isAllowedOrigin } from '../lib/auth/allowed-origins.js';
 import { getClientIp } from '../lib/client-ip.js';
 import { AppError, buildFieldIssues, type FieldIssue } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { emitGameUpdated, onGameRemoved, onGameUpdated } from '../services/game-events.js';
+import {
+  emitGameUpdated,
+  onGameRemoved,
+  onGameUpdated,
+  onSeatTaken,
+} from '../services/game-events.js';
 import * as gamesService from '../services/games.service.js';
 import { requestHint } from '../services/bot-hints.service.js';
 import {
@@ -110,6 +115,9 @@ const CLOSE_REASONS: Record<ClosingReason, string> = {
   banned: 'Account suspended',
   ended: 'Session ended',
 };
+
+/** The reason sent with PLAYING_ANOTHER_GAME (4431, #175). */
+const PLAYING_ANOTHER_GAME_REASON = 'You are playing another game';
 
 /** How long a session ended on purpose is remembered for connections still checking theirs. */
 const RECENTLY_ENDED_MS = 60_000;
@@ -277,6 +285,21 @@ export function attachWebSocketServer(
     const room = rooms.connectionsIn(game.gameId);
     for (const connection of room) {
       sendGameState(connection, game);
+    }
+  });
+
+  // ── A player took a seat: they stop watching other games (one game per player, #175) ──
+  // Their connections to the game they took a seat in stay: a spectator who took the empty seat
+  // plays on that connection (promoteSeatedSpectators).
+  const stopListeningToSeats = onSeatTaken(({ gameId, playerId }) => {
+    for (const connection of connections.values()) {
+      if (connection.role !== 'spectator' || connection.player?.playerId !== playerId) continue;
+      if (connection.gameId === gameId) continue;
+      logger.info('spectator closed: took a seat in another game', {
+        ...getConnectionLogFields(connection),
+        seatGameId: gameId,
+      });
+      connection.socket.close(CLOSE_CODES.PLAYING_ANOTHER_GAME, PLAYING_ANOTHER_GAME_REASON);
     }
   });
 
@@ -554,6 +577,9 @@ export function attachWebSocketServer(
       if (error.code === 'GAME_PRIVATE') {
         logger.info('spectator refused: private game', getConnectionLogFields(connection));
         connection.socket.close(CLOSE_CODES.GAME_PRIVATE, 'This game is private');
+      } else if (error.code === 'GAME_IN_PROGRESS') {
+        logger.info('spectator refused: playing another game', getConnectionLogFields(connection));
+        connection.socket.close(CLOSE_CODES.PLAYING_ANOTHER_GAME, PLAYING_ANOTHER_GAME_REASON);
       } else {
         connection.socket.close(CLOSE_CODES.GAME_NOT_FOUND, 'Game not found');
       }
@@ -795,6 +821,7 @@ export function attachWebSocketServer(
       countTimers.clear();
       stopListening();
       stopListeningToRemovals();
+      stopListeningToSeats();
       stopListeningToSessions();
       for (const connection of connections.values()) {
         connection.socket.close(CLOSE_CODES.SERVER_SHUTDOWN, 'Server shutting down');

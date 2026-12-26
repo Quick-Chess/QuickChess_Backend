@@ -10,6 +10,7 @@ import type { Game } from '../game/types.js';
 const emitter = new EventEmitter();
 const GAME_UPDATED = 'game-updated';
 const GAME_REMOVED = 'game-removed';
+const SEAT_TAKEN = 'seat-taken';
 
 /** Announce that a game's state changed (someone joined, a move was made, ...). */
 export function emitGameUpdated(game: Game): void {
@@ -37,5 +38,27 @@ export function onGameRemoved(listener: (gameId: string) => void): () => void {
   emitter.on(GAME_REMOVED, listener);
   return () => {
     emitter.off(GAME_REMOVED, listener);
+  };
+}
+
+/** A player who now has a seat in a game: its creator, or the player who joined it. */
+export interface SeatTaken {
+  gameId: string;
+  playerId: string;
+}
+
+/**
+ * Announce that a player took a seat (created a game, against a person or the computer, or
+ * joined one). The WebSocket layer stops their watching elsewhere: one game per player (#175).
+ */
+export function emitSeatTaken(seat: SeatTaken): void {
+  emitter.emit(SEAT_TAKEN, seat);
+}
+
+/** Listen for seats taken. Returns a function that stops listening. */
+export function onSeatTaken(listener: (seat: SeatTaken) => void): () => void {
+  emitter.on(SEAT_TAKEN, listener);
+  return () => {
+    emitter.off(SEAT_TAKEN, listener);
   };
 }

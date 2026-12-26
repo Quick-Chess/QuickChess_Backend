@@ -12,8 +12,8 @@ JSON object with a `type`.
    `{ "type": "authenticated", "player" }`, the current `game_state` and, to a player,
    `opponent_presence`, with no message from you. Otherwise it closes the connection: `4401` (no
    session, or it expired or ended: sign in again), `4404` (no such game), `4403` (a private game
-   that isn't yours, GitHub issue #201) or `4430` (a public game with as many spectators as it
-   takes). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
+   that isn't yours, GitHub issue #201), `4431` (you have a game of your own and this isn't it:
+   one game per player, #207) or `4430` (a public game with as many spectators as it takes). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
    are held while the session is checked and handled in order after the state; if the
    connection is refused they are dropped. Older pages send a move right after a reload, #131.)
    **The Android app** connects like the website, with its cookie
@@ -219,17 +219,18 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                                                        |
-| ------ | --------------------------------------------------------------------------------------------- |
-| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it            |
-| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                 |
-| `4403` | A private game that isn't yours (#201): nobody may watch it. Don't retry                      |
-| `4404` | No such game (never existed, removed, or finished: see past games): don't retry               |
-| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in |
-| `4429` | Too many messages, or too many connections: don't retry                                       |
-| `4430` | A public game already has `MAX_SPECTATORS_PER_GAME` spectators (#201): try again later        |
-| `1001` | Server shutting down (reconnect when it is back)                                              |
-| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later   |
+| Code   | Reason                                                                                                                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it                                                                                                                |
+| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                                                                                                                     |
+| `4403` | A private game that isn't yours (#201): nobody may watch it. Don't retry                                                                                                                          |
+| `4404` | No such game (never existed, removed, or finished: see past games): don't retry                                                                                                                   |
+| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in                                                                                                     |
+| `4429` | Too many messages, or too many connections: don't retry                                                                                                                                           |
+| `4430` | A public game already has `MAX_SPECTATORS_PER_GAME` spectators (#201): try again later                                                                                                            |
+| `4431` | You have a game of your own, so you may not watch this one (#175, #207): go to yours (`GET /me/game`), don't retry. Also sent to your spectator connections when you create, join or start a game |
+| `1001` | Server shutting down (reconnect when it is back)                                                                                                                                                  |
+| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later                                                                                                       |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
@@ -253,6 +254,11 @@ below them.
 - **Spectators per game:** at most `MAX_SPECTATORS_PER_GAME` (50) people watch one game, each
   counted once however many tabs they have. One more is closed with `4430`; a watcher's next tab
   and the players are never refused.
+- **Not while you have a game** (one game per player, #175, #207): someone with a game of their
+  own, waiting or being played, is closed with `4431` at anyone else's game. Watching, then
+  creating, joining or starting a game against the computer closes their spectator connections
+  to other games with `4431` (the count drops). Taking the empty seat of the game they watch
+  keeps that connection: they play on it.
 - **Per IP:** not yet. The real client IP is known since GitHub issue #6 (`TRUST_PROXY_HOPS`,
   `lib/client-ip.ts`; it is in every WebSocket log line), so a per-IP limit can be added later.
 
