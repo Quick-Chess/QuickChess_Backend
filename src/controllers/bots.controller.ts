@@ -27,9 +27,11 @@ export const getBots: RequestHandler = async (_req, res) => {
  * POST /games/bot { level } | { elo, thinkMs? }, color?, timeControl? (logged in)
  * → 201 { ...game, yourColor }: an active game against the computer.
  *   400 VALIDATION_ERROR  a bad level, elo, thinkMs, color or time control
- *   409 BOT_GAME_LIMIT    already playing the computer (details.gameId)
+ *   409 GAME_IN_PROGRESS  you already have a game, against a person or the computer (#175;
+ *                         details: { gameId, status })
  *   503 BOT_UNAVAILABLE   bot games are off, or the engine can't run
- *   503 BOT_BUSY          too many games on the server (Retry-After: 30)
+ *   503 TOO_MANY_LIVE_GAMES  the server already holds MAX_LIVE_GAMES games
+ *   503 BOT_BUSY          MAX_BOT_GAMES bot games are being played (Retry-After: 30)
  */
 export const createBotGame: RequestHandler = async (req, res) => {
   const player = getPlayer(res);

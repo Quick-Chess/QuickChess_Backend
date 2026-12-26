@@ -69,15 +69,19 @@ describe('POST /games', () => {
   });
 
   it('"random" (and no body at all) seats the creator as white or black', async () => {
-    const alice = await newPlayer();
+    // Two creators: one game per player (#175).
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
 
     const withRandom = await createGame(alice, { color: 'random' });
-    const withoutBody = await createGame(alice);
+    const withoutBody = await createGame(bob);
 
-    for (const res of [withRandom, withoutBody]) {
+    for (const [res, creator] of [
+      [withRandom, alice],
+      [withoutBody, bob],
+    ] as const) {
       expect(res.status).toBe(201);
       expect(['white', 'black']).toContain(res.body.yourColor);
-      expect(res.body[res.body.yourColor]).toEqual({ name: alice.name });
+      expect(res.body[res.body.yourColor]).toEqual({ name: creator.name });
     }
   });
 
@@ -183,9 +187,14 @@ describe('GET /games/:id (its players only)', () => {
   });
 
   it('anyone else (waiting or played) → 404, the same answer as an id with no live game', async () => {
-    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+    const [alice, bob, carol, dave] = [
+      await newPlayer(),
+      await newPlayer(),
+      await newPlayer(),
+      await newPlayer(),
+    ];
     const waiting = await createGame(alice);
-    const played = await createGame(alice);
+    const played = await createGame(dave); // one game per player (#175)
     await joinGame(bob, played.body.gameId).expect(200);
 
     const unknown = await read(carol, 'ABCDEFGH');
@@ -356,5 +365,53 @@ describe('POST /games/:id/join', () => {
     const res = await request(app).post(`/games/${created.body.gameId}/join`);
 
     expect(res.status).toBe(401);
+  });
+});
+
+describe('one game per player (#175): 409 GAME_IN_PROGRESS with your game', () => {
+  const inProgress = (gameId: string, status: 'waiting' | 'active') => ({
+    code: 'GAME_IN_PROGRESS',
+    message: 'You already have a game: finish or cancel it first',
+    details: { gameId, status },
+  });
+
+  it('POST /games while your game waits, then while it is played', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const { gameId } = (await createGame(alice, { color: 'white' }).expect(201)).body;
+
+    const again = await createGame(alice, { color: 'black' });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatchObject(inProgress(gameId, 'waiting'));
+
+    await joinGame(bob, gameId).expect(200);
+    for (const player of [alice, bob]) {
+      const res = await createGame(player);
+      expect(res.status).toBe(409);
+      expect(res.body.error).toMatchObject(inProgress(gameId, 'active'));
+    }
+  });
+
+  it('POST /games/:id/join while your own game waits: refused, and both games stay as they were', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const alices = (await createGame(alice).expect(201)).body.gameId as string;
+    const bobs = (await createGame(bob).expect(201)).body.gameId as string;
+
+    const res = await joinGame(bob, alices);
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatchObject(inProgress(bobs, 'waiting'));
+
+    expect((await joinGame(alice, alices)).body.status).toBe('waiting'); // her own link still works
+    expect((await joinGame(bob, bobs)).body.status).toBe('waiting');
+  });
+
+  it('free again once the game is over: create and join work', async () => {
+    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+    const { gameId } = (await createGame(alice).expect(201)).body;
+    await joinGame(bob, gameId).expect(200);
+    resign(gameId as string, alice.playerId);
+
+    const next = await createGame(alice).expect(201);
+    await joinGame(bob, next.body.gameId).expect(200);
+    await createGame(carol).expect(201);
   });
 });

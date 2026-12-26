@@ -18,11 +18,11 @@ export const getMe: RequestHandler = (_req, res) => {
 };
 
 /**
- * GET /me/games (logged in) → 200 [GameSummary, …], newest first:
- * your games waiting for an opponent or in progress. Finished ones: GET /me/past-games.
+ * GET /me/game (logged in) → 200 GameSummary or null: your game waiting for an opponent or in
+ * progress (one at most, GitHub issue #175). Finished ones: GET /me/past-games.
  */
-export const listMyCurrentGames: RequestHandler = (_req, res) => {
-  res.json(gamesService.listCurrentGamesOf(getPlayer(res).playerId));
+export const getMyCurrentGame: RequestHandler = (_req, res) => {
+  res.json(gamesService.getCurrentGameOf(getPlayer(res).playerId));
 };
 
 /**

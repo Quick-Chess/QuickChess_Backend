@@ -84,14 +84,10 @@ function generateUniqueGameId(): string {
 
 /**
  * Create a game with the creator in their chosen seat. The other seat stays empty.
- *   503 TOO_MANY_LIVE_GAMES  the server already holds MAX_LIVE_GAMES games
- *
- * Every game in memory counts: waiting and being played. The slot is free once the game ends
- * (or the waiting game is cancelled or removed).
+ * The checks: checkCanTakeSeat (409 GAME_IN_PROGRESS, 503 TOO_MANY_LIVE_GAMES).
  */
 export function createGame(creator: Player, colorChoice: ColorChoice): Game {
-  requireRealPlayer(creator);
-  requireLiveGameSlot();
+  checkCanTakeSeat(creator);
   return addWaitingGame(creator, colorChoice);
 }
 
@@ -99,9 +95,8 @@ export function createGame(creator: Player, colorChoice: ColorChoice): Game {
  * Start a game against the computer (GitHub issue #60): the player in their chosen seat, the bot
  * in the other, already active. The bot loop (services/bot-player.service.ts) hears the update
  * and plays the bot's moves; if the bot is White it moves first.
- *   409 BOT_GAME_LIMIT  the player already has an active bot game (details.gameId: that game)
- *   503 BOT_BUSY        MAX_BOT_GAMES bot games are being played, or the server holds
- *                       MAX_LIVE_GAMES games (a bot game takes a slot like any other)
+ * The checks: checkCanTakeSeat for the player (409 GAME_IN_PROGRESS, 503 TOO_MANY_LIVE_GAMES),
+ * then 503 BOT_BUSY when MAX_BOT_GAMES bot games are being played.
  * The strength is checked by the caller (engine/strength.ts, resolveBotStrength), and whether
  * bot games are on (services/bots.service.ts, #62).
  */
@@ -112,8 +107,8 @@ export function createBotGame(
   engine: string | null,
   characterId: string | null = null,
 ): Game {
-  requireRealPlayer(player);
-  requireBotGameSlot(player.playerId);
+  checkCanTakeSeat(player);
+  requireBotGameSlot();
   const game = addWaitingGame(player, colorChoice);
   const botColor: Color = game.white ? 'black' : 'white';
   game[botColor] = botPlayer(strength, characterId);
@@ -130,20 +125,6 @@ export function createBotGame(
   return game;
 }
 
-/**
- * The player's active bot game, if any (deadlines checked first, so a game whose time ran out
- * doesn't count). One at a time per player (#62): the lobby offers "Continue" for it.
- */
-export function findActiveBotGameOf(playerId: string): Game | undefined {
-  const now = Date.now();
-  for (const game of games.values()) {
-    if (!game.bot || getColorOf(game, playerId) === undefined) continue;
-    if (endGameIfTimeIsUp(game, now)) emitGameUpdated(game);
-    if (game.status === 'active') return game;
-  }
-  return undefined;
-}
-
 /** Bot games being played right now (MAX_BOT_GAMES). */
 export function countActiveBotGames(): number {
   let count = 0;
@@ -151,28 +132,69 @@ export function countActiveBotGames(): number {
   return count;
 }
 
-/** The checks before a bot game is created; see createBotGame. */
-function requireBotGameSlot(playerId: string): void {
-  const current = findActiveBotGameOf(playerId);
-  if (current) {
-    throw new ConflictError('You are already playing the computer: finish that game first', {
-      code: 'BOT_GAME_LIMIT',
-      details: { gameId: current.gameId },
-    });
-  }
+/**
+ * 503 BOT_BUSY when MAX_BOT_GAMES bot games are being played. The server's limit on all games
+ * (MAX_LIVE_GAMES) is checked before, in checkCanTakeSeat.
+ */
+function requireBotGameSlot(): void {
   const botGames = countActiveBotGames();
-  if (botGames >= env.MAX_BOT_GAMES || games.size >= env.MAX_LIVE_GAMES) {
-    logger.warn('bot game refused: server busy', {
-      botGames,
-      botLimit: env.MAX_BOT_GAMES,
-      liveGames: games.size,
-      liveLimit: env.MAX_LIVE_GAMES,
-    });
+  if (botGames >= env.MAX_BOT_GAMES) {
+    logger.warn('bot game refused: server busy', { botGames, botLimit: env.MAX_BOT_GAMES });
     throw new ServiceUnavailableError(
       'The computer is busy with other games. Try again in a moment.',
       { code: 'BOT_BUSY' },
     );
   }
+}
+
+// ── Taking a seat: one game per player (GitHub issue #175) ───────────────────
+
+/**
+ * Every check before a player takes a seat, in one place: creating a game (`game` not given),
+ * starting one against the computer, and joining (`game` given). In order:
+ *   'already-in'              joining a game the player is already in (their own link, a
+ *                             refresh, another tab or device): the caller opens it unchanged
+ *   409 GAME_IN_PROGRESS      the player has a game, waiting for an opponent or being played,
+ *                             against a person or the computer: one at a time (#175). Never
+ *                             cancelled for them. details: { gameId, status }
+ *   503 TOO_MANY_LIVE_GAMES   creating, and the server already holds MAX_LIVE_GAMES games
+ *   409 GAME_FULL             joining, and both seats are taken
+ * Your own game comes before the server's limit, so a player who has one is told where it is.
+ */
+function checkCanTakeSeat(player: Player, game?: Game): 'already-in' | 'ok' {
+  requireRealPlayer(player);
+  if (game && getColorOf(game, player.playerId)) return 'already-in';
+
+  const current = findCurrentGameOf(player.playerId);
+  if (current) {
+    throw new ConflictError('You already have a game: finish or cancel it first', {
+      code: 'GAME_IN_PROGRESS',
+      details: { gameId: current.gameId, status: current.status },
+    });
+  }
+
+  if (!game) {
+    requireLiveGameSlot();
+  } else if (game.white && game.black) {
+    throw new ConflictError('This game already has two players', { code: 'GAME_FULL' });
+  }
+  return 'ok';
+}
+
+/**
+ * The player's game in memory, waiting for an opponent or being played (at most one, #175).
+ * Deadlines are checked first, so a game whose time ran out, or a waiting game whose creator has
+ * been away too long, doesn't count. Finished games have already left memory (#177).
+ */
+function findCurrentGameOf(playerId: string): Game | undefined {
+  const now = Date.now();
+  for (const game of games.values()) {
+    if (!getColorOf(game, playerId)) continue;
+    if (removeIfCreatorAway(game, now)) continue;
+    if (endGameIfTimeIsUp(game, now)) emitGameUpdated(game);
+    if (game.status !== 'finished') return game;
+  }
+  return undefined;
 }
 
 /** 503 TOO_MANY_LIVE_GAMES when the server already holds MAX_LIVE_GAMES games. */
@@ -287,26 +309,19 @@ export function verifyPlayerInGame(gameId: string, playerId: string): { game: Ga
  * the first move.
  *
  * Calling it again as someone who is already a player (the creator opening their own link,
- * or the joiner's browser retrying) is harmless: the game is returned unchanged.
- * Throws 404 GAME_NOT_FOUND, or 409 GAME_FULL if both seats are taken by other players.
+ * a refresh, another tab or device) is harmless: the game is returned unchanged.
+ * Throws 404 GAME_NOT_FOUND, then checkCanTakeSeat's 409 GAME_IN_PROGRESS and 409 GAME_FULL.
  */
 export function joinGame(gameId: string, player: Player): Game {
-  const now = Date.now();
   const game = getGame(gameId);
-
-  requireRealPlayer(player);
-  if (getColorOf(game, player.playerId)) return game;
-
-  if (game.status !== 'waiting') {
-    throw new ConflictError('This game already has two players', { code: 'GAME_FULL' });
-  }
+  if (checkCanTakeSeat(player, game) === 'already-in') return game;
 
   if (game.white === null) {
     game.white = { ...player };
   } else {
     game.black = { ...player };
   }
-  startGame(game, now);
+  startGame(game, Date.now());
   logger.info('game joined', { gameId });
 
   // Tells the WebSocket layer, so the creator's browser learns "your opponent is here".
@@ -884,40 +899,29 @@ function finishGame(game: Game, result: GameResult, now: number): void {
   removeFinishedGame(game);
 }
 
-// ── A player's current games ─────────────────────────────────────────────────
+// ── A player's current game ──────────────────────────────────────────────────
 
 /**
- * The games in server memory this player is in that are waiting for an opponent or being
- * played, newest first, at most `limit` (the lobby's "your current games"). Goes through every
- * game in memory. Deadlines are checked first, so a game whose time ran out (or a waiting game
- * whose creator has been away too long) is left out.
+ * The player's game waiting for an opponent or being played, or null (one at most, #175): the
+ * lobby's "your current game", and where the app takes a player after signing in (frontend #163).
  * Finished games are in "past games" (game-records.service.ts), read from the database.
  */
-export function listCurrentGamesOf(playerId: string, limit = 10): GameSummary[] {
-  const now = Date.now();
-  const mine: GameSummary[] = [];
+export function getCurrentGameOf(playerId: string): GameSummary | null {
+  const game = findCurrentGameOf(playerId);
+  const yourColor = game && getColorOf(game, playerId);
+  if (!game || !yourColor) return null;
 
-  for (const game of games.values()) {
-    const yourColor = getColorOf(game, playerId);
-    if (!yourColor) continue;
-    if (removeIfCreatorAway(game, now)) continue;
-    if (endGameIfTimeIsUp(game, now)) emitGameUpdated(game);
-    if (game.status === 'finished') continue;
-
-    const opponent = game[getOppositeColor(yourColor)];
-    mine.push({
-      gameId: game.gameId,
-      status: game.status,
-      yourColor,
-      opponent: opponent && buildPlayerView(opponent),
-      movesPlayed: game.moves.length,
-      bot: buildBotView(game.bot),
-      takebacks: game.takebacks,
-      createdAt: game.createdAt,
-    });
-  }
-
-  return mine.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, limit);
+  const opponent = game[getOppositeColor(yourColor)];
+  return {
+    gameId: game.gameId,
+    status: game.status,
+    yourColor,
+    opponent: opponent && buildPlayerView(opponent),
+    movesPlayed: game.moves.length,
+    bot: buildBotView(game.bot),
+    takebacks: game.takebacks,
+    createdAt: game.createdAt,
+  };
 }
 
 // ── Housekeeping ─────────────────────────────────────────────────────────────

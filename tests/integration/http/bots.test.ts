@@ -291,14 +291,14 @@ describe('POST /games/bot', () => {
     expect(engine.requests).toHaveLength(0);
   });
 
-  it('409 BOT_GAME_LIMIT: one bot game at a time, with the current game’s id', async () => {
+  it('409 GAME_IN_PROGRESS: one game at a time (#175), with the current game’s id', async () => {
     const player = await createTestPlayer();
     const first = await startBotGame(player, { level: 1, color: 'white' });
     const second = await startBotGame(player, { level: 5 });
     expect(second.status).toBe(409);
     expect(second.body.error).toMatchObject({
-      code: 'BOT_GAME_LIMIT',
-      details: { gameId: first.body.gameId },
+      code: 'GAME_IN_PROGRESS',
+      details: { gameId: first.body.gameId, status: 'active' },
     });
 
     // Once it is over, a new one can start.
@@ -306,12 +306,26 @@ describe('POST /games/bot', () => {
     expect((await startBotGame(player, { level: 5 })).status).toBe(201);
   });
 
-  it('a game against a person doesn’t count against the limit', async () => {
+  it('a game against a person counts too, waiting or being played → 409 GAME_IN_PROGRESS (#175)', async () => {
     const player = await createTestPlayer();
     const other = await createTestPlayer();
     const human = createHumanGame(player, 'white');
+    const waiting = await startBotGame(player, { level: 1 });
+    expect(waiting.status).toBe(409);
+    expect(waiting.body.error).toMatchObject({
+      code: 'GAME_IN_PROGRESS',
+      details: { gameId: human.gameId, status: 'waiting' },
+    });
+
     joinGame(human.gameId, other);
-    expect((await startBotGame(player, { level: 1 })).status).toBe(201);
+    for (const who of [player, other]) {
+      const res = await startBotGame(who, { level: 1 });
+      expect(res.body.error).toMatchObject({
+        code: 'GAME_IN_PROGRESS',
+        details: { gameId: human.gameId, status: 'active' },
+      });
+    }
+    expect(engine.requests).toHaveLength(0);
   });
 
   it('503 BOT_BUSY with Retry-After: 30 when MAX_BOT_GAMES (3) are being played', async () => {
@@ -325,12 +339,12 @@ describe('POST /games/bot', () => {
     expect(res.body.error.code).toBe('BOT_BUSY');
   });
 
-  it('503 BOT_BUSY when the server holds MAX_LIVE_GAMES (10) games', async () => {
+  it('503 TOO_MANY_LIVE_GAMES (no Retry-After) when the server holds MAX_LIVE_GAMES (10) games, as for any create (#175)', async () => {
     for (let i = 0; i < 10; i++) createHumanGame(await createTestPlayer(), 'white');
     const res = await startBotGame(await createTestPlayer(), { level: 1 });
     expect(res.status).toBe(503);
-    expect(res.headers['retry-after']).toBe('30');
-    expect(res.body.error.code).toBe('BOT_BUSY');
+    expect(res.headers['retry-after']).toBeUndefined();
+    expect(res.body.error.code).toBe('TOO_MANY_LIVE_GAMES');
   });
 
   it('503 BOT_UNAVAILABLE when bot games are switched off, before anything is checked', async () => {
@@ -382,12 +396,12 @@ describe('POST /games/bot', () => {
 });
 
 describe('the lobby, past games and stats (opponent filters)', () => {
-  it('GET /me/games lists the active bot game with its bot, so the app can offer “Continue”', async () => {
+  it('GET /me/game is the bot game with its bot, so the app can offer “Continue”', async () => {
     const player = await createTestPlayer();
     const created = await startBotGame(player, { level: 4, color: 'white' });
-    const res = await request(app).get('/me/games').set('Cookie', player.cookie);
+    const res = await request(app).get('/me/game').set('Cookie', player.cookie);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual([
+    expect(res.body).toEqual(
       expect.objectContaining({
         gameId: created.body.gameId,
         status: 'active',
@@ -399,7 +413,7 @@ describe('the lobby, past games and stats (opponent filters)', () => {
           characterId: 'ferris',
         },
       }),
-    ]);
+    );
   });
 
   it('counts and filters a mix of human, bot, aborted and takeback games', async () => {

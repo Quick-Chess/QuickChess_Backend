@@ -168,15 +168,17 @@ describe('GET /me/stats', () => {
   });
 });
 
-describe('GET /me/games (current games only)', () => {
-  it('a finished game is no longer listed (it is in /me/past-games)', async () => {
+describe('GET /me/game (the current game only)', () => {
+  it('a finished game is no longer your game (it is in /me/past-games); a new one is', async () => {
     const alice = await newAccount('alice');
     const bob = await newAccount('bob');
     finishedGame(alice.player, bob.player, bob.player);
+
+    expect((await get('/me/game', alice.cookie)).text).toBe('null');
+
     const { gameId: waiting } = createGame(alice.player, 'black');
+    const res = await get('/me/game', alice.cookie);
 
-    const res = await get('/me/games', alice.cookie);
-
-    expect(res.body).toEqual([expect.objectContaining({ gameId: waiting, status: 'waiting' })]);
+    expect(res.body).toEqual(expect.objectContaining({ gameId: waiting, status: 'waiting' }));
   });
 });

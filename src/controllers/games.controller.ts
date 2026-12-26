@@ -9,7 +9,10 @@ import { getPlayer } from '../middlewares/require-player.js';
 import * as gamesService from '../services/games.service.js';
 import { createGameSchema, gameIdSchema } from '../validators/games.validators.js';
 
-/** POST /games { color? } (logged in) → 201 { ...game, yourColor } */
+/**
+ * POST /games { color? } (logged in) → 201 { ...game, yourColor }.
+ * 409 GAME_IN_PROGRESS (you already have a game, #175), 503 TOO_MANY_LIVE_GAMES.
+ */
 export const createGame: RequestHandler = (req, res) => {
   const { color } = createGameSchema.parse(req.body);
   const player = getPlayer(res);
@@ -21,7 +24,8 @@ export const createGame: RequestHandler = (req, res) => {
 /**
  * POST /games/:id/join (logged in) → 200 { ...game, yourColor }.
  * Already a player in it → the same game, unchanged.
- * 404 GAME_NOT_FOUND, 409 GAME_FULL (both seats taken by others).
+ * 404 GAME_NOT_FOUND, 409 GAME_IN_PROGRESS (you have another game, #175), 409 GAME_FULL (both
+ * seats taken by others).
  */
 export const joinGame: RequestHandler = (req, res) => {
   const { id: gameId } = gameIdSchema.parse(req.params);
