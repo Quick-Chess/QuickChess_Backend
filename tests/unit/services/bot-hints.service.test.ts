@@ -310,10 +310,10 @@ describe('requestHint', () => {
   });
 
   // A finished game has left memory (GitHub issue #177): GAME_NOT_FOUND.
-  it('refused after the end (GAME_NOT_FOUND) and for someone not in the game (NOT_A_PLAYER)', async () => {
+  it('refused after the end (GAME_NOT_FOUND) and for someone not in the game (also GAME_NOT_FOUND, #188)', async () => {
     const { game, player } = await gameOnPlayersMove();
     expect(await errorCode(requestHint(game.gameId, newPlayer().playerId))).toMatchObject({
-      code: 'NOT_A_PLAYER',
+      code: 'GAME_NOT_FOUND',
     });
     resign(game.gameId, player.playerId);
     expect(await errorCode(requestHint(game.gameId, player.playerId))).toMatchObject({

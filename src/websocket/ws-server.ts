@@ -11,9 +11,9 @@
  *   2. the server checks, in order:
  *        the session   (better-auth's, read from the database: none, expired or ended → closed
  *                       with AUTH_FAILED; sign in again)
- *        the game      (not in memory → closed with GAME_NOT_FOUND; a finished game isn't: it
- *                       is read only from the database, GitHub issue #177)
- *        the seat      (not one of its players → closed with NOT_A_PLAYER)
+ *        the game      (not in memory, or not one of its players → closed with GAME_NOT_FOUND,
+ *                       the same for both, GitHub issue #188; a finished game isn't in memory:
+ *                       it is read only from the database, GitHub issue #177)
  *        the limit     (too many connections → closed with TOO_MANY_REQUESTS)
  *      then sends 'authenticated', 'game_state' and 'opponent_presence'; nothing to send first.
  *      Messages that arrive during the check (up to MAX_HELD_MESSAGES) are held and handled
@@ -463,7 +463,7 @@ export function attachWebSocketServer(
     }
 
     const game = findSeat(connection, session.player.playerId);
-    if (!game) return; // closed with GAME_NOT_FOUND or NOT_A_PLAYER
+    if (!game) return; // closed with GAME_NOT_FOUND
 
     if (countConnectionsOf(session.player.playerId) >= env.WS_MAX_CONNECTIONS_PER_PLAYER) {
       logger.warn('websocket refused: too many connections', {
@@ -498,19 +498,16 @@ export function attachWebSocketServer(
   }
 
   /**
-   * The connection's game, if this player has a seat in it. Otherwise the connection is closed
-   * (GAME_NOT_FOUND or NOT_A_PLAYER) and undefined is returned.
+   * The connection's game, if this player has a seat in it. Otherwise (no such game, or not one
+   * of its players: GitHub issue #188) the connection is closed with GAME_NOT_FOUND and undefined
+   * is returned.
    */
   function findSeat(connection: Connection, playerId: string): Game | undefined {
     try {
       return gamesService.verifyPlayerInGame(connection.gameId, playerId).game;
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
-      if (error.code === 'NOT_A_PLAYER') {
-        connection.socket.close(CLOSE_CODES.NOT_A_PLAYER, 'Not a player in this game');
-      } else {
-        connection.socket.close(CLOSE_CODES.GAME_NOT_FOUND, 'Game not found');
-      }
+      connection.socket.close(CLOSE_CODES.GAME_NOT_FOUND, 'Game not found');
       return undefined;
     }
   }

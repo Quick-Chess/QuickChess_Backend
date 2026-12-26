@@ -83,11 +83,11 @@ describe('makeMove', () => {
     );
   });
 
-  it('not a player â†’ NOT_A_PLAYER', () => {
+  it('not a player → 404 GAME_NOT_FOUND, as for no such game (#188)', () => {
     const { gameId } = activeGame();
     const mallory = newPlayer();
     expect(() => makeMove(gameId, mallory.playerId, { from: 'e2', to: 'e4' })).toThrow(
-      expect.objectContaining({ code: 'NOT_A_PLAYER', statusCode: 403 }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
   });
 
@@ -443,7 +443,7 @@ describe('resign', () => {
     const { gameId, alice, bob } = activeGame();
     const mallory = newPlayer();
     expect(() => resign(gameId, mallory.playerId)).toThrow(
-      expect.objectContaining({ code: 'NOT_A_PLAYER' }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
 
     const waiting = createGame(alice, 'white');
@@ -1003,11 +1003,11 @@ describe('cancelWaitingGame', () => {
     expect(getGame(gameId).status).toBe('active');
   });
 
-  it('not the creator → 403 NOT_A_PLAYER; unknown game → 404', () => {
+  it('not the creator, or an unknown game → 404 GAME_NOT_FOUND (#188)', () => {
     const { gameId } = createGame(newPlayer(), 'black');
 
     expect(() => cancelWaitingGame(gameId, newPlayer().playerId)).toThrow(
-      expect.objectContaining({ code: 'NOT_A_PLAYER', statusCode: 403 }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
     expect(() => cancelWaitingGame('ABCDEFGH', newPlayer().playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),

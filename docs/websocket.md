@@ -10,8 +10,8 @@ JSON object with a `type`.
    request. The server checks the session, that the game exists, and that you play in it, then
    sends `{ "type": "authenticated", "player" }`, the current `game_state` and
    `opponent_presence`, with no message from you. Otherwise it closes the connection: `4401` (no
-   session, or it expired or ended: sign in again), `4404` (no such game), `4403` (not your
-   game). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
+   session, or it expired or ended: sign in again), `4404` (no such game, or not
+   your game: the same code, GitHub issue #188). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
    are held while the session is checked and handled in order after the state; if the
    connection is refused they are dropped. Older pages send a move right after a reload, #131.)
    **The Android app** connects like the website, with its cookie
@@ -216,21 +216,22 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 
 **Close codes** (the connection is closed; the browser sees them in its `close` event):
 
-| Code   | Reason                                                                                        |
-| ------ | --------------------------------------------------------------------------------------------- |
-| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it            |
-| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                 |
-| `4403` | The game exists, but you don't play in it: don't retry                                        |
-| `4404` | No such game (never existed, removed, or finished: see past games): don't retry               |
-| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in |
-| `4429` | Too many messages, or too many connections: don't retry                                       |
-| `1001` | Server shutting down (reconnect when it is back)                                              |
-| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later   |
+| Code   | Reason                                                                                            |
+| ------ | ------------------------------------------------------------------------------------------------- |
+| `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it                |
+| `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                     |
+| `4404` | No such game (never existed, removed, or finished: see past games), or not your game: don't retry |
+| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in     |
+| `4429` | Too many messages, or too many connections: don't retry                                           |
+| `1001` | Server shutting down (reconnect when it is back)                                                  |
+| `1011` | The server couldn't check the session (e.g. database unreachable): reconnect a moment later       |
 
 A connection request is refused before any connection is opened with HTTP `403` when the page's
 origin isn't allowed (see CSRF protection above), and with HTTP `404` when the URL isn't
 `/ws/games/<well-formed game id>` (e.g. the old `/ws`). Whether the game exists is checked only
-after the session (`4404`), so an anonymous request can't probe for game ids.
+after the session (`4404`), so an anonymous request can't probe for game ids; a signed-in
+player who isn't in the game gets the same `4404` (GitHub issue #188), so an id tells nobody
+else that a live game exists.
 
 The server pings every connection every 10 seconds and drops connections that stop answering
 (closed laptop, lost Wi-Fi). Messages over 16 KB close the connection.
