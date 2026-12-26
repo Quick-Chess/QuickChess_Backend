@@ -1634,8 +1634,11 @@ A second review, done one item at a time.
 - A copied session cookie pair keeps passing HTTP checks for up to 5 minutes after sign-out,
   through better-auth's cookie cache (Step 80, accepted). The WebSocket reads the database.
 - No "sign out everywhere" yet: a stolen session works until it is signed out or unused for
-  7 days (Step 80; better-auth's `revoke-sessions` could be exposed later).
-- No limit on login attempts (password guessing).
+  7 days (Step 80; better-auth's `revoke-sessions`, GitHub issue #15). Signing in on another
+  device does end it (one device per account).
+- Sign-in attempts are limited per IP address only (Step 96, GitHub issue #5): someone using
+  many addresses can keep guessing one account's password. A per-account limit is GitHub issue
+  #191.
 - **Saving runs in the background**: in the few milliseconds between a game ending and its row
   being written, it is in neither memory nor the database (Step 88: a finished game leaves memory
   at once). "View board" clicked in that moment gets `404`; the page says "Game not found. Try
@@ -2706,3 +2709,15 @@ Nothing stopped a script from trying passwords or creating accounts as fast as i
   joining the full game → `409 GAME_FULL`; `/me`, `/me/games`, `/insights/summary`, `POST /games`
   and join signed out → 401; `/health`, `/app/version`, `/bots` → 200; the full game script and
   the E2E games and WebSocket specs (with #51's changes) passed; no error in the log.
+
+## Step 98 — better-auth leftovers (GitHub issue #198, epic #138)
+
+- **`cookie` removed from the dependencies:** it came in with the old cookie-session code, and
+  nothing has imported it since better-auth reads its own cookies.
+- **Open items updated:** sign-in attempts are limited per IP address since Step 96 (a
+  per-account limit is #191), and "sign out everywhere" is #15.
+- A review of both repositories found nothing else of the old login: no JWT, refresh or bearer
+  tokens, WebSocket tickets, `admin_users`, `password_hash`, old `/auth/*` routes or temporary
+  code. `bcrypt` stays (better-auth checks the existing passwords with it), and so do
+  `accounts.refresh_token` (better-auth's, for Google sign-in) and `sessions.impersonated_by`
+  (the admin plugin's, Step 90).
