@@ -1,8 +1,8 @@
 /**
  * Games controllers (HTTP layer): validate the input, call the service, send the response.
  *
- * Responses are the game itself. Create and join also add `yourColor`, so the caller's
- * page knows which side of the board to show.
+ * Responses are the game itself plus `yourColor`, so the caller's page knows which side of the
+ * board to show. Every route needs a signed-in player (games.routes.ts).
  */
 import type { RequestHandler } from 'express';
 import { getPlayer } from '../middlewares/require-player.js';
@@ -33,7 +33,7 @@ export const joinGame: RequestHandler = (req, res) => {
 
 /**
  * DELETE /games/:id (the creator only) → 204: cancel a game nobody has joined.
- * 404 GAME_NOT_FOUND, 403 NOT_A_PLAYER, 409 GAME_NOT_WAITING (someone already joined).
+ * 404 GAME_NOT_FOUND (no such game, or not yours), 409 GAME_NOT_WAITING (someone already joined).
  */
 export const cancelGame: RequestHandler = (req, res) => {
   const { id: gameId } = gameIdSchema.parse(req.params);
@@ -42,10 +42,13 @@ export const cancelGame: RequestHandler = (req, res) => {
 };
 
 /**
- * GET /games/:id (public: anyone with the link may look) → 200 game.
- * 404 GAME_NOT_FOUND (never existed, cancelled, or finished: a finished game is in past games).
+ * GET /games/:id (its players only, GitHub issue #188) → 200 { ...game, yourColor }.
+ * 404 GAME_NOT_FOUND: never existed, cancelled, finished (a finished game is in past games), or
+ * not one of its players: the same answer, so an id tells nobody else that a live game exists.
  */
 export const getGame: RequestHandler = (req, res) => {
   const { id: gameId } = gameIdSchema.parse(req.params);
-  res.json(gamesService.getGameView(gamesService.getGame(gameId)));
+  const player = getPlayer(res);
+  const { game } = gamesService.verifyPlayerInGame(gameId, player.playerId);
+  res.json(gamesService.getGameViewForPlayer(game, player.playerId));
 };

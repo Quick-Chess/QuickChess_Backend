@@ -1,14 +1,17 @@
 /**
- * Games: create (POST /games), look (GET /games/:id), join (POST /games/:id/join).
+ * Games: create (POST /games), read (GET /games/:id, its players only: #188), join
+ * (POST /games/:id/join), cancel (DELETE /games/:id).
  */
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { request } from '../../support/request.js';
 import { createApp } from '../../../src/app.js';
 import { GAME_ID_PATTERN } from '../../../src/game/game-id.js';
 import { STARTING_FEN } from '../../../src/game/types.js';
-import { clearGames } from '../../../src/services/games.service.js';
-import { clearUsers } from '../../support/memory-repositories.js';
-import { createTestPlayer, type TestPlayer } from '../../support/players.js';
+import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { clearGames, resign } from '../../../src/services/games.service.js';
+import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
+import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
+import { createSessionFor } from '../../support/test-auth.js';
 
 const app = createApp();
 
@@ -26,6 +29,7 @@ function joinGame(player: TestPlayer, gameId: string) {
 beforeEach(() => {
   clearGames();
   clearUsers();
+  clearSavedGames();
 });
 
 describe('POST /games', () => {
@@ -102,27 +106,128 @@ describe('POST /games', () => {
   });
 });
 
-describe('GET /games/:id', () => {
-  it('returns the game to anyone, without a token', async () => {
-    const alice = await newPlayer();
-    const created = await createGame(alice, { color: 'white' });
+// GitHub issue #188: a live game is for its players only; anyone else is told the same as for an
+// id with no live game.
+describe('GET /games/:id (its players only)', () => {
+  const read = (player: TestPlayer, gameId: string) =>
+    request(app).get(`/games/${gameId}`).set('Cookie', player.cookie);
 
-    const res = await request(app).get(`/games/${created.body.gameId}`);
+  /** The error body without its request id, which differs on every request. */
+  const errorOf = (res: { body: { error: Record<string, unknown> } }) => {
+    const { requestId: _requestId, ...rest } = res.body.error;
+    return rest;
+  };
 
-    expect(res.status).toBe(200);
-    expect(res.body).toMatchObject({ gameId: created.body.gameId, status: 'waiting' });
-    expect(res.body).not.toHaveProperty('yourColor');
+  it('no session → 401 MISSING_TOKEN, and nothing about the game (or whether it exists)', async () => {
+    const created = await createGame(await newPlayer());
+
+    const known = await request(app).get(`/games/${created.body.gameId}`);
+    const unknown = await request(app).get('/games/ABCDEFGH');
+
+    expect(known.status).toBe(401);
+    expect(known.body.error.code).toBe('MISSING_TOKEN');
+    expect(errorOf(known)).toEqual(errorOf(unknown));
   });
 
-  it('unknown id → 404 GAME_NOT_FOUND', async () => {
-    const res = await request(app).get('/games/ABCDEFGH');
+  it('a session ended by a sign-in on another device → 401 SIGNED_IN_ELSEWHERE', async () => {
+    const alice = await newPlayer();
+    const created = await createGame(alice);
+    await createSessionFor(alice.playerId);
+
+    const res = await read(alice, created.body.gameId);
+
+    expect(res.status).toBe(401);
+    expect(res.body.error.code).toBe('SIGNED_IN_ELSEWHERE');
+  });
+
+  it('a banned player (sessions ended) → 401', async () => {
+    const alice = await newPlayer();
+    const created = await createGame(alice);
+    const admin = await createTestAdmin();
+    await request(app)
+      .post(`/admin/users/${alice.name}/ban`)
+      .set('Cookie', admin.cookie)
+      .send({ reason: 'cheating', days: 7 })
+      .expect(200);
+
+    expect((await read(alice, created.body.gameId)).status).toBe(401);
+  });
+
+  it('the creator, while it waits → 200 with yourColor', async () => {
+    const alice = await newPlayer();
+    const created = await createGame(alice, { color: 'black' });
+
+    const res = await read(alice, created.body.gameId);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      gameId: created.body.gameId,
+      status: 'waiting',
+      black: { name: alice.name },
+      white: null,
+      yourColor: 'black',
+    });
+    expect(JSON.stringify(res.body)).not.toContain(alice.playerId);
+  });
+
+  it('White and Black once it is played → 200, each with their own colour', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const created = await createGame(alice, { color: 'white' });
+    await joinGame(bob, created.body.gameId).expect(200);
+
+    const white = await read(alice, created.body.gameId);
+    const black = await read(bob, created.body.gameId);
+
+    expect(white.body).toMatchObject({ status: 'active', yourColor: 'white' });
+    expect(black.body).toMatchObject({ status: 'active', yourColor: 'black' });
+  });
+
+  it('anyone else (waiting or played) → 404, the same answer as an id with no live game', async () => {
+    const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
+    const waiting = await createGame(alice);
+    const played = await createGame(alice);
+    await joinGame(bob, played.body.gameId).expect(200);
+
+    const unknown = await read(carol, 'ABCDEFGH');
+    for (const gameId of [waiting.body.gameId, played.body.gameId]) {
+      const res = await read(carol, gameId);
+      expect(res.status).toBe(404);
+      expect(errorOf(res)).toEqual(errorOf(unknown));
+    }
+    expect(errorOf(unknown)).toEqual({ code: 'GAME_NOT_FOUND', message: 'Game not found' });
+  });
+
+  it('an admin who is not in the game → 404 too (no special access)', async () => {
+    const created = await createGame(await newPlayer());
+
+    const res = await read(await createTestAdmin(), created.body.gameId);
 
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('GAME_NOT_FOUND');
   });
 
+  it('a cancelled or finished game → 404 for its players too (a finished one is in past games)', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const cancelled = await createGame(alice);
+    await request(app)
+      .delete(`/games/${cancelled.body.gameId}`)
+      .set('Cookie', alice.cookie)
+      .expect(204);
+    const finished = await createGame(alice, { color: 'white' });
+    await joinGame(bob, finished.body.gameId).expect(200);
+    resign(finished.body.gameId, bob.playerId);
+
+    expect((await read(alice, cancelled.body.gameId)).status).toBe(404);
+    expect((await read(alice, finished.body.gameId)).status).toBe(404);
+    await waitForGameSaves();
+    const past = await request(app)
+      .get(`/me/past-games/${finished.body.gameId}`)
+      .set('Cookie', alice.cookie);
+    expect(past.status).toBe(200);
+  });
+
   it.each(['short', 'toolongid', 'ABCDEFG0', 'ABCD-FGH'])('malformed id %j → 400', async (id) => {
-    const res = await request(app).get(`/games/${id}`);
+    const res = await read(await newPlayer(), id);
 
     expect(res.status).toBe(400);
     expect(res.body.error.details).toEqual([{ path: 'id', message: 'Must be a valid game id' }]);
@@ -140,7 +245,10 @@ describe('DELETE /games/:id (cancel before anyone joined)', () => {
     const res = await cancel(alice, created.body.gameId);
 
     expect(res.status).toBe(204);
-    expect((await request(app).get(`/games/${created.body.gameId}`)).status).toBe(404);
+    const afterwards = await request(app)
+      .get(`/games/${created.body.gameId}`)
+      .set('Cookie', alice.cookie);
+    expect(afterwards.status).toBe(404);
     expect((await joinGame(await newPlayer(), created.body.gameId)).status).toBe(404);
   });
 
@@ -155,17 +263,22 @@ describe('DELETE /games/:id (cancel before anyone joined)', () => {
     expect(res.body.error.code).toBe('GAME_NOT_WAITING');
   });
 
-  it('someone else → 403; no token → 401; a malformed id → 400', async () => {
-    const created = await createGame(await newPlayer());
+  it('someone else → 404 (as for no such game, #188) and the game stays; no session → 401; a malformed id → 400', async () => {
+    const alice = await newPlayer();
+    const created = await createGame(alice);
 
     const stranger = await cancel(await newPlayer(), created.body.gameId);
-    const noToken = await request(app).delete(`/games/${created.body.gameId}`);
+    const noSession = await request(app).delete(`/games/${created.body.gameId}`);
     const malformed = await cancel(await newPlayer(), 'bad');
 
-    expect(stranger.status).toBe(403);
-    expect(stranger.body.error.code).toBe('NOT_A_PLAYER');
-    expect(noToken.status).toBe(401);
+    expect(stranger.status).toBe(404);
+    expect(stranger.body.error.code).toBe('GAME_NOT_FOUND');
+    expect(noSession.status).toBe(401);
     expect(malformed.status).toBe(400);
+    const stillThere = await request(app)
+      .get(`/games/${created.body.gameId}`)
+      .set('Cookie', alice.cookie);
+    expect(stillThere.body.status).toBe('waiting');
   });
 });
 

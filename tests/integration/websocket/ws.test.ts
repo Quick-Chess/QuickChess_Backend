@@ -303,20 +303,24 @@ describe('connecting to a game (GitHub issue #86)', () => {
     expect((await client.closed).code).toBe(CLOSE_CODES.GAME_NOT_FOUND);
   });
 
-  it("someone else's game → closed with 4403; nothing about the game is sent", async () => {
+  it("someone else's game (waiting or played) → 4404, as for no such game (#188); nothing is sent", async () => {
     const alice = await createTestPlayer();
     const mallory = await createTestPlayer();
     const gameId = await createGame(alice, 'white');
 
-    const client = await connect(gameId, mallory.cookie);
-    const received: unknown[] = [];
-    client.ws.on('message', (data) => received.push(data));
+    const { gameId: playedId } = await playingPair();
 
-    expect(await client.closed).toEqual({
-      code: CLOSE_CODES.NOT_A_PLAYER,
-      reason: 'Not a player in this game',
-    });
-    expect(received).toEqual([]);
+    for (const id of [gameId, playedId]) {
+      const client = await connect(id, mallory.cookie);
+      const received: unknown[] = [];
+      client.ws.on('message', (data) => received.push(data));
+
+      expect(await client.closed).toEqual({
+        code: CLOSE_CODES.GAME_NOT_FOUND,
+        reason: 'Game not found',
+      });
+      expect(received).toEqual([]);
+    }
   });
 
   it("'enter_game' is no longer a message → INVALID_MESSAGE", async () => {
@@ -777,7 +781,10 @@ describe('the end of a game (GitHub issue #177)', () => {
   ): Promise<void> {
     await expectResultThenClosed(pair.white, result);
     await expectResultThenClosed(pair.black, result);
-    expect((await request(server).get(`/games/${pair.gameId}`)).status).toBe(404);
+    const read = await request(server)
+      .get(`/games/${pair.gameId}`)
+      .set('Cookie', pair.alice.cookie);
+    expect(read.status).toBe(404);
   }
 
   it('resignation → both get the result, then 4000', async () => {
@@ -1069,13 +1076,13 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
   });
 
   it('a sign-out mid-game still closes at once ("Signed out"); the game goes on', async () => {
-    const { alice, gameId, white, black } = await playOn(baseUrl);
+    const { alice, bob, gameId, white, black } = await playOn(baseUrl);
 
     await request(server).post('/api/auth/sign-out').set('Cookie', alice.cookie).expect(200);
 
     expect(await white.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
     expect(black.ws.readyState).toBe(WebSocket.OPEN);
-    const game = await request(server).get(`/games/${gameId}`);
+    const game = await request(server).get(`/games/${gameId}`).set('Cookie', bob.cookie);
     expect(game.body.status).toBe('active');
   });
 

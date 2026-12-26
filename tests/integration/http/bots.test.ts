@@ -207,6 +207,25 @@ describe('POST /games/bot', () => {
     expect(['white', 'black']).toContain(random.body.yourColor);
   });
 
+  it('GET /games/:id: its one person reads it with their colour; anyone else → 404 (#188)', async () => {
+    const player = await createTestPlayer();
+    const started = await startBotGame(player, { level: 2, color: 'white' });
+    const gameId = started.body.gameId as string;
+
+    const own = await request(app).get(`/games/${gameId}`).set('Cookie', player.cookie);
+    const stranger = await createTestPlayer();
+    const other = await request(app).get(`/games/${gameId}`).set('Cookie', stranger.cookie);
+
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({
+      status: 'active',
+      yourColor: 'white',
+      bot: { color: 'black' },
+    });
+    expect(other.status).toBe(404);
+    expect(other.body.error.code).toBe('GAME_NOT_FOUND');
+  });
+
   it('a custom Elo, with and without a think time; 10+0 may be named', async () => {
     const alice = await createTestPlayer();
     const res = await startBotGame(alice, {

@@ -20,10 +20,20 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `GET /me/stats?opponent=`                           | a user             | `200 { played, wins, losses, draws }`                          |
 | `GET /me/past-games`                                | a user             | `200 { games, page, pageSize, total, totalPages }`             |
 | `GET /me/past-games/:id`                            | a user             | `200 saved game with its moves`                                |
-| `GET /games/:id`                                    | —                  | `200 game`                                                     |
+| `GET /games/:id`                                    | one of its players | `200 { ...game, yourColor }`                                   |
 | `POST /games/:id/join`                              | a user             | `200 { ...game, yourColor }`                                   |
 | `DELETE /games/:id`                                 | the game's creator | `204` — cancel before anyone joined                            |
 
+- **Public routes** are only those with `—` above, plus `/api/auth/*`. Every other route answers
+  `401` without a session (GitHub issue #188): `requirePlayer` guards the whole `/games`, `/me`
+  and `/insights` routers, `requireAdmin` the whole `/admin` router, and a test sends every
+  registered route a request without a session, so a route added without a guard fails CI.
+- **`/games/:id`** is for the game's players only (GitHub issue #188): its creator while it waits,
+  White and Black once it's played (in a bot game, its one person). Anyone else, an admin
+  included, gets `404 GAME_NOT_FOUND`: the same answer as an id with no live game, so an id
+  tells nobody else that a game exists. The same rule cancels (`DELETE`: the creator only) and
+  connects the game WebSocket (`4404`). Joining is open to anyone signed in with the link while
+  the game waits; a game already being played answers `409 GAME_FULL`.
 - **`/me`** says who the session cookie belongs to: `user` is
   `{ username, email, createdAt }`. The browser calls it on page load; `401` means no cookie,
   or one that is no good.

@@ -2649,3 +2649,60 @@ Nothing stopped a script from trying passwords or creating accounts as fast as i
   11th → 429 (`X-Retry-After: 900`), email sign-in from the same address → 401 (its own count);
   `Access-Control-Expose-Headers` lists the three headers; get-session → 200; the full game
   script passed; no error in the log.
+
+## Step 97 — Live games for their players only; routes closed by default (GitHub issue #188)
+
+- **`GET /games/:id` needs a session and a seat.** It was public (Step 1: "anyone with the id may
+  look, future spectating"): anyone with a game's id, signed in or not, could follow it live, and
+  no screen used it. Now it is for the game's players only: its creator while it waits, White and
+  Black once it's played (in a bot game, its one person), with `yourColor` like create and join.
+  Spectating is not a feature, and nothing is kept for it.
+- **Anyone else gets `404 GAME_NOT_FOUND`**, the same answer as an id with no live game, so an id
+  tells nobody else that a game exists. Admins too: no special access (a separate admin view with
+  an audit record can come later if support needs one). _Not taken:_ `403 NOT_A_PLAYER` for a
+  non-player, which says the game exists.
+- **One rule everywhere** (user's choice): the 404 is in `verifyPlayerInGame` itself, so cancelling
+  someone else's game (`DELETE`) and connecting to the game WebSocket (`4404`) give the same
+  answer. `NOT_A_PLAYER` (403) and the close code `4403` are gone: nothing used them any more.
+  _Not taken:_ the 404 only on the read and the WebSocket, keeping 403 for the cancel (two codes
+  for one rule).
+- **Joining is unchanged** (user's choice): anyone signed in with the link may take the empty
+  seat; a game already being played answers `409 GAME_FULL`. That answer tells someone holding
+  the link that the game is being played (nothing else: no players, moves or clocks), which is
+  accepted: the link was theirs a moment earlier, and the message tells a late invitee what
+  happened. _Not taken:_ 404 for a full game too (the invitee would read "No live game" for a game
+  that is being played).
+- **Routes are closed by default.** `requirePlayer` was added route by route, so a route that
+  forgot it was public with no error and no test. It now guards the whole `/games`, `/me` and
+  `/insights` routers (`router.use`), like `requireAdmin` on `/admin`. A test walks every route
+  registered on the root router and sends it a request without a session: each answers `401`
+  unless it is on the test's public list (`GET /health`, `/health/ready`, `/app/version`,
+  `/bots`); `/admin/*` answers `401 ADMIN_LOGIN_REQUIRED`. Adding a public route means editing
+  that list, which shows in review. `/api/auth/*` is better-auth's, mounted in `app.ts`, with its
+  own rules. Express doesn't publish its routes: the test reads its router's fields, and checks
+  that it found routes at all, so a change there fails loudly instead of passing empty.
+- **Unchanged:** past games (already the two players only), the computer-seat checks (#166), the
+  frontend (it never read `GET /games/:id`; it already treats `4404` as "not live" and opens past
+  games). Its `4403` handling is now unused (a frontend issue).
+- **The E2E order** (user's choice): Quick-Chess/QuickChess_E2E#51 first makes three tests pass on
+  the backend before and after this (the creator reads the game; the cancel accepts 403 or 404 and
+  the WebSocket 4403 or 4404); a follow-up there asserts only the new answers once this is merged.
+- **Tests:** `tests/integration/http/routes.test.ts` lists the root router's routes and sends each
+  one a request without a session (401, `ADMIN_LOGIN_REQUIRED` under `/admin`; the public list
+  answers), and checks that it found routes and that every public entry exists. `games.test.ts`:
+  signed out (the same 401 for a game and for no game), signed in elsewhere
+  (`SIGNED_IN_ELSEWHERE`), banned, the creator while it waits, White and Black, a stranger and an
+  admin (404 with the same body as an unknown id, apart from `requestId`), cancelled and finished
+  games (404; past games then has it), malformed ids, a stranger's cancel (404, the game stays).
+  `bots.test.ts`: a bot game's person reads it, anyone else gets 404. `ws.test.ts`: a stranger
+  is closed with 4404 and sent nothing, for a waiting and a played game. The unit tests of
+  moves, resign, cancel, hints and takebacks expect 404 for a non-player. Mutation checks: a new
+  route without a guard, the `/games` router guard removed, and the seat check skipped each
+  make tests fail.
+- **Live check** (port 3100): signed out → `401 MISSING_TOKEN`; the creator → 200 with `yourColor`;
+  a stranger → 404 with the same body as an unknown id (apart from `requestId`); malformed → 400;
+  a stranger's cancel → 404; the WebSocket closes a stranger with 4404 and sends no `game_state`,
+  waiting or active; join by link → 200, then White and Black read their own colour; a stranger
+  joining the full game → `409 GAME_FULL`; `/me`, `/me/games`, `/insights/summary`, `POST /games`
+  and join signed out → 401; `/health`, `/app/version`, `/bots` → 200; the full game script and
+  the E2E games and WebSocket specs (with #51's changes) passed; no error in the log.

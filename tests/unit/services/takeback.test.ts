@@ -211,10 +211,10 @@ describe('when there is nothing to take back, and the errors', () => {
   });
 
   // A finished game has left memory (GitHub issue #177): GAME_NOT_FOUND.
-  it('GAME_NOT_FOUND after the end; 403 NOT_A_PLAYER for someone else', async () => {
+  it('GAME_NOT_FOUND after the end, and for someone else (#188)', async () => {
     const { game, player } = await gameOnPlayersTurn();
     expect(() => takeback(game.gameId, newPlayer().playerId)).toThrow(
-      expect.objectContaining({ code: 'NOT_A_PLAYER' }),
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
     resign(game.gameId, player.playerId);
     expect(() => takeback(game.gameId, player.playerId)).toThrow(

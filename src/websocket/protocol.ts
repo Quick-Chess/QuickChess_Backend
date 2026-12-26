@@ -105,11 +105,10 @@ export const CLOSE_CODES = {
   GAME_ENDED: 4000,
   /** No session cookie, or its session is unknown, expired or ended: sign in again. */
   AUTH_FAILED: 4401,
-  /** The game exists, but you are not one of its players. Don't reconnect. */
-  NOT_A_PLAYER: 4403,
   /**
-   * No such game in server memory (never existed, finished, or removed). Don't reconnect. A
-   * finished game is read from the database (past games), not looked up here.
+   * No such game in server memory (never existed, finished, or removed), or you are not one of
+   * its players: the same code, so an id tells nobody else that a live game exists (GitHub issue
+   * #188). Don't reconnect. A finished game is read from the database (past games).
    */
   GAME_NOT_FOUND: 4404,
   /**

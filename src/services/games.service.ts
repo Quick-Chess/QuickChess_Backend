@@ -46,7 +46,6 @@ import {
 import {
   BadRequestError,
   ConflictError,
-  ForbiddenError,
   InternalError,
   NotFoundError,
   ServiceUnavailableError,
@@ -272,16 +271,14 @@ export function getColorOf(game: Game, playerId: string): Color | undefined {
 
 /**
  * Check that this player is in the game; returns the game and their color in it. The start of
- * every action by a player (and of connecting to a game over the WebSocket).
- *   404 GAME_NOT_FOUND  no such game
- *   403 NOT_A_PLAYER    the player is not in this game
+ * reading a game, of every action by a player, and of connecting to a game over the WebSocket.
+ *   404 GAME_NOT_FOUND  no such game, or the player is not in it (GitHub issue #188): the same
+ *                       answer, so an id never tells someone else that a live game exists
  */
 export function verifyPlayerInGame(gameId: string, playerId: string): { game: Game; color: Color } {
-  const game = getGame(gameId);
-  const color = getColorOf(game, playerId);
-  if (!color) {
-    throw new ForbiddenError('You are not a player in this game', { code: 'NOT_A_PLAYER' });
-  }
+  const game = findGame(gameId);
+  const color = game ? getColorOf(game, playerId) : undefined;
+  if (!game || !color) throw new NotFoundError('Game not found', { code: 'GAME_NOT_FOUND' });
   return { game, color };
 }
 
@@ -356,8 +353,8 @@ function startGame(game: Game, now: number): void {
 /**
  * Cancel a game nobody has joined yet: its creator is leaving the page. The game is removed
  * from memory, so its link stops working. Nothing is saved (no game was played).
- *   404 GAME_NOT_FOUND    no such game (e.g. already cancelled)
- *   403 NOT_A_PLAYER      only the creator may cancel it
+ *   404 GAME_NOT_FOUND    no such game (e.g. already cancelled), or not yours (only the creator,
+ *                         its one player while it waits, may cancel it)
  *   409 GAME_NOT_WAITING  someone has already joined (or it is over): it can't be cancelled
  */
 export function cancelWaitingGame(gameId: string, playerId: string): void {
@@ -397,7 +394,7 @@ function removeIfCreatorAway(game: Game, now: number): boolean {
 /**
  * The checks every in-game action starts with. Returns the game and the player's color.
  *
- *   404 GAME_NOT_FOUND / 403 NOT_A_PLAYER  see verifyPlayerInGame
+ *   404 GAME_NOT_FOUND   no such game, or not one of its players (see verifyPlayerInGame)
  *   409 GAME_NOT_ACTIVE  the game has not started (still waiting for an opponent)
  *   409 GAME_OVER        the game has finished (including: time ran out a moment ago)
  */
