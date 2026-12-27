@@ -307,6 +307,8 @@ export interface PastGameSummary {
   /** Takebacks or hints were used (#94, #142): shown with a badge, not counted in the stats. */
   assisted: boolean;
   hintsUsed: number;
+  /** Public or private, as created (#201, saved since #202; older games are private) (#210). */
+  visibility: GameVisibility;
   endedAt: Date;
 }
 
@@ -345,6 +347,8 @@ export interface PastGame {
   hintsUsed: number;
   /** The plies at which hints were shown (#142): the replay can mark them. */
   hintPlies: number[];
+  /** See PastGameSummary (#210). */
+  visibility: GameVisibility;
   createdAt: Date;
   startedAt: Date;
   endedAt: Date;

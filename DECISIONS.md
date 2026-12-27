@@ -2932,3 +2932,10 @@ app couldn't take the player to "their" game (frontend #163).
 - **Logs:** `public game opened` at `info` (the logger has no `debug` level), with `youPlayed`.
 - **Rollout:** apply the migration to production before the deploy, and by hand to the shared
   test database before this PR's End-to-end check can pass.
+
+## Step 104 — Past games return each game's visibility (GitHub issue #210)
+
+- `/me/past-games` and `/me/past-games/:id` gain `visibility`, for frontend #182's Public and
+  Private badges. Read through `getVisibilityOf` (the column is text; anything but `public`
+  reads as `private`), shared with `GET /public-games/:id`. Games saved before #202 are private,
+  the column's default. No migration, no filter by visibility.
