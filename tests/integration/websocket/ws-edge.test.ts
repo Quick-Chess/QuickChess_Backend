@@ -10,6 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import type { WebSocketServerHandle } from '../../../src/websocket/ws-server.js';
 import { clearUsers } from '../../support/memory-repositories.js';
+import { takeSeat } from '../../support/join.js';
 import { createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { request, TEST_ORIGIN } from '../../support/request.js';
 
@@ -126,7 +127,7 @@ async function playing() {
   const alice = await createTestPlayer();
   const bob = await createTestPlayer();
   const gameId = await createGame(alice);
-  await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+  takeSeat(gameId, bob);
   const white = await connect(gameId, alice);
   const black = await connect(gameId, bob);
   await white.waitFor('game_state');
@@ -168,7 +169,7 @@ describe('messages', () => {
       const alice = await createTestPlayer();
       const bob = await createTestPlayer();
       const gameId = await createGame(alice);
-      await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+      takeSeat(gameId, bob);
       const release = holdSessionChecks();
       const client = await connect(gameId, alice);
       return { client, release, gameId, alice };

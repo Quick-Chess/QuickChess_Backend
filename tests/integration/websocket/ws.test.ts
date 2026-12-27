@@ -19,6 +19,7 @@ import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { request, TEST_ORIGIN } from '../../support/request.js';
+import { takeSeat } from '../../support/join.js';
 import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
@@ -309,24 +310,19 @@ describe('connecting to a game (GitHub issue #86)', () => {
     expect((await client.closed).code).toBe(CLOSE_CODES.GAME_NOT_FOUND);
   });
 
-  it("someone else's private game (waiting or played) → 4403 GAME_PRIVATE (#201); nothing of it is sent", async () => {
-    const alice = await createTestPlayer();
+  it("someone else's private game being played → 4403 GAME_PRIVATE (#201); nothing of it is sent", async () => {
     const mallory = await createTestPlayer();
-    const gameId = await createGame(alice, 'white');
-
     const { gameId: playedId } = await playingPair();
 
-    for (const id of [gameId, playedId]) {
-      const client = await connect(id, mallory.cookie);
-      const received: unknown[] = [];
-      client.ws.on('message', (data) => received.push(data));
+    const client = await connect(playedId, mallory.cookie);
+    const received: unknown[] = [];
+    client.ws.on('message', (data) => received.push(data));
 
-      expect(await client.closed).toEqual({
-        code: CLOSE_CODES.GAME_PRIVATE,
-        reason: 'This game is private',
-      });
-      expect(received).toEqual([]);
-    }
+    expect(await client.closed).toEqual({
+      code: CLOSE_CODES.GAME_PRIVATE,
+      reason: 'This game is private',
+    });
+    expect(received).toEqual([]);
   });
 
   it("'enter_game' is no longer a message → INVALID_MESSAGE", async () => {
@@ -380,14 +376,129 @@ describe('live updates', () => {
     const gameId = await createGame(alice, 'white');
     const aliceClient = await enterGame(alice, gameId); // waiting
 
-    // Bob joins over HTTP; Alice's open WebSocket receives the new state.
-    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+    // Bob joins on his own connection (#222); Alice's open WebSocket receives the new state.
+    const bobClient = await authenticatedClient(bob, gameId);
+    expect(await bobClient.next()).toEqual({ type: 'seat_available', canWatch: false });
+    bobClient.send({ type: 'join' });
 
     expect(await aliceClient.next()).toMatchObject({
       type: 'game_state',
       yourColor: 'white',
       game: { status: 'active', black: { name: bob.name } },
     });
+  });
+});
+
+describe('joining over the WebSocket (GitHub issue #222)', () => {
+  it('a visitor is offered the seat and sees nothing of the game until they join; join → the game starts', async () => {
+    const [alice, bob] = [await createTestPlayer(), await createTestPlayer()];
+    const gameId = await createGame(alice, 'white');
+    const white = await enterGame(alice, gameId);
+
+    const visitor = await authenticatedClient(bob, gameId);
+    expect(await visitor.next()).toEqual({ type: 'seat_available', canWatch: false });
+    // Opening the link seats nobody, and the creator hears nothing of the visitor.
+    expect(gameManager.findGame(gameId)).toMatchObject({ status: 'waiting', black: null });
+    expect(visitor.unreadPresence()).toBe(0);
+
+    visitor.send({ type: 'join' });
+
+    // The next message is the started game: nothing of the waiting game came before it.
+    expect(await visitor.next()).toMatchObject({
+      type: 'game_state',
+      role: 'player',
+      yourColor: 'black',
+      game: { status: 'active', white: { name: alice.name }, black: { name: bob.name } },
+    });
+    expect(await visitor.nextPresence()).toEqual({ type: 'opponent_presence', connected: true });
+    expect(await white.next()).toMatchObject({ type: 'game_state', game: { status: 'active' } });
+    // Bob is White's opponent now, on this connection: Black's first move is refused only by turn.
+    visitor.send({ type: 'move', from: 'e7', to: 'e5' });
+    expect(await visitor.next()).toMatchObject({ type: 'error', code: 'NOT_YOUR_TURN' });
+  });
+
+  it("a visitor's game action before joining → NOT_A_PLAYER, and the offer stands", async () => {
+    const gameId = await createGame(await createTestPlayer(), 'white');
+    const visitor = await authenticatedClient(await createTestPlayer(), gameId);
+    await visitor.next(); // seat_available
+
+    visitor.send({ type: 'resign' });
+
+    expect(await visitor.next()).toMatchObject({ type: 'error', code: 'NOT_A_PLAYER' });
+    visitor.send({ type: 'join' });
+    expect(await visitor.next()).toMatchObject({ type: 'game_state', yourColor: 'black' });
+  });
+
+  it('two visitors join a private game at once: one plays; the other gets GAME_FULL, then 4403', async () => {
+    const gameId = await createGame(await createTestPlayer(), 'white');
+    const [bob, carol] = [await createTestPlayer(), await createTestPlayer()];
+    const first = await authenticatedClient(bob, gameId);
+    const second = await authenticatedClient(carol, gameId);
+    await first.next();
+    await second.next();
+
+    first.send({ type: 'join' });
+    second.send({ type: 'join' });
+
+    expect(await first.next()).toMatchObject({ type: 'game_state', yourColor: 'black' });
+    expect(await second.next()).toEqual({
+      type: 'error',
+      code: 'GAME_FULL',
+      message: 'Someone just took the seat',
+    });
+    expect(await second.closed).toEqual({
+      code: CLOSE_CODES.GAME_PRIVATE,
+      reason: 'This game is private',
+    });
+  });
+
+  it('two visitors join a public game at once: the other is offered to watch, and may', async () => {
+    const alice = await createTestPlayer();
+    const created = await request(server)
+      .post('/games')
+      .set('Cookie', alice.cookie)
+      .send({ color: 'white', visibility: 'public' });
+    const gameId = created.body.gameId as string;
+    const [bob, carol] = [await createTestPlayer(), await createTestPlayer()];
+    const first = await authenticatedClient(bob, gameId);
+    const second = await authenticatedClient(carol, gameId);
+    expect(await second.next()).toEqual({ type: 'seat_available', canWatch: true });
+    await first.next();
+
+    first.send({ type: 'join' });
+    second.send({ type: 'join' });
+
+    expect(await second.next()).toEqual({ type: 'seat_taken' });
+    expect(await second.next()).toMatchObject({ type: 'error', code: 'GAME_FULL' });
+    second.send({ type: 'watch' });
+    expect(await second.next()).toMatchObject({ type: 'spectators', count: 1 });
+    expect(await second.next()).toMatchObject({
+      type: 'game_state',
+      role: 'spectator',
+      game: { status: 'active', black: { name: bob.name } },
+    });
+  });
+
+  it('a visitor who starts a game of their own (another tab) → closed with 4431', async () => {
+    const gameId = await createGame(await createTestPlayer(), 'white');
+    const carol = await createTestPlayer();
+    const visitor = await authenticatedClient(carol, gameId);
+    await visitor.next();
+
+    await createGame(carol, 'white');
+
+    expect((await visitor.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
+  });
+
+  it('the creator cancels while a visitor decides → the visitor is closed with 4000', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    const visitor = await authenticatedClient(await createTestPlayer(), gameId);
+    await visitor.next();
+
+    await request(server).delete(`/games/${gameId}`).set('Cookie', alice.cookie).expect(204);
+
+    expect(await visitor.closed).toEqual(GAME_ENDED);
   });
 });
 
@@ -399,7 +510,7 @@ async function playingPair() {
   const alice = await createTestPlayer();
   const bob = await createTestPlayer();
   const gameId = await createGame(alice, 'white');
-  await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+  takeSeat(gameId, bob);
 
   const white = await enterGame(alice, gameId);
   expect(await white.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
@@ -720,7 +831,7 @@ describe('opponent presence and reconnecting', () => {
     const alice = await createTestPlayer();
     const bob = await createTestPlayer();
     const gameId = await createGame(alice, 'white');
-    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+    takeSeat(gameId, bob);
 
     const white = await enterGame(alice, gameId);
     expect(await white.nextPlayersPresence()).toEqual({
@@ -1168,7 +1279,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     const alice = await createTestPlayer();
     const bob = await createTestPlayer();
     const gameId = await createGame(alice, 'white');
-    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+    takeSeat(gameId, bob);
     if (aliceSessionMs !== undefined) {
       const session = storedSessions().find(({ id }) => id === alice.sessionId)!;
       session.expiresAt = new Date(Date.now() + aliceSessionMs);

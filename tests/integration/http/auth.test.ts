@@ -12,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Response } from 'supertest';
 import { request } from '../../support/request.js';
+import { takeSeat } from '../../support/join.js';
 import { createApp } from '../../../src/app.js';
 import { getAuth } from '../../../src/auth/auth.js';
 import { createTestPlayer } from '../../support/players.js';
@@ -389,7 +390,7 @@ describe('GET /me/game (one game at most, #175)', () => {
       createdAt: expect.any(String),
     });
 
-    await request(app).post(`/games/${created.body.gameId}/join`).set('Cookie', bob.cookie);
+    takeSeat(created.body.gameId, bob);
     const aliceGame = await request(app).get('/me/game').set('Cookie', alice.cookie);
     const bobGame = await request(app).get('/me/game').set('Cookie', bob.cookie);
     expect(aliceGame.body).toMatchObject({

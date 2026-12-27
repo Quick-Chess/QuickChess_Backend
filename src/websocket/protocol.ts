@@ -4,9 +4,16 @@
  * One connection = one user in one game, as a **player** (their seat, GitHub issue #86) or, in a
  * public game, a **spectator** (GitHub issue #201). There is one kind of connection: the browser
  * connects to /ws/games/<gameId>, and who is connecting comes from the session cookie sent with
- * the connection request. No message is needed to start: once the server has checked the session
- * and the game, it sends 'authenticated', 'game_state' (with `role`), 'presence' and, to a
- * player, 'opponent_presence'. Wait for 'authenticated' before sending anything.
+ * the connection request. Once the server has checked the session and the game, it sends
+ * 'authenticated', then:
+ *   - to one of the game's players: 'game_state' (with `role`), 'presence', 'opponent_presence';
+ *   - to anyone else (GitHub issue #222), an offer, and nothing of the game until they answer:
+ *       'seat_available' (a waiting game: its empty seat; `canWatch` when it is public) →
+ *         send 'join' to take the seat (the game starts), or 'watch' (public only);
+ *       'seat_taken' (a public game being played) → send 'watch' to watch it.
+ *     Nobody is seated just by opening a link. When the seat is taken meanwhile, the offer
+ *     changes: 'seat_taken' (public), or 'error' GAME_FULL then the close GAME_PRIVATE (private).
+ * Wait for 'authenticated' before sending anything.
  *
  * One connection per user per game (GitHub issue #220): opening the game again (another device or
  * tab) takes it over, and the older connection closes with GAME_OPENED_ELSEWHERE.
@@ -14,8 +21,8 @@
  * A spectator sees everything players see in 'game_state' (a player's absence is its
  * `disconnectMsLeft`), never a hint answer, and may send no game action (each gets an 'error'
  * NOT_A_PLAYER; the connection stays open). A spectator who takes the empty seat of a waiting
- * public game (POST /games/:id/join) keeps this connection: the next 'game_state' has
- * `role: 'player'` and their colour, and their actions are accepted from then on.
+ * public game ('join') keeps this connection: the next 'game_state' has `role: 'player'` and
+ * their colour, and their actions are accepted from then on.
  *
  * Browser → server (validated with zod, like HTTP request bodies). Every action is on the game
  * the connection was opened for:
@@ -33,6 +40,16 @@
  *   { type: 'request_hint' }         bot games only (#142): on your turn, the engine's best move
  *                                    for you, answered with 'hint' to this connection. 3 per
  *                                    game; any use marks the game Assisted (not counted).
+ *   { type: 'join' }                 take the empty seat of a waiting game (#222; replaces
+ *                                    POST /games/:id/join): after 'seat_available', or as a
+ *                                    spectator of a waiting public game. Everyone gets the
+ *                                    'game_state' of the started game. Refused: 'error'
+ *                                    GAME_FULL (someone was faster: then 'seat_taken' for a
+ *                                    public game, the close GAME_PRIVATE for a private one; a
+ *                                    spectator keeps watching), or the close PLAYING_ANOTHER_GAME
+ *   { type: 'watch' }                watch a public game (#222), after the offer: 'game_state',
+ *                                    'presence', and every change from then on. Refused: 'error'
+ *                                    GAME_PRIVATE, or the close SPECTATORS_FULL
  *
  * Leaving the game page during an active game (closing it, switching to another tab or app)
  * closes the connection; being away for 1 minute loses (see DISCONNECT_TIMEOUT_MS). Before
@@ -56,6 +73,11 @@
  *   { type: 'hint', from, to, promotion?, hintsLeft }
  *                                              your hint (#142), after the 'game_state' with
  *                                              the new count; only to the connection that asked
+ *   { type: 'seat_available', canWatch }      to someone who isn't in the game (#222): a waiting
+ *                                              game's seat is free; send 'join' (or 'watch' when
+ *                                              canWatch)
+ *   { type: 'seat_taken' }                     to someone who isn't in the game (#222): a public
+ *                                              game is being played; send 'watch' to watch it
  *   { type: 'game_saved', saved }              players only (#221): after the result, whether the
  *                                              finished game is now in the past games (one
  *                                              attempt). Then the connection closes (GAME_ENDED)
@@ -95,6 +117,8 @@ export const clientMessage = z.discriminatedUnion('type', [
   z.object({ type: z.literal('decline_draw') }),
   z.object({ type: z.literal('takeback') }),
   z.object({ type: z.literal('request_hint') }),
+  z.object({ type: z.literal('join') }),
+  z.object({ type: z.literal('watch') }),
 ]);
 
 export type ClientMessage = z.infer<typeof clientMessage>;
@@ -108,6 +132,8 @@ export type ServerMessage =
   | { type: 'spectators'; count: number }
   | { type: 'hint'; from: string; to: string; promotion?: PromotionPiece; hintsLeft: number }
   | { type: 'game_saved'; saved: boolean }
+  | { type: 'seat_available'; canWatch: boolean }
+  | { type: 'seat_taken' }
   | { type: 'error'; code: string; message: string; details?: unknown };
 
 /**

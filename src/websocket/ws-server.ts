@@ -72,7 +72,12 @@ import {
   onGameUpdated,
   onSeatTaken,
 } from '../services/game-events.js';
-import { gameManager, getColorOf, getGameView } from '../services/game-manager.js';
+import {
+  gameManager,
+  getColorOf,
+  getGameView,
+  type SocketAccess,
+} from '../services/game-manager.js';
 import { requestHint } from '../services/bot-hints.service.js';
 import {
   NOT_SIGNED_IN,
@@ -86,10 +91,12 @@ import { buildPlayerView } from '../game/clock.js';
 import type { Color, Game, Player } from '../game/types.js';
 import { recordRateLimited } from '../services/insights/live-metrics.js';
 import {
+  audienceOf,
   connectionsBySocket,
   connectionsIn,
   hasConnection,
   type Connection,
+  type ConnectionRole,
 } from './connections.js';
 import { MessageRateLimiter, type MessageLimits } from './message-rate-limiter.js';
 import { CLOSE_CODES, clientMessage, type ClientMessage, type ServerMessage } from './protocol.js';
@@ -118,6 +125,8 @@ const PLAYING_ANOTHER_GAME_REASON = 'You are playing another game';
 
 /** The reason sent with GAME_OPENED_ELSEWHERE (4410, #220). */
 const GAME_OPENED_ELSEWHERE_REASON = 'Game opened on another device';
+/** To someone whose offered seat went to another player first (#222). */
+const SEAT_TAKEN_MESSAGE = 'Someone just took the seat';
 
 /** Messages per connection (GitHub issue #1): see message-rate-limiter.ts and .env.example. */
 const MESSAGE_LIMITS: MessageLimits = {
@@ -238,22 +247,31 @@ export function attachWebSocketServer(
 
   // ── Push game changes to everyone in the game ──────────────────────────────
   const stopListening = onGameUpdated((game) => {
-    // A spectator who just took the empty seat (HTTP join) plays on this same connection (#201).
-    promoteSeatedSpectators(game);
-    // E.g. the opponent just joined over HTTP and has not connected yet: their reconnect
-    // countdown starts now. The state sent below includes it.
+    // Whoever just took the empty seat ('join', #222) plays on this same connection (#201).
+    promoteSeated(game);
     syncPresenceOf(game);
-    for (const connection of connectionsIn(game.gameId)) {
+    for (const connection of audienceOf(game.gameId)) {
       sendGameState(connection, game);
+    }
+    // Visitors who were offered the seat: once someone else took it, the offer changes (#222).
+    for (const connection of connectionsIn(game.gameId)) {
+      if (
+        connection.role === 'visitor' &&
+        connection.offer === 'join' &&
+        game.status !== 'waiting'
+      ) {
+        offerWatchInstead(connection, game);
+      }
     }
   });
 
   // ── A player took a seat: they stop watching other games (one game per player, #175) ──
-  // Their connection to the game they took a seat in stays: a spectator who took the empty seat
-  // plays on that connection (promoteSeatedSpectators).
+  // Their connection to the game they took a seat in stays: a spectator or visitor who took the
+  // empty seat plays on that connection (promoteSeated). Visiting another game ends too (#222).
   const stopListeningToSeats = onSeatTaken(({ gameId, playerId }) => {
     for (const connection of connectionsBySocket.values()) {
-      if (connection.role !== 'spectator' || connection.player?.playerId !== playerId) continue;
+      if (connection.role === 'player' || !connection.role) continue;
+      if (connection.player?.playerId !== playerId) continue;
       if (connection.gameId === gameId) continue;
       logger.info('spectator closed: took a seat in another game', {
         ...getConnectionLogFields(connection),
@@ -319,12 +337,25 @@ export function attachWebSocketServer(
       return;
     }
 
-    // A spectator watches (#201): no action of theirs reaches the game, hints included.
+    // Answers to an offer (#222).
+    if (message.data.type === 'join') {
+      joinSeat(connection, player);
+      return;
+    }
+    if (message.data.type === 'watch') {
+      watchGame(connection, player);
+      return;
+    }
+    // A spectator watches (#201), a visitor hasn't joined (#222): no action of theirs reaches the
+    // game, hints included.
     if (connection.role !== 'player') {
       send(connection, {
         type: 'error',
         code: 'NOT_A_PLAYER',
-        message: 'You are watching this game: only its players can play',
+        message:
+          connection.role === 'spectator'
+            ? 'You are watching this game: only its players can play'
+            : 'You are not in this game: join it first',
       });
       return;
     }
@@ -435,22 +466,19 @@ export function attachWebSocketServer(
     const { player } = session;
     const access = findAccess(connection, player.playerId);
     if (!access) return; // closed with GAME_NOT_FOUND, GAME_PRIVATE or PLAYING_ANOTHER_GAME
-    const { game, role } = access;
-    if (role === 'spectator' && !hasRoomToWatch(game, player.playerId)) {
-      logger.warn('spectator refused: too many spectators', {
-        ...getConnectionLogFields(connection),
-        limit: env.MAX_SPECTATORS_PER_GAME,
-        ...getPlayerLogFields(player),
-      });
-      connection.socket.close(CLOSE_CODES.SPECTATORS_FULL, 'Too many spectators');
-      return;
-    }
+    const { game } = access;
 
     // This user's older connection to this game (another device or tab) is taken over below,
     // so it doesn't count against the limit.
     const takenOver = connectionsIn(game.gameId).filter(
       (c) => c.player?.playerId === player.playerId,
     );
+    // Someone who watches it already goes on watching here, as the same spectator (a takeover
+    // changes no count, #220); anyone else not in the game is a visitor with an offer (#222).
+    const role: ConnectionRole =
+      access.role === 'visitor' && takenOver.some((c) => c.role === 'spectator')
+        ? 'spectator'
+        : access.role;
     if (
       countConnectionsOf(player.playerId) - takenOver.length >=
       env.WS_MAX_CONNECTIONS_PER_PLAYER
@@ -468,6 +496,7 @@ export function attachWebSocketServer(
     const wasPresent = role === 'player' && hasConnection(game.gameId, player.playerId, 'player');
     connection.player = player;
     connection.role = role;
+    if (role === 'visitor' && access.role === 'visitor') connection.offer = access.offer;
     // Takeover (#220): the new connection is in the game before the old one closes, so the user
     // never counts as gone: no disconnect countdown, no presence change, the same spectator.
     for (const old of takenOver) {
@@ -479,16 +508,15 @@ export function attachWebSocketServer(
     }
     send(connection, { type: 'authenticated', player: buildPlayerView(player) });
 
-    const alreadySent = enterGame(connection, game, wasPresent);
-    if (!alreadySent) sendGameState(connection, game);
-    send(connection, { type: 'presence', ...getPresentPlayers(game) });
-    if (role === 'player') {
-      send(connection, {
-        type: 'opponent_presence',
-        connected: isOpponentPresent(game, player.playerId),
+    if (role === 'visitor') {
+      // Nothing of the game until they answer (#222).
+      sendOffer(connection, access);
+      logger.info('visitor connected', {
+        ...getConnectionLogFields(connection),
+        offer: connection.offer,
       });
     } else {
-      logger.info('spectator connected', getConnectionLogFields(connection));
+      admit(connection, game, wasPresent);
     }
 
     // What the page sent meanwhile, in order, now that the state above went first. (A refused
@@ -501,18 +529,42 @@ export function attachWebSocketServer(
     }
   }
 
+  /** A visitor's offer (#222): the empty seat of a waiting game, or watching a public one. */
+  function sendOffer(connection: Connection, access: SocketAccess): void {
+    if (access.role !== 'visitor') return;
+    if (access.offer === 'join') {
+      send(connection, { type: 'seat_available', canWatch: access.canWatch });
+    } else {
+      send(connection, { type: 'seat_taken' });
+    }
+  }
+
+  /** A player or spectator is in: the game's state, who is here, and to a player their opponent. */
+  function admit(connection: Connection, game: Game, wasPresent: boolean): void {
+    const player = connection.player!;
+    const { role } = connection;
+    const alreadySent = enterGame(connection, game, wasPresent);
+    if (!alreadySent) sendGameState(connection, game);
+    send(connection, { type: 'presence', ...getPresentPlayers(game) });
+    if (role === 'player') {
+      send(connection, {
+        type: 'opponent_presence',
+        connected: isOpponentPresent(game, player.playerId),
+      });
+    } else {
+      logger.info('spectator connected', getConnectionLogFields(connection));
+    }
+  }
+
   /**
    * The connection's game and this user's role in it: a player, or a spectator of a public game
    * (GitHub issue #201). Otherwise the connection is closed, with GAME_PRIVATE (a private game:
    * not theirs to watch), PLAYING_ANOTHER_GAME (they have a game of their own) or GAME_NOT_FOUND
    * (no such game), and undefined is returned.
    */
-  function findAccess(
-    connection: Connection,
-    playerId: string,
-  ): { game: Game; role: 'player' | 'spectator' } | undefined {
+  function findAccess(connection: Connection, playerId: string): SocketAccess | undefined {
     try {
-      return gameManager.getSocketRole(connection.gameId, playerId);
+      return gameManager.getSocketAccess(connection.gameId, playerId);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       if (error.code === 'GAME_PRIVATE') {
@@ -575,7 +627,100 @@ export function attachWebSocketServer(
         return;
       case 'request_hint':
         return; // asynchronous: answerHint
+      case 'join':
+      case 'watch':
+        return; // answers to an offer: joinSeat, watchGame
     }
+  }
+
+  // ── Answers to an offer: join or watch (GitHub issue #222) ──────────────────
+
+  /**
+   * 'join': take the empty seat (gameManager.joinAsPlayer), from a visitor offered it or a
+   * spectator of the waiting public game. On success the game starts, and the update makes this
+   * connection a player's (promoteSeated). Someone faster → 'error' GAME_FULL; a visitor is then
+   * offered to watch (public) or closed (private), a spectator keeps watching. A game of their
+   * own meanwhile (another tab) → closed with PLAYING_ANOTHER_GAME.
+   */
+  function joinSeat(connection: Connection, player: Player): void {
+    if (connection.role === 'player') return; // already in it: nothing to do
+    if (connection.role === 'visitor' && connection.offer !== 'join') {
+      // The seat went while this was on its way ('seat_taken' or the close was already sent).
+      send(connection, { type: 'error', code: 'GAME_FULL', message: SEAT_TAKEN_MESSAGE });
+      return;
+    }
+    try {
+      gameManager.joinAsPlayer(connection.gameId, player);
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'GAME_IN_PROGRESS') {
+        logger.info('join refused: playing another game', getConnectionLogFields(connection));
+        connection.socket.close(CLOSE_CODES.PLAYING_ANOTHER_GAME, PLAYING_ANOTHER_GAME_REASON);
+        return;
+      }
+      sendActionError(connection, error, 'join');
+    }
+  }
+
+  /**
+   * 'watch': a visitor of a public game becomes a spectator: 'game_state', 'presence' and every
+   * change from then on. Refused: a private game ('error' GAME_PRIVATE), no room
+   * (SPECTATORS_FULL), a game of their own (PLAYING_ANOTHER_GAME). Already watching: nothing.
+   */
+  function watchGame(connection: Connection, player: Player): void {
+    if (connection.role === 'spectator') return;
+    if (connection.role === 'player') {
+      send(connection, {
+        type: 'error',
+        code: 'ALREADY_A_PLAYER',
+        message: 'You play this game',
+      });
+      return;
+    }
+    let game: Game;
+    try {
+      game = gameManager.requireWatchable(connection.gameId, player.playerId);
+    } catch (error) {
+      if (error instanceof AppError && error.code === 'GAME_IN_PROGRESS') {
+        connection.socket.close(CLOSE_CODES.PLAYING_ANOTHER_GAME, PLAYING_ANOTHER_GAME_REASON);
+        return;
+      }
+      sendActionError(connection, error, 'watch');
+      return;
+    }
+    if (!hasRoomToWatch(game, player.playerId)) {
+      refuseTooManySpectators(connection, player);
+      return;
+    }
+    connection.role = 'spectator';
+    connection.offer = undefined;
+    enterGame(connection, game, false);
+    sendGameState(connection, game);
+    send(connection, { type: 'presence', ...getPresentPlayers(game) });
+    logger.info('spectator connected', getConnectionLogFields(connection));
+  }
+
+  /**
+   * The seat a visitor was offered went to someone else (#222): a public game may be watched
+   * ('seat_taken'); a private one has nothing left for them ('error' GAME_FULL, then closed with
+   * GAME_PRIVATE).
+   */
+  function offerWatchInstead(connection: Connection, game: Game): void {
+    if (game.visibility === 'public') {
+      connection.offer = 'watch';
+      send(connection, { type: 'seat_taken' });
+      return;
+    }
+    send(connection, { type: 'error', code: 'GAME_FULL', message: SEAT_TAKEN_MESSAGE });
+    connection.socket.close(CLOSE_CODES.GAME_PRIVATE, 'This game is private');
+  }
+
+  function refuseTooManySpectators(connection: Connection, player: Player): void {
+    logger.warn('spectator refused: too many spectators', {
+      ...getConnectionLogFields(connection),
+      limit: env.MAX_SPECTATORS_PER_GAME,
+      ...getPlayerLogFields(player),
+    });
+    connection.socket.close(CLOSE_CODES.SPECTATORS_FULL, 'Too many spectators');
   }
 
   // ── Joining, leaving and presence ──────────────────────────────────────────
@@ -604,6 +749,7 @@ export function attachWebSocketServer(
   function leaveGame(connection: Connection): void {
     const { gameId, role, player } = connection;
     if (!role || !player) return; // never accepted (refused while connecting)
+    if (role === 'visitor') return; // never in the game (#222): nothing to tell
     const game = gameManager.findGame(gameId);
     if (!game) return; // the game left memory (it ended): nothing to tell
     if (role === 'spectator') {
@@ -620,20 +766,23 @@ export function attachWebSocketServer(
   }
 
   /**
-   * After a game update: every spectator connection whose user now has a seat in the game (they
-   * took the empty seat over HTTP) becomes a player's, on the same connection (GitHub issue #201).
+   * After a game update: every visitor or spectator connection whose user now has a seat in the
+   * game (they sent 'join', #222) becomes a player's, on the same connection (GitHub issue #201).
    * Everyone hears they are here, and they hear whether the opponent is; the 'game_state' sent
-   * next carries their colour. (joinAsPlayer already took them off the game's spectators.)
+   * next carries their colour. (joinAsPlayer already took a spectator off the game's spectators.)
    */
-  function promoteSeatedSpectators(game: Game): void {
+  function promoteSeated(game: Game): void {
     const promoted: Connection[] = [];
+    let spectatorLeft = false;
     for (const connection of connectionsIn(game.gameId)) {
       const playerId = connection.player?.playerId;
-      if (connection.role !== 'spectator' || !playerId) continue;
+      if (connection.role === 'player' || !playerId) continue;
       if (!getColorOf(game, playerId)) continue;
+      if (connection.role === 'spectator') spectatorLeft = true;
+      logger.info(`${connection.role} took the seat`, getConnectionLogFields(connection));
       connection.role = 'player';
+      connection.offer = undefined;
       promoted.push(connection);
-      logger.info('spectator took the seat', getConnectionLogFields(connection));
     }
     if (promoted.length === 0) return;
     for (const connection of promoted) {
@@ -644,7 +793,7 @@ export function attachWebSocketServer(
         connected: isOpponentPresent(game, playerId),
       });
     }
-    sendSpectatorCount(game);
+    if (spectatorLeft) sendSpectatorCount(game);
   }
 
   /**
@@ -689,7 +838,7 @@ export function attachWebSocketServer(
     except?: Connection,
   ): void {
     const presence = getPresentPlayers(game);
-    for (const other of connectionsIn(game.gameId)) {
+    for (const other of audienceOf(game.gameId)) {
       if (other === except) continue;
       send(other, { type: 'presence', ...presence });
       if (other.role === 'player' && other.player?.playerId !== playerId) {
@@ -708,7 +857,7 @@ export function attachWebSocketServer(
   /** How many watch the game, to everyone in it, each time it changes (#201, #220). */
   function sendSpectatorCount(game: Game): void {
     const count = game.spectators.size;
-    for (const connection of connectionsIn(game.gameId)) {
+    for (const connection of audienceOf(game.gameId)) {
       send(connection, { type: 'spectators', count });
     }
   }

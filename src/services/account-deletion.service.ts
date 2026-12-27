@@ -32,7 +32,7 @@ import { logger as rootLogger } from '../lib/logger/index.js';
 import { getGamesRepository, type GamesToDetach } from '../repositories/games.repository.js';
 import { DELETED_PLAYER_NAME, waitForGameSaves } from './game-records.service.js';
 import { gameManager } from './game-manager.js';
-import { findConnectionOf } from '../websocket/connections.js';
+import { findConnectionOf, type ConnectionRole } from '../websocket/connections.js';
 
 const logger = rootLogger.child({ service: 'account-deletion' });
 
@@ -41,8 +41,7 @@ export interface DeletionRefusal {
   status: 'FORBIDDEN' | 'CONFLICT';
   code: 'ADMIN_CANNOT_BE_DELETED' | 'GAME_IN_PROGRESS' | 'CONNECTED_TO_GAME';
   message: string;
-  details?:
-    { gameId: string; status: GameStatus } | { gameId: string; role: 'player' | 'spectator' };
+  details?: { gameId: string; status: GameStatus } | { gameId: string; role: ConnectionRole };
 }
 
 /** Why this account can't be deleted now, or null if it can. */
