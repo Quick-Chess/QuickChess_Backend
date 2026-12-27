@@ -81,10 +81,12 @@ can't be given a `code`. The request log has its warning line (with the `ip`), a
 numbers count it like every 429. A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
 shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.ts`:
 
-| Status | Code                | When                                                                                                                                                                     |
-| ------ | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | `PASSWORD_TOO_LONG` | A password over 72 bytes (bcrypt would ignore the rest): sign-up, sign-in, change, reset or verify password (`password`, `newPassword`, `currentPassword`)               |
-| 400    | `VALIDATION_ERROR`  | Sign-up breaks a sign-up rule (`auth.validators.ts`) or uses a reserved username; `message` is the first problem, `details` lists each one as `{ path, message }` (#172) |
+| Status | Code                      | When                                                                                                                                                                     |
+| ------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 400    | `PASSWORD_TOO_LONG`       | A password over 72 bytes (bcrypt would ignore the rest): sign-up, sign-in, change, reset or verify password (`password`, `newPassword`, `currentPassword`)               |
+| 400    | `VALIDATION_ERROR`        | Sign-up breaks a sign-up rule (`auth.validators.ts`) or uses a reserved username; `message` is the first problem, `details` lists each one as `{ path, message }` (#172) |
+| 403    | `ADMIN_CANNOT_BE_DELETED` | `POST /api/auth/delete-user` by an admin account (#17)                                                                                                                   |
+| 409    | `GAME_IN_PROGRESS`        | `POST /api/auth/delete-user` while the player has a game, waiting or being played (#17); `details: { gameId, status }`, as on our routes                                 |
 
 better-auth's own log lines go to the `auth` service; their extra arguments are laid out as
 top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.
@@ -110,7 +112,14 @@ A connection whose session ends closes with `4409` (`SESSION_ENDED` in `protocol
 `info` log: `websocket closed: signed out` at once on sign-out, `websocket closed: signed in on
 another device` at once when the account signs in elsewhere (with auth's `signed in on another
 device: other sessions ended`), `websocket closed: account suspended` at once when an admin
-bans the account (#133), or `websocket closed: session ended` when an admin ends its sessions. A
+bans the account (#133), `websocket closed: account deleted` at once when the player deletes
+their account (#17; then auth's `account deleted` with the user id and `saved games detached
+from a deleted account` with `renamed` and `deleted` counts, service `account-deletion`; if that
+fails, the `error` `saved games not detached from a deleted account` with the user id and the
+game ids, `botGameIds`, `whiteGameIds`, `blackGameIds`, to fix by hand), or
+`websocket closed: session ended` when an admin ends its sessions. Game saves (#17): `saving game
+without a deleted player's account` (`side`) or `game not saved: the player's account was
+deleted` (a game against the computer), both `info`. A
 session that only runs out never closes a game connection (GitHub issue #177): the game's end
 does. `websocket session check failed` is an `error` when
 the check on connect fails (the connection closes with `1011`, the server goes on) and a

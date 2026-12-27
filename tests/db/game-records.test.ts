@@ -1,7 +1,8 @@
 /**
  * Saving finished games and reading them back (#120), on a real Postgres (PGlite): an id that is
- * already saved gets a fresh one, unfinished games are not saved, and promotions come back in
- * the replay.
+ * already saved gets a fresh one, unfinished games are not saved, a failed save is only logged,
+ * a player's account that no longer exists is saved as "Deleted player" (#17), and promotions come
+ * back in the replay.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import {
@@ -21,8 +22,10 @@ import {
   createBotGame,
   createGame,
   joinGame,
+  makeMove,
   resign,
 } from '../../src/services/games.service.js';
+import { setLogListener, type LogDetails } from '../../src/lib/logger/index.js';
 import { createAccount, finishedGame, moveRows } from '../support/db-rows.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
@@ -78,13 +81,56 @@ describe('saving finished games', () => {
   });
 
   it('a failed save is logged, not thrown (the game itself is unaffected)', async () => {
-    const game = createGame(
-      { playerId: '00000000-0000-0000-0000-000000000000', name: 'ghost' },
-      'white',
-    );
+    const game = createGame(alice, 'white');
     joinGame(game.gameId, bob);
+    makeMove(game.gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    // A value Postgres refuses (moves.clock_ms_left is a 32-bit integer): the save fails.
+    game.moves[0]!.clockMsLeft = 2 ** 40;
+    const logged: LogDetails[] = [];
+    setLogListener((entry) => logged.push(entry.details));
+
     expect(() => resign(game.gameId, bob.playerId)).not.toThrow();
     await waitForGameSaves();
+    setLogListener(undefined);
+
+    expect(await database.query('select id from games')).toEqual([]); // nothing half-saved
+    expect(logged.map((details) => details.message)).toContain('could not save finished game');
+  });
+
+  it('a player\'s account gone (deleted, GitHub issue #17): saved without it, as "Deleted player"', async () => {
+    // An id with no account: what a game created in the 5 minutes after a deletion carries.
+    const gone = { playerId: '00000000-0000-0000-0000-000000000000', name: 'ghost' };
+    const game = createGame(gone, 'white');
+    joinGame(game.gameId, bob);
+
+    expect(() => resign(game.gameId, bob.playerId)).not.toThrow();
+    await waitForGameSaves();
+
+    expect(
+      await database.query(
+        'select white_user_id, white_name, black_user_id, black_name from games',
+      ),
+    ).toEqual([
+      {
+        white_user_id: null,
+        white_name: 'Deleted player',
+        black_user_id: bob.playerId,
+        black_name: 'bob',
+      },
+    ]);
+  });
+
+  it('a game against the computer whose account is gone is not saved (GitHub issue #17)', async () => {
+    const gone = { playerId: '00000000-0000-0000-0000-000000000000', name: 'ghost' };
+    const strength = resolveBotStrength(
+      { level: 1 },
+      { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+    );
+    const game = createBotGame(gone, 'white', strength, null);
+
+    resign(game.gameId, gone.playerId);
+    await waitForGameSaves();
+
     expect(await database.query('select id from games')).toEqual([]);
   });
 });

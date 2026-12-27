@@ -5,7 +5,7 @@
  * replace it with an in-memory one (setGamesRepository, see tests/support/memory-repositories.ts),
  * so they run without a database.
  */
-import { and, asc, desc, eq, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '../db/client.js';
 import {
   games,
@@ -65,6 +65,26 @@ export interface GamesRepository {
     userId: string,
     options: { limit: number; after?: GameKey },
   ): Promise<GameRow[]>;
+  /**
+   * Deleting an account (GitHub issue #17), step 1, before its row is deleted: the ids of its
+   * saved games, while they still point to it. Reads only. (PR #214 review)
+   */
+  findGamesToDetach(userId: string): Promise<GamesToDetach>;
+  /**
+   * Step 2, after the account row is gone (the database has cleared its user ids: `on delete set
+   * null`), in one transaction: `botGameIds` deleted (their moves with them), the side's name
+   * becomes `name` in `whiteGameIds` / `blackGameIds`. Returns how many were renamed and deleted.
+   */
+  detachGames(games: GamesToDetach, name: string): Promise<{ renamed: number; deleted: number }>;
+}
+
+/** A deleted account's saved games, by game id (GitHub issue #17). */
+export interface GamesToDetach {
+  /** Its games against the computer: deleted. */
+  botGameIds: string[];
+  /** Its games against people where it played white / black: that side renamed. */
+  whiteGameIds: string[];
+  blackGameIds: string[];
 }
 
 /** Where a page of games ends: its last game's end time and id (keyset paging, #202). */
@@ -212,6 +232,48 @@ export const postgresGamesRepository: GamesRepository = {
       pageOf(games.blackUserId),
     ]);
     return [...asWhite, ...asBlack].sort(newestFirst).slice(0, limit);
+  },
+
+  async findGamesToDetach(userId) {
+    const rows = await getDb()
+      .select({ id: games.id, whiteUserId: games.whiteUserId, botColor: games.botColor })
+      .from(games)
+      .where(buildPlayedByCondition(userId));
+    const found: GamesToDetach = { botGameIds: [], whiteGameIds: [], blackGameIds: [] };
+    for (const row of rows) {
+      if (row.botColor) found.botGameIds.push(row.id);
+      else if (row.whiteUserId === userId) found.whiteGameIds.push(row.id);
+      else found.blackGameIds.push(row.id);
+    }
+    return found;
+  },
+
+  // Three statements in one transaction: all of it happens or none of it. An empty list skips
+  // its statement (no `in ()`).
+  async detachGames({ botGameIds, whiteGameIds, blackGameIds }, name) {
+    return getDb().transaction(async (tx) => {
+      const deleted =
+        botGameIds.length === 0
+          ? []
+          : await tx.delete(games).where(inArray(games.id, botGameIds)).returning({ id: games.id });
+      const asWhite =
+        whiteGameIds.length === 0
+          ? []
+          : await tx
+              .update(games)
+              .set({ whiteName: name })
+              .where(inArray(games.id, whiteGameIds))
+              .returning({ id: games.id });
+      const asBlack =
+        blackGameIds.length === 0
+          ? []
+          : await tx
+              .update(games)
+              .set({ blackName: name })
+              .where(inArray(games.id, blackGameIds))
+              .returning({ id: games.id });
+      return { renamed: asWhite.length + asBlack.length, deleted: deleted.length };
+    });
   },
 };
 

@@ -113,6 +113,7 @@ const CLOSE_REASONS: Record<ClosingReason, string> = {
   signed_out: 'Signed out',
   signed_in_elsewhere: 'Signed in on another device',
   banned: 'Account suspended',
+  account_deleted: 'Account deleted',
   ended: 'Session ended',
 };
 

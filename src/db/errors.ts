@@ -5,6 +5,8 @@
 
 /** Postgres error codes we react to (https://www.postgresql.org/docs/current/errcodes-appendix.html). */
 export const PG_UNIQUE_VIOLATION = '23505';
+/** A row points to one that doesn't exist, e.g. a game saved for a deleted account. */
+export const PG_FOREIGN_KEY_VIOLATION = '23503';
 
 export interface PgErrorInfo {
   code: string;
