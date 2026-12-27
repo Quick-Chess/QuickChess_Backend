@@ -1,8 +1,8 @@
 import { Router } from 'express';
-import { getHealth, getReadiness } from '../controllers/health.controller.js';
+import { getHealthHandler, getReadinessHandler } from '../controllers/health.controller.js';
 
 /** Health checks (see health.controller.ts). */
-export const healthRoutes: Router = Router();
+export const healthRouter: Router = Router();
 
-healthRoutes.get('/', getHealth); // alive?
-healthRoutes.get('/ready', getReadiness); // ready to serve?
+healthRouter.get('/', getHealthHandler); // alive?
+healthRouter.get('/ready', getReadinessHandler); // ready to serve?

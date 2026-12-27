@@ -7,23 +7,23 @@
  * below, so in health.routes.ts '/' is GET /health and '/ready' is GET /health/ready.
  */
 import { Router } from 'express';
-import { adminRoutes } from './admin.routes.js';
-import { appRoutes } from './app.routes.js';
-import { botsRoutes } from './bots.routes.js';
-import { gamesRoutes } from './games.routes.js';
-import { healthRoutes } from './health.routes.js';
-import { insightsRoutes } from './insights.routes.js';
-import { meRoutes } from './me.routes.js';
-import { playersRoutes, publicGamesRoutes } from './players.routes.js';
+import { adminRouter } from './admin.routes.js';
+import { appRouter } from './app.routes.js';
+import { botsRouter } from './bots.routes.js';
+import { gamesRouter } from './games.routes.js';
+import { healthRouter } from './health.routes.js';
+import { insightsRouter } from './insights.routes.js';
+import { meRouter } from './me.routes.js';
+import { playersRouter, publicGamesRouter } from './players.routes.js';
 
-export const router: Router = Router();
+export const apiRouter: Router = Router();
 
-router.use('/health', healthRoutes);
-router.use('/app', appRoutes); // the mobile apps: which versions are served
-router.use('/games', gamesRoutes);
-router.use('/bots', botsRoutes); // games against the computer: what can be played (#62)
-router.use('/me', meRoutes);
-router.use('/players', playersRoutes); // profiles: the record and public games (#202)
-router.use('/public-games', publicGamesRoutes); // a public game's replay (#202)
-router.use('/insights', insightsRoutes); // how QuickChess is doing (logged-in players)
-router.use('/admin', adminRoutes); // the admin dashboard
+apiRouter.use('/health', healthRouter);
+apiRouter.use('/app', appRouter); // the mobile apps: which versions are served
+apiRouter.use('/games', gamesRouter);
+apiRouter.use('/bots', botsRouter); // games against the computer: what can be played (#62)
+apiRouter.use('/me', meRouter);
+apiRouter.use('/players', playersRouter); // profiles: the record and public games (#202)
+apiRouter.use('/public-games', publicGamesRouter); // a public game's replay (#202)
+apiRouter.use('/insights', insightsRouter); // how QuickChess is doing (logged-in players)
+apiRouter.use('/admin', adminRouter); // the admin dashboard

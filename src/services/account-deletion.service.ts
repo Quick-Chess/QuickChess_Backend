@@ -27,7 +27,7 @@ import type { GameStatus } from '../game/types.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { getGamesRepository, type GamesToDetach } from '../repositories/games.repository.js';
 import { DELETED_PLAYER_NAME, waitForGameSaves } from './game-records.service.js';
-import { getCurrentGameOf } from './games.service.js';
+import { gameManager } from './game-manager.js';
 
 const logger = rootLogger.child({ service: 'account-deletion' });
 
@@ -51,7 +51,7 @@ export function findDeletionRefusal(user: {
       message: "Admin accounts can't be deleted",
     };
   }
-  const game = getCurrentGameOf(user.id);
+  const game = gameManager.getCurrentGameSummary(user.id);
   if (game) {
     return {
       status: 'CONFLICT',

@@ -21,14 +21,7 @@ import { GAME_ID_PATTERN } from '../../../src/game/game-id.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import {
-  abortBotGame,
-  clearGames,
-  createGame as createHumanGame,
-  getGame,
-  joinGame,
-  resign,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { request } from '../../support/request.js';
@@ -38,7 +31,7 @@ let engine: FakeEngine;
 let stopBotPlayer: () => void;
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   clearSavedGames();
   clearBotSearches();
@@ -50,7 +43,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopBotPlayer();
-  clearGames();
+  gameManager.clear();
   setEngine(undefined);
   setBotGamesEnabled(undefined);
 });
@@ -167,8 +160,8 @@ describe('POST /games/bot', () => {
           takebacks: 0,
         });
         // The engine's name is saved with the game.
-        expect(getGame(res.body.gameId as string).bot?.engine).toBe('Fake engine');
-        resign(res.body.gameId as string, player.playerId);
+        expect(gameManager.getGame(res.body.gameId as string).bot?.engine).toBe('Fake engine');
+        gameManager.resign(res.body.gameId as string, player.playerId);
       }
     },
   );
@@ -187,11 +180,11 @@ describe('POST /games/bot', () => {
         elo: approxEloOf(character),
         characterId,
       });
-      expect(getGame(res.body.gameId as string).bot).toMatchObject({
+      expect(gameManager.getGame(res.body.gameId as string).bot).toMatchObject({
         characterId,
         strength: { level: character.level },
       });
-      resign(res.body.gameId as string, player.playerId);
+      gameManager.resign(res.body.gameId as string, player.playerId);
     },
   );
 
@@ -272,7 +265,7 @@ describe('POST /games/bot', () => {
       elo: 1800,
       characterId: 'custom',
     });
-    expect(getGame(res.body.gameId as string).bot?.strength).toMatchObject({
+    expect(gameManager.getGame(res.body.gameId as string).bot?.strength).toMatchObject({
       elo: 1800,
       thinkMs: 500,
       strength: { elo: 1800 },
@@ -281,7 +274,7 @@ describe('POST /games/bot', () => {
     const bob = await createTestPlayer();
     const plain = await startBotGame(bob, { elo: 3190, color: 'white' });
     expect(plain.status).toBe(201);
-    expect(getGame(plain.body.gameId as string).bot?.strength.thinkMs).toBe(1000);
+    expect(gameManager.getGame(plain.body.gameId as string).bot?.strength.thinkMs).toBe(1000);
   });
 
   it.each([
@@ -332,14 +325,14 @@ describe('POST /games/bot', () => {
     });
 
     // Once it is over, a new one can start.
-    resign(first.body.gameId as string, player.playerId);
+    gameManager.resign(first.body.gameId as string, player.playerId);
     expect((await startBotGame(player, { level: 5 })).status).toBe(201);
   });
 
   it('a game against a person counts too, waiting or being played → 409 GAME_IN_PROGRESS (#175)', async () => {
     const player = await createTestPlayer();
     const other = await createTestPlayer();
-    const human = createHumanGame(player, 'white');
+    const human = gameManager.createGame(player, 'white');
     const waiting = await startBotGame(player, { level: 1 });
     expect(waiting.status).toBe(409);
     expect(waiting.body.error).toMatchObject({
@@ -347,7 +340,7 @@ describe('POST /games/bot', () => {
       details: { gameId: human.gameId, status: 'waiting' },
     });
 
-    joinGame(human.gameId, other);
+    gameManager.joinAsPlayer(human.gameId, other);
     for (const who of [player, other]) {
       const res = await startBotGame(who, { level: 1 });
       expect(res.body.error).toMatchObject({
@@ -370,7 +363,7 @@ describe('POST /games/bot', () => {
   });
 
   it('503 TOO_MANY_LIVE_GAMES (no Retry-After) when the server holds MAX_LIVE_GAMES (10) games, as for any create (#175)', async () => {
-    for (let i = 0; i < 10; i++) createHumanGame(await createTestPlayer(), 'white');
+    for (let i = 0; i < 10; i++) gameManager.createGame(await createTestPlayer(), 'white');
     const res = await startBotGame(await createTestPlayer(), { level: 1 });
     expect(res.status).toBe(503);
     expect(res.headers['retry-after']).toBeUndefined();
@@ -420,7 +413,7 @@ describe('POST /games/bot', () => {
     for (let i = 0; i < 31; i++) {
       const res = await startBotGame(player, { level: 1, color: 'white' });
       expect(res.status).toBe(201);
-      resign(res.body.gameId as string, player.playerId);
+      gameManager.resign(res.body.gameId as string, player.playerId);
     }
   });
 });
@@ -452,23 +445,23 @@ describe('the lobby, past games and stats (opponent filters)', () => {
 
     // Against bob: alice wins one (bob resigns), loses one (she resigns).
     for (const loser of [bob, alice]) {
-      const game = createHumanGame(alice, 'white');
-      joinGame(game.gameId, bob);
-      resign(game.gameId, loser.playerId);
+      const game = gameManager.createGame(alice, 'white');
+      gameManager.joinAsPlayer(game.gameId, bob);
+      gameManager.resign(game.gameId, loser.playerId);
     }
     // Against the computer: a loss (she resigns), an aborted game, and a game with a takeback
     // she resigns (assisted: listed, not counted).
     const botGame = async () => {
       const res = await startBotGame(alice, { level: 1, color: 'white' });
-      return getGame(res.body.gameId as string);
+      return gameManager.getGame(res.body.gameId as string);
     };
     const lost = await botGame();
-    resign(lost.gameId, alice.playerId);
+    gameManager.resign(lost.gameId, alice.playerId);
     const aborted = await botGame();
-    abortBotGame(aborted.gameId, 'engine_failure');
+    gameManager.abortBotGame(aborted.gameId, 'engine_failure');
     const assisted = await botGame();
     assisted.takebacks = 1; // what a takeback (#94) leaves behind
-    resign(assisted.gameId, alice.playerId);
+    gameManager.resign(assisted.gameId, alice.playerId);
     await waitForGameSaves();
 
     const get = (path: string) => request(app).get(path).set('Cookie', alice.cookie);

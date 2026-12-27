@@ -8,7 +8,7 @@ import { createApp } from '../../../src/app.js';
 import { GAME_ID_PATTERN } from '../../../src/game/game-id.js';
 import { STARTING_FEN } from '../../../src/game/types.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import { clearGames, resign } from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { createSessionFor } from '../../support/test-auth.js';
@@ -27,7 +27,7 @@ function joinGame(player: TestPlayer, gameId: string) {
 }
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   clearSavedGames();
 });
@@ -282,7 +282,7 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
       .expect(204);
     const finished = await createGame(alice, { color: 'white' });
     await joinGame(bob, finished.body.gameId).expect(200);
-    resign(finished.body.gameId, bob.playerId);
+    gameManager.resign(finished.body.gameId, bob.playerId);
 
     expect((await read(alice, cancelled.body.gameId)).status).toBe(404);
     expect((await read(alice, finished.body.gameId)).status).toBe(404);
@@ -564,7 +564,7 @@ describe('one game per player (#175): 409 GAME_IN_PROGRESS with your game', () =
     const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
     const { gameId } = (await createGame(alice).expect(201)).body;
     await joinGame(bob, gameId).expect(200);
-    resign(gameId as string, alice.playerId);
+    gameManager.resign(gameId as string, alice.playerId);
 
     const next = await createGame(alice).expect(201);
     await joinGame(bob, next.body.gameId).expect(200);

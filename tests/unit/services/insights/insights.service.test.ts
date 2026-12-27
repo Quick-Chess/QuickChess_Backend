@@ -16,7 +16,7 @@ import {
   recordPlayerSeen,
 } from '../../../../src/services/insights/live-metrics.js';
 import { setDatabasePing } from '../../../../src/services/insights/server-health.js';
-import { clearGames, createGame, joinGame } from '../../../../src/services/games.service.js';
+import { gameManager } from '../../../../src/services/game-manager.js';
 import {
   clearSavedGames,
   clearUsers,
@@ -57,7 +57,7 @@ function savedGame(startedAt: number, fields: Partial<NewGameRow> = {}): Promise
 beforeEach(() => {
   clearInsightsCache();
   clearLiveMetrics();
-  clearGames();
+  gameManager.clear();
   clearUsers();
   clearSavedGames();
   setInsightsRepository(memoryInsightsRepository);
@@ -73,9 +73,9 @@ describe('getSummary', () => {
     const alice = await createTestPlayer();
     const bob = await createTestPlayer();
     const carol = await createTestPlayer();
-    const { gameId } = createGame(alice, 'white');
-    joinGame(gameId, bob);
-    createGame(carol, 'black');
+    const { gameId } = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(gameId, bob);
+    gameManager.createGame(carol, 'black');
     recordPlayerSeen(alice.playerId, { client: 'website' });
     recordPlayerSeen(carol.playerId, { client: 'android', androidVersion: '1.0.5' });
     const now = Date.now();

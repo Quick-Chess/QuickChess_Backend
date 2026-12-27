@@ -14,7 +14,7 @@ import {
   postgresGamesRepository,
   setGamesRepository,
 } from '../../src/repositories/games.repository.js';
-import { clearGames, createGame } from '../../src/services/games.service.js';
+import { gameManager } from '../../src/services/game-manager.js';
 import { finishedGame, moveRows } from '../support/db-rows.js';
 import { request } from '../support/request.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
@@ -32,10 +32,10 @@ beforeAll(async () => {
 }, 60_000);
 beforeEach(async () => {
   await database.empty();
-  clearGames();
+  gameManager.clear();
 });
 afterAll(async () => {
-  clearGames();
+  gameManager.clear();
   setGamesRepository(memoryRepository);
   await database.close();
 });
@@ -221,7 +221,7 @@ describe('deleting an account on Postgres', () => {
 
   it('a player with a game is refused: 409, and every row stays', async () => {
     const alice = await signUp('alice');
-    createGame({ playerId: alice.id, name: 'alice' }, 'white');
+    gameManager.createGame({ playerId: alice.id, name: 'alice' }, 'white');
 
     const res = await deleteAccount(alice);
 

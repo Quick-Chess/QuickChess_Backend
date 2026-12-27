@@ -8,13 +8,7 @@ import { createApp } from '../../../src/app.js';
 import type { NewGameRow } from '../../../src/db/schema/index.js';
 import type { Player } from '../../../src/game/types.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import {
-  clearGames,
-  createGame,
-  joinGame,
-  makeMove,
-  resign,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { finishedGame as gameRow, moveRows } from '../../support/db-rows.js';
 import {
   clearSavedGames,
@@ -29,7 +23,7 @@ import { storedUsers } from '../../support/test-auth.js';
 const app = createApp();
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   clearSavedGames();
 });
@@ -50,10 +44,10 @@ const get = (path: string, cookie: string) => request(app).get(path).set('Cookie
 
 /** Play a game through the games service (white e4, black resigns) and wait for its save. */
 async function played(white: Player, black: Player, visibility: 'public' | 'private') {
-  const { gameId } = createGame(white, 'white', visibility);
-  joinGame(gameId, black);
-  makeMove(gameId, white.playerId, { from: 'e2', to: 'e4' });
-  resign(gameId, black.playerId);
+  const { gameId } = gameManager.createGame(white, 'white', visibility);
+  gameManager.joinAsPlayer(gameId, black);
+  gameManager.makeMove(gameId, white.playerId, { from: 'e2', to: 'e4' });
+  gameManager.resign(gameId, black.playerId);
   await waitForGameSaves();
   return gameId;
 }

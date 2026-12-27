@@ -24,16 +24,7 @@ import {
 } from '../../../src/services/bot-hints.service.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import {
-  clearGames,
-  createBotGame,
-  createGame,
-  getGameView,
-  joinGame,
-  makeMove,
-  resign,
-  takeback,
-} from '../../../src/services/games.service.js';
+import { gameManager, getGameView } from '../../../src/services/game-manager.js';
 import { getPlayerStats } from '../../../src/services/game-records.service.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 import { fakeSpawner, type FakeEngineProcess } from '../../support/fake-engine-process.js';
@@ -77,7 +68,7 @@ function useEngine(next: Engine): void {
 }
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearBotSearches();
   clearBotHints();
   clearSavedGames();
@@ -91,15 +82,15 @@ beforeEach(() => {
 afterEach(() => {
   stopBotHints();
   stopBotPlayer();
-  clearGames();
+  gameManager.clear();
   setEngine(undefined);
 });
 
 /** The player is White; the bot (Black) has answered e4. Now it's the player's move. */
 async function gameOnPlayersMove(): Promise<{ game: Game; player: Player }> {
   const player = newPlayer();
-  const game = createBotGame(player, 'white', LEVEL_1, null);
-  makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+  const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+  gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
   await eventually(() => game.moves.length === 2);
   return { game, player };
 }
@@ -137,8 +128,8 @@ describe('requestHint', () => {
   it('a game between people: hintsUsed 0, hintsLeft null, and a hint is refused (NOT_A_BOT_GAME)', async () => {
     const alice = newPlayer();
     const bob = newPlayer();
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
 
     expect(getGameView(game)).toMatchObject({ hintsUsed: 0, hintsLeft: null, assisted: false });
     expect(await errorCode(requestHint(game.gameId, alice.playerId))).toMatchObject({
@@ -147,7 +138,7 @@ describe('requestHint', () => {
   });
 
   it('a new bot game: hintsUsed 0, hintsLeft 3, not Assisted', () => {
-    const game = createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
     expect(getGameView(game)).toMatchObject({ hintsUsed: 0, hintsLeft: 3, assisted: false });
   });
 
@@ -159,7 +150,7 @@ describe('requestHint', () => {
       answers.push(hint.hintsLeft);
       // Play the hinted move, so each hint is at a new ply; the bot answers.
       const ply = game.moves.length;
-      makeMove(game.gameId, player.playerId, hint);
+      gameManager.makeMove(game.gameId, player.playerId, hint);
       await eventually(() => game.moves.length === ply + 2);
     }
     expect(answers).toEqual([2, 1, 0]);
@@ -176,10 +167,10 @@ describe('requestHint', () => {
 
   it("on the bot's move: HINT_NOT_AVAILABLE, not retryable, nothing counted", async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
     engine = new FakeEngine({ delayMs: 300 }); // the bot thinks a while
     useEngine(engine);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
 
     expect(await errorCode(requestHint(game.gameId, player.playerId))).toEqual({
       code: 'HINT_NOT_AVAILABLE',
@@ -210,7 +201,7 @@ describe('requestHint', () => {
     await eventually(() => engine.requests.length > 0);
     const search = engine.requests.at(-1)!;
 
-    makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
 
     expect(await errorCode(hint)).toEqual({
       code: 'HINT_NOT_AVAILABLE',
@@ -229,7 +220,7 @@ describe('requestHint', () => {
     const hint = requestHint(game.gameId, player.playerId);
     await eventually(() => engine.requests.length > 0);
 
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
 
     expect(await errorCode(hint)).toMatchObject({ code: 'HINT_NOT_AVAILABLE' });
     expect(game.hintsUsed).toBe(0);
@@ -245,7 +236,7 @@ describe('requestHint', () => {
     const hint = requestHint(game.gameId, player.playerId);
     await eventually(() => getPendingHints() === 1);
 
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
 
     expect(await errorCode(hint)).toMatchObject({ code: 'HINT_NOT_AVAILABLE' });
     expect(getPendingHints()).toBe(0);
@@ -315,7 +306,7 @@ describe('requestHint', () => {
     expect(await errorCode(requestHint(game.gameId, newPlayer().playerId))).toMatchObject({
       code: 'GAME_NOT_FOUND',
     });
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     expect(await errorCode(requestHint(game.gameId, player.playerId))).toMatchObject({
       code: 'GAME_NOT_FOUND',
     });
@@ -326,11 +317,11 @@ describe('the saved game', () => {
   it('has hints_used and hint_plies, is Assisted, and is not counted in the record', async () => {
     const { game, player } = await gameOnPlayersMove();
     await requestHint(game.gameId, player.playerId);
-    makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
     await eventually(() => game.moves.length === 4);
     await requestHint(game.gameId, player.playerId);
 
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     await waitForGameSaves();
 
     expect(savedRow(game.gameId)).toMatchObject({
@@ -375,10 +366,10 @@ describe('the queue (a real pool on simulated processes)', () => {
     const a = newPlayer();
     const b = newPlayer();
     const c = newPlayer();
-    const gameA = createBotGame(a, 'white', LEVEL_1, null);
-    const gameB = createBotGame(b, 'white', LEVEL_1, null);
-    makeMove(gameA.gameId, a.playerId, { from: 'e2', to: 'e4' });
-    makeMove(gameB.gameId, b.playerId, { from: 'd2', to: 'd4' });
+    const gameA = gameManager.createBotGame(a, 'white', LEVEL_1, null);
+    const gameB = gameManager.createBotGame(b, 'white', LEVEL_1, null);
+    gameManager.makeMove(gameA.gameId, a.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(gameB.gameId, b.playerId, { from: 'd2', to: 'd4' });
     await eventually(() => gameA.moves.length === 2 && gameB.moves.length === 2);
     auto = false;
     searched.length = 0;
@@ -386,8 +377,8 @@ describe('the queue (a real pool on simulated processes)', () => {
     const hintA = requestHint(gameA.gameId, a.playerId); // takes the process
     await eventually(() => held.length === 1);
     const hintB = requestHint(gameB.gameId, b.playerId); // waits
-    const gameC = createBotGame(c, 'white', LEVEL_1, null);
-    makeMove(gameC.gameId, c.playerId, { from: 'g1', to: 'f3' }); // the bot's move in C: waits
+    const gameC = gameManager.createBotGame(c, 'white', LEVEL_1, null);
+    gameManager.makeMove(gameC.gameId, c.playerId, { from: 'g1', to: 'f3' }); // the bot's move in C: waits
     await eventually(() => pool.status().queued === 2);
 
     release('g1f3'); // hint A's answer

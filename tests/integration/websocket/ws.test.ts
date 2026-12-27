@@ -31,11 +31,7 @@ import { clearUsers } from '../../support/memory-repositories.js';
 import { createSessionFor, storedSessions, testAuth } from '../../support/test-auth.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
-import {
-  WAITING_GAME_TTL_MS,
-  clearGames,
-  removeStaleWaitingGames,
-} from '../../../src/services/games.service.js';
+import { gameManager, WAITING_GAME_TTL_MS } from '../../../src/services/game-manager.js';
 
 let server: Server;
 let wsServer: WebSocketServerHandle;
@@ -62,7 +58,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
 });
 
@@ -855,7 +851,7 @@ describe('a waiting game leaving memory (GitHub issue #86)', () => {
   it("the 4-hour cleanup → the creator's open connection closes with 4000", async () => {
     const { client } = await connectToOwnGame();
 
-    expect(removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS + 1)).toBe(1);
+    expect(gameManager.removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS + 1)).toBe(1);
 
     expect(await client.closed).toEqual(GAME_ENDED);
   });

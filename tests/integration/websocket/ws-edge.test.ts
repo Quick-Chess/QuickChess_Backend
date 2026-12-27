@@ -15,19 +15,21 @@ import { request, TEST_ORIGIN } from '../../support/request.js';
 
 type Message = Record<string, unknown> & { type: string };
 
-// The games service, passed through unchanged unless a test replaces one action (ES modules
-// can't be spied on in place, so the server is loaded with this wrapper instead).
+// The game manager's actions, passed through unchanged unless a test replaces one (`replaced`).
+// Spied on in beforeEach: jest restores every spy after each test (restoreMocks).
 const ACTIONS = ['makeMove', 'resign', 'offerDraw', 'acceptDraw', 'declineDraw'] as const;
 type Action = (typeof ACTIONS)[number];
-const real = await import('../../../src/services/games.service.js');
+const { gameManager } = await import('../../../src/services/game-manager.js');
 const replaced: Partial<Record<Action, (...args: unknown[]) => unknown>> = {};
-const service = { ...real } as Record<string, unknown>;
-for (const name of ACTIONS) {
-  service[name] = jest.fn((...args: unknown[]) =>
-    (replaced[name] ?? (real[name] as (...a: unknown[]) => unknown))(...args),
-  );
+const gamesService = {} as Record<Action, jest.Mock>;
+function spyOnActions(): void {
+  for (const name of ACTIONS) {
+    const real = gameManager[name].bind(gameManager) as (...args: unknown[]) => unknown;
+    const spy = jest.spyOn(gameManager, name);
+    spy.mockImplementation(((...args: unknown[]) => (replaced[name] ?? real)(...args)) as never);
+    gamesService[name] = spy as unknown as jest.Mock;
+  }
 }
-jest.unstable_mockModule('../../../src/services/games.service.js', () => service);
 
 // The session check, which a test can hold open (`authGate`) to act while it is still running.
 const players = await import('../../../src/services/players.service.js');
@@ -54,8 +56,6 @@ function holdSessionChecks(): () => void {
 const { createApp } = await import('../../../src/app.js');
 const { attachWebSocketServer, countPlayersInGames, playerIdsInGames } =
   await import('../../../src/websocket/ws-server.js');
-const { clearGames } = real;
-const gamesService = service as Record<Action, jest.Mock>;
 
 let server: Server;
 let wsServer: WebSocketServerHandle;
@@ -72,7 +72,8 @@ async function start(heartbeatIntervalMs?: number) {
 }
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
+  spyOnActions();
   clearUsers();
 });
 

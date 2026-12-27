@@ -16,16 +16,10 @@ import {
   startBotPlayer,
 } from '../../../src/services/bot-player.service.js';
 import {
+  gameManager,
   TAKEBACK_INTERVAL_MS,
-  clearGames,
-  createBotGame,
-  createGame,
   getGameView,
-  joinGame,
-  makeMove,
-  resign,
-  takeback,
-} from '../../../src/services/games.service.js';
+} from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
 jest.setTimeout(15_000);
@@ -53,7 +47,7 @@ let engine: FakeEngine;
 let stopBotPlayer: () => void;
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearBotSearches();
   clearSavedGames();
   engine = new FakeEngine();
@@ -63,7 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   stopBotPlayer();
-  clearGames();
+  gameManager.clear();
   setEngine(undefined);
   jest.useRealTimers();
 });
@@ -71,10 +65,10 @@ afterEach(() => {
 /** The player is White and has played e4 and d4; the bot answered both (a5, a4). */
 async function gameOnPlayersTurn(): Promise<{ game: Game; player: Player }> {
   const player = newPlayer();
-  const game = createBotGame(player, 'white', LEVEL_1, null);
-  makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+  const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+  gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
   await eventually(() => game.moves.length === 2);
-  makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
+  gameManager.makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
   await eventually(() => game.moves.length === 4);
   return { game, player };
 }
@@ -85,7 +79,7 @@ describe('on the player’s turn: the bot’s move and the player’s move befor
     expect(sans(game)).toEqual(['e4', 'a5', 'd4', 'a4']);
     const fenAfterA5 = 'rnbqkbnr/1ppppppp/8/p7/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
 
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
     expect(sans(game)).toEqual(['e4', 'a5']);
     expect(game.fen).toBe(fenAfterA5);
     expect(game.turn).toBe('white');
@@ -93,7 +87,7 @@ describe('on the player’s turn: the bot’s move and the player’s move befor
     expect(getGameView(game)).toMatchObject({ takebacks: 1, assisted: true, fen: fenAfterA5 });
 
     // The game goes on from there: the player's new move, the bot's answer.
-    makeMove(game.gameId, player.playerId, { from: 'g1', to: 'f3' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'g1', to: 'f3' });
     await eventually(() => game.moves.length === 4);
     expect(sans(game)[2]).toBe('Nf3');
     expect(game.status).toBe('active');
@@ -102,19 +96,19 @@ describe('on the player’s turn: the bot’s move and the player’s move befor
   it('the clocks aren’t restored: the player’s clock keeps running as it was', async () => {
     const { game, player } = await gameOnPlayersTurn();
     const before = { ...game.clock };
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
     expect(game.clock).toEqual(before); // the same running clock, the same times
     expect(game.clock.running).toBe('white');
   });
 
   it('back to the start: no clock runs, and White has a new 60 s for the opening move', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await eventually(() => game.moves.length === 2);
     const blackMsBefore = getRemainingMs(game.clock, 'black', Date.now());
 
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
     expect(game.moves).toEqual([]);
     expect(game.fen).toBe(STARTING_FEN);
     expect(game.clock.running).toBeNull();
@@ -128,14 +122,14 @@ describe('while the bot is thinking: the player’s last move', () => {
     engine = new FakeEngine({ delayMs: 200 });
     setEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await eventually(() => game.moves.length === 2);
-    makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
     expect(getPendingBotSearches()).toBe(1);
     const search = engine.requests.at(-1)!;
 
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
     expect(search.signal?.aborted).toBe(true);
     expect(sans(game)).toEqual(['e4', 'a5']);
     expect(game.turn).toBe('white');
@@ -151,9 +145,9 @@ describe('while the bot is thinking: the player’s last move', () => {
     engine = new FakeEngine({ delayMs: 200 });
     setEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
-    takeback(game.gameId, player.playerId);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    gameManager.takeback(game.gameId, player.playerId);
     expect(game.moves).toEqual([]);
     expect(game.clock.running).toBeNull();
     expect(game.firstMoveDeadline).not.toBeNull();
@@ -165,16 +159,16 @@ describe('while the bot is thinking: the player’s last move', () => {
     engine = new FakeEngine({ delayMs: 100 });
     setEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'black', LEVEL_1, null);
     await eventually(() => game.moves.length === 1); // the bot's opening move
-    makeMove(game.gameId, player.playerId, { from: 'e7', to: 'e5' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e7', to: 'e5' });
     await eventually(() => game.moves.length === 3);
 
     // The player's turn: the bot's 2nd move and the player's e5 go.
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
     expect(game.moves).toHaveLength(1);
     expect(game.turn).toBe('black');
-    makeMove(game.gameId, player.playerId, { from: 'd7', to: 'd5' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'd7', to: 'd5' });
     await eventually(() => game.moves.length === 3);
     expect(sans(game)[1]).toBe('d5');
   });
@@ -183,15 +177,15 @@ describe('while the bot is thinking: the player’s last move', () => {
 describe('when there is nothing to take back, and the errors', () => {
   it('409 TAKEBACK_NOT_AVAILABLE: no move yet, or the bot (White) has played only its first', async () => {
     const white = newPlayer();
-    const asWhite = createBotGame(white, 'white', LEVEL_1, null);
-    expect(() => takeback(asWhite.gameId, white.playerId)).toThrow(
+    const asWhite = gameManager.createBotGame(white, 'white', LEVEL_1, null);
+    expect(() => gameManager.takeback(asWhite.gameId, white.playerId)).toThrow(
       expect.objectContaining({ statusCode: 409, code: 'TAKEBACK_NOT_AVAILABLE' }),
     );
 
     const black = newPlayer();
-    const asBlack = createBotGame(black, 'black', LEVEL_1, null);
+    const asBlack = gameManager.createBotGame(black, 'black', LEVEL_1, null);
     await eventually(() => asBlack.moves.length === 1);
-    expect(() => takeback(asBlack.gameId, black.playerId)).toThrow(
+    expect(() => gameManager.takeback(asBlack.gameId, black.playerId)).toThrow(
       expect.objectContaining({ code: 'TAKEBACK_NOT_AVAILABLE' }),
     );
     expect(asBlack.moves).toHaveLength(1);
@@ -201,10 +195,10 @@ describe('when there is nothing to take back, and the errors', () => {
   it('409 NOT_A_BOT_GAME in a game between two people', () => {
     const alice = newPlayer();
     const bob = newPlayer();
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
-    makeMove(game.gameId, alice.playerId, { from: 'e2', to: 'e4' });
-    expect(() => takeback(game.gameId, bob.playerId)).toThrow(
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
+    gameManager.makeMove(game.gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    expect(() => gameManager.takeback(game.gameId, bob.playerId)).toThrow(
       expect.objectContaining({ statusCode: 409, code: 'NOT_A_BOT_GAME' }),
     );
     expect(game.moves).toHaveLength(1);
@@ -213,11 +207,11 @@ describe('when there is nothing to take back, and the errors', () => {
   // A finished game has left memory (GitHub issue #177): GAME_NOT_FOUND.
   it('GAME_NOT_FOUND after the end, and for someone else (#188)', async () => {
     const { game, player } = await gameOnPlayersTurn();
-    expect(() => takeback(game.gameId, newPlayer().playerId)).toThrow(
+    expect(() => gameManager.takeback(game.gameId, newPlayer().playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
-    resign(game.gameId, player.playerId);
-    expect(() => takeback(game.gameId, player.playerId)).toThrow(
+    gameManager.resign(game.gameId, player.playerId);
+    expect(() => gameManager.takeback(game.gameId, player.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
   });
@@ -225,23 +219,23 @@ describe('when there is nothing to take back, and the errors', () => {
   it('429 TAKEBACK_TOO_SOON: one takeback a second per game', async () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
     for (const [from, to] of [
       ['e2', 'e4'],
       ['d2', 'd4'],
     ] as const) {
-      makeMove(game.gameId, player.playerId, { from, to });
+      gameManager.makeMove(game.gameId, player.playerId, { from, to });
       await jest.advanceTimersByTimeAsync(1_000);
     }
     expect(game.moves).toHaveLength(4);
 
-    takeback(game.gameId, player.playerId);
-    expect(() => takeback(game.gameId, player.playerId)).toThrow(
+    gameManager.takeback(game.gameId, player.playerId);
+    expect(() => gameManager.takeback(game.gameId, player.playerId)).toThrow(
       expect.objectContaining({ statusCode: 429, code: 'TAKEBACK_TOO_SOON' }),
     );
     expect(game.moves).toHaveLength(2);
     await jest.advanceTimersByTimeAsync(TAKEBACK_INTERVAL_MS);
-    takeback(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
     expect(game.moves).toHaveLength(0);
     expect(game.takebacks).toBe(2);
   });
@@ -250,8 +244,8 @@ describe('when there is nothing to take back, and the errors', () => {
 describe('the saved game', () => {
   it('only the final line, with the takeback count; assisted', async () => {
     const { game, player } = await gameOnPlayersTurn();
-    takeback(game.gameId, player.playerId);
-    resign(game.gameId, player.playerId);
+    gameManager.takeback(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     await waitForGameSaves();
     const [saved] = savedGames();
     expect(saved?.game).toMatchObject({ moveCount: 2, takebackCount: 1, assisted: true });
@@ -261,7 +255,7 @@ describe('the saved game', () => {
   it('a game without takebacks is not assisted', async () => {
     const { game, player } = await gameOnPlayersTurn();
     expect(getGameView(game).assisted).toBe(false);
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     await waitForGameSaves();
     expect(savedGames()[0]?.game).toMatchObject({ takebackCount: 0, assisted: false });
   });

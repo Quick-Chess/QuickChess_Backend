@@ -4,13 +4,13 @@ import { getSummary, getTrends } from '../services/insights/insights.service.js'
 import { trendsQuerySchema } from '../validators/insights.validators.js';
 
 /** GET /insights/summary → 200: the numbers right now (cached ~10 s) */
-export const getInsightsSummary: RequestHandler = async (_req, res) => {
+export const getInsightsSummaryHandler: RequestHandler = async (_req, res) => {
   res.setHeader('Cache-Control', 'private, max-age=10');
   res.json(await getSummary());
 };
 
 /** GET /insights/trends?range=24h|7d|30d&utcOffset=330 → 200: series over the range (cached ~60 s) */
-export const getInsightsTrends: RequestHandler = async (req, res) => {
+export const getInsightsTrendsHandler: RequestHandler = async (req, res) => {
   const { range, utcOffset } = trendsQuerySchema.parse(req.query);
   res.setHeader('Cache-Control', 'private, max-age=60');
   res.json(await getTrends(range, utcOffset));

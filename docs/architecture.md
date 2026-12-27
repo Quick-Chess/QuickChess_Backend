@@ -27,7 +27,7 @@ src/
   validators/          zod schemas, one file per feature
   services/            Business rules. Never touches req/res
     logs.service.ts    Saves log entries in the `logs` table (every 2 seconds)
-    games.service.ts   Live games (in memory): create, join, moves, clocks, endings
+    game-manager.ts    Live games (in memory): GameManager, the one games map; create, join, moves, clocks, endings
     game-records.service.ts  Saving finished games; past games and the win/loss record
     players.service.ts The better-auth session cookie → the player (the one login check, for
                        HTTP and the WebSocket)
@@ -161,17 +161,17 @@ Example: `GET /games/:id`.
 
 1. **Validators**: `src/validators/games.validators.ts`. zod schemas for bodies, URL
    parameters and query strings (here `gameIdSchema`).
-2. **Service**: `src/services/games.service.ts`. Business rules. Throw error classes from
+2. **Service**: `src/services/game-manager.ts` (`gameManager`). Business rules. Throw error classes from
    `lib/errors` (for example `new NotFoundError('Game not found', { code: 'GAME_NOT_FOUND' })`).
 3. **Controller**: `src/controllers/games.controller.ts`:
    ```ts
-   export const getGame: RequestHandler = (req, res) => {
+   export const getLiveGameHandler: RequestHandler = (req, res) => {
      const { id: gameId } = gameIdSchema.parse(req.params); // invalid → 400 automatically
-     res.json(gamesService.getGameView(gamesService.getGame(gameId)));
+     res.json(getGameView(gameManager.getGame(gameId)));
    };
    ```
 4. **Routes**: `src/routes/games.routes.ts`, then register it in `src/routes/index.ts`:
-   `router.use('/games', gamesRoutes);`.
+   `apiRouter.use('/games', gamesRouter);`. Name the router `<area>Router` and each handler `<action>Handler`.
 5. **Tests**: add tests under `tests/`, then run `npm run check`.
 
 You don't need try/catch in controllers: Express 5 sends any thrown error (or rejected promise)

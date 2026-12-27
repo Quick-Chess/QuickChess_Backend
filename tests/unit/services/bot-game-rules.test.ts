@@ -24,20 +24,7 @@ import {
   toUci,
   type BotEngineFailure,
 } from '../../../src/services/bot-player.service.js';
-import {
-  abortBotGame,
-  clearGames,
-  createGame,
-  createBotGame,
-  acceptDraw,
-  declineDraw,
-  findGame,
-  joinGame,
-  makeMove,
-  offerDraw,
-  resign,
-  syncPresence,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
 jest.setTimeout(20_000);
@@ -66,7 +53,7 @@ let failures: BotEngineFailure[];
 let stopFailures: () => void;
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearBotSearches();
   clearSavedGames();
   engine = new FakeEngine();
@@ -79,7 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   stopBotPlayer();
   stopFailures();
-  clearGames();
+  gameManager.clear();
   setEngine(undefined);
   setLogListener(undefined);
   jest.useRealTimers();
@@ -88,8 +75,8 @@ afterEach(() => {
 /** A bot game where the player (White) has played e4 and the bot has answered. */
 async function gameAfterFirstMoves(): Promise<{ game: Game; player: Player }> {
   const player = newPlayer();
-  const game = createBotGame(player, 'white', LEVEL_1, null);
-  makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+  const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+  gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
   await eventually(() => game.moves.length === 2);
   return { game, player };
 }
@@ -97,7 +84,7 @@ async function gameAfterFirstMoves(): Promise<{ game: Game; player: Player }> {
 /** The player plays a legal move, a different one each time (so no position repeats). */
 function playerMoves(game: Game, player: Player): void {
   const legal = legalUciMoves(STARTING_FEN, game.moves.map(toUci));
-  makeMove(
+  gameManager.makeMove(
     game.gameId,
     player.playerId,
     toMoveRequest(legal[(game.moves.length * 7) % legal.length]!),
@@ -119,8 +106,10 @@ describe('no draw offers in bot games (#185)', () => {
     const { game, player } = await gameAfterFirstMoves();
     const requests = engine.requests.length;
 
-    for (const action of [offerDraw, acceptDraw, declineDraw]) {
-      expect(codeOf(() => action(game.gameId, player.playerId))).toBe('NO_DRAW_IN_BOT_GAME');
+    for (const action of ['offerDraw', 'acceptDraw', 'declineDraw'] as const) {
+      expect(codeOf(() => gameManager[action](game.gameId, player.playerId))).toBe(
+        'NO_DRAW_IN_BOT_GAME',
+      );
     }
 
     expect(game.drawOffer).toBeNull();
@@ -132,38 +121,44 @@ describe('no draw offers in bot games (#185)', () => {
 
   it('refused before any other draw rule: even before the first move (not DRAW_TOO_EARLY)', () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    expect(codeOf(() => offerDraw(game.gameId, player.playerId))).toBe('NO_DRAW_IN_BOT_GAME');
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    expect(codeOf(() => gameManager.offerDraw(game.gameId, player.playerId))).toBe(
+      'NO_DRAW_IN_BOT_GAME',
+    );
     expect(game.drawOffer).toBeNull();
   });
 
   it('on the bot’s turn too: the offer is refused and the bot still moves', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
-    expect(codeOf(() => offerDraw(game.gameId, player.playerId))).toBe('NO_DRAW_IN_BOT_GAME');
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    expect(codeOf(() => gameManager.offerDraw(game.gameId, player.playerId))).toBe(
+      'NO_DRAW_IN_BOT_GAME',
+    );
     await eventually(() => game.moves.length === 2);
     expect(game.status).toBe('active');
   });
 
   it('a finished bot game answers as any finished game, not with the bot-game refusal', async () => {
     const { game, player } = await gameAfterFirstMoves();
-    resign(game.gameId, player.playerId);
-    expect(codeOf(() => offerDraw(game.gameId, player.playerId))).not.toBe('NO_DRAW_IN_BOT_GAME');
+    gameManager.resign(game.gameId, player.playerId);
+    expect(codeOf(() => gameManager.offerDraw(game.gameId, player.playerId))).not.toBe(
+      'NO_DRAW_IN_BOT_GAME',
+    );
   });
 
   it('games between people keep their draw offers: offer, decline, offer again, accept', () => {
     const [white, black] = [newPlayer(), newPlayer()];
-    const game = createGame(white, 'white');
-    joinGame(game.gameId, black);
-    makeMove(game.gameId, white.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createGame(white, 'white');
+    gameManager.joinAsPlayer(game.gameId, black);
+    gameManager.makeMove(game.gameId, white.playerId, { from: 'e2', to: 'e4' });
 
-    offerDraw(game.gameId, white.playerId);
+    gameManager.offerDraw(game.gameId, white.playerId);
     expect(game.drawOffer).toBe('white');
-    declineDraw(game.gameId, black.playerId);
+    gameManager.declineDraw(game.gameId, black.playerId);
     expect(game.drawOffer).toBeNull();
-    offerDraw(game.gameId, white.playerId);
-    acceptDraw(game.gameId, black.playerId);
+    gameManager.offerDraw(game.gameId, white.playerId);
+    gameManager.acceptDraw(game.gameId, black.playerId);
     expect(game.result).toEqual({ winner: null, reason: 'draw_agreed' });
   });
 
@@ -174,7 +169,7 @@ describe('no draw offers in bot games (#185)', () => {
     });
     setEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
     for (const [from, to] of [
       ['g1', 'f3'],
       ['f3', 'g1'],
@@ -182,7 +177,7 @@ describe('no draw offers in bot games (#185)', () => {
       ['f3', 'g1'],
     ] as const) {
       const plies = game.moves.length;
-      makeMove(game.gameId, player.playerId, { from, to });
+      gameManager.makeMove(game.gameId, player.playerId, { from, to });
       await eventually(() => game.moves.length === plies + 2 || game.status !== 'active');
     }
     expect(game.result).toEqual({ winner: null, reason: 'threefold_repetition' });
@@ -206,9 +201,9 @@ describe('the end of a bot game', () => {
     const removed: string[] = [];
     const stop = onGameRemoved((gameId) => removed.push(gameId));
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    resign(game.gameId, player.playerId);
-    expect(findGame(game.gameId)).toBeUndefined();
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.resign(game.gameId, player.playerId);
+    expect(gameManager.findGame(game.gameId)).toBeUndefined();
     expect(removed).toEqual([]); // the final state goes out first
     await pause(20);
     expect(removed).toEqual([game.gameId]);
@@ -219,8 +214,8 @@ describe('the end of a bot game', () => {
 describe('the bot’s clock', () => {
   it('in time trouble the 400 ms pace shrinks to time left / 30: the bot just moves', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     game.clock.blackMs = 3_000; // the bot has 3 s left: at most 100 ms of pace
     const movedAt = Date.now();
     await eventually(() => game.moves.length === 2);
@@ -230,11 +225,11 @@ describe('the bot’s clock', () => {
 
   it('resigning during the pace wait drops the answer: nothing is played', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await eventually(() => engine.requests.length === 1); // answered; now the 400 ms pace
     await pause(50);
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     await pause(500);
     expect(game.moves).toHaveLength(1);
     expect(failures).toEqual([]);
@@ -242,9 +237,9 @@ describe('the bot’s clock', () => {
 
   it('with time to spare the pace stays: no reply sooner than 400 ms', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
     const movedAt = Date.now();
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await eventually(() => game.moves.length === 2);
     expect(Date.now() - movedAt).toBeGreaterThanOrEqual(390);
   });
@@ -252,23 +247,23 @@ describe('the bot’s clock', () => {
 
 describe('abortBotGame', () => {
   it('only an active bot game is aborted', () => {
-    const people = createGame(newPlayer(), 'white');
-    abortBotGame(people.gameId, 'engine_failure');
+    const people = gameManager.createGame(newPlayer(), 'white');
+    gameManager.abortBotGame(people.gameId, 'engine_failure');
     expect(people.status).toBe('waiting');
-    abortBotGame('no-such-game', 'engine_failure'); // nothing to do
+    gameManager.abortBotGame('no-such-game', 'engine_failure'); // nothing to do
 
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    resign(game.gameId, player.playerId);
-    abortBotGame(game.gameId, 'engine_failure');
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.resign(game.gameId, player.playerId);
+    gameManager.abortBotGame(game.gameId, 'engine_failure');
     expect(game.result).toEqual({ winner: 'black', reason: 'resignation' });
   });
 
   it('a deadline that passed first decides the result, not the failure', () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
     game.firstMoveDeadline = Date.now() - 1; // its timer has not fired yet
-    abortBotGame(game.gameId, 'engine_failure');
+    gameManager.abortBotGame(game.gameId, 'engine_failure');
     expect(game.result).toEqual({
       winner: null,
       reason: 'aborted',
@@ -284,12 +279,12 @@ describe('time rules in bot games (fake timers)', () => {
 
   it('the player may be away 5 minutes (BOT_ABANDON_TIMEOUT_MS), then loses', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await jest.advanceTimersByTimeAsync(1_000);
     expect(game.moves).toHaveLength(2);
 
-    expect(syncPresence(game, { white: false, black: false })).toBe(true);
+    expect(gameManager.updatePresence(game, { white: false, black: false })).toBe(true);
     expect(game.disconnectDeadline.white).toBe(Date.now() + 300_000);
     expect(game.disconnectDeadline.black).toBeNull(); // the bot is always there
     await jest.advanceTimersByTimeAsync(299_000);
@@ -301,19 +296,19 @@ describe('time rules in bot games (fake timers)', () => {
 
   it('coming back within the limit cancels the countdown', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await jest.advanceTimersByTimeAsync(1_000);
-    syncPresence(game, { white: false, black: false });
+    gameManager.updatePresence(game, { white: false, black: false });
     await jest.advanceTimersByTimeAsync(200_000);
-    syncPresence(game, { white: true, black: false });
+    gameManager.updatePresence(game, { white: true, black: false });
     expect(game.disconnectDeadline.white).toBeNull();
     await jest.advanceTimersByTimeAsync(200_000);
     expect(game.status).toBe('active');
   });
 
   it('no opening move within 60 s → aborted: no winner, saved as aborted', async () => {
-    const game = createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
     await jest.advanceTimersByTimeAsync(59_999);
     expect(game.status).toBe('active');
     await jest.advanceTimersByTimeAsync(1);
@@ -328,7 +323,7 @@ describe('time rules in bot games (fake timers)', () => {
 
   it('a bot playing White that never moves (a hung engine) is aborted too, not a loss', async () => {
     engine.failNext('hang');
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await jest.advanceTimersByTimeAsync(60_000);
     expect(game.result).toEqual({
       winner: null,
@@ -342,11 +337,11 @@ describe('time rules in bot games (fake timers)', () => {
     const logs: LogDetails[] = [];
     setLogListener((entry) => logs.push(entry.details));
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await jest.advanceTimersByTimeAsync(1_000);
     engine.failNext('hang'); // an overloaded server: no answer before the clock runs out
-    makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'd2', to: 'd4' });
 
     await jest.advanceTimersByTimeAsync(600_000);
     expect(game.result).toEqual({ winner: 'white', reason: 'timeout' });
@@ -390,12 +385,16 @@ describe('time rules in bot games (fake timers)', () => {
     // The longest think time there is (a custom Elo at BOT_MAX_MOVETIME_MS), the bot as White.
     const strength = resolveBotStrength({ elo: 2400, thinkMs: 1_500 }, LIMITS);
     const player = newPlayer();
-    const game = createBotGame(player, 'black', strength, null);
+    const game = gameManager.createBotGame(player, 'black', strength, null);
 
     const botMoves = () => Math.ceil(game.moves.length / 2);
     while (game.status === 'active' && botMoves() < 150) {
       if (game.turn === 'black') {
-        makeMove(game.gameId, player.playerId, toMoveRequest(pick(game.moves.map(toUci))));
+        gameManager.makeMove(
+          game.gameId,
+          player.playerId,
+          toMoveRequest(pick(game.moves.map(toUci))),
+        );
       } else {
         await jest.advanceTimersByTimeAsync(50);
       }

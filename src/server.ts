@@ -14,7 +14,7 @@ import {
 } from './websocket/ws-server.js';
 import { checkDatabaseConnection, closeDatabase } from './db/client.js';
 import { waitForGameSaves } from './services/game-records.service.js';
-import { removeStaleWaitingGames } from './services/games.service.js';
+import { gameManager } from './services/game-manager.js';
 import { startSavingLogs, stopSavingLogs } from './services/logs.service.js';
 import {
   startInsightSnapshots,
@@ -106,7 +106,7 @@ async function start(): Promise<void> {
   // Abandoned waiting games are normally removed within a minute (the creator-away rule); this
   // catches any left over, so memory can't keep growing.
   const cleanup = setInterval(() => {
-    const removed = removeStaleWaitingGames();
+    const removed = gameManager.removeStaleWaitingGames();
     if (removed > 0) logger.info('removed games still waiting after 4 hours', { removed });
   }, CLEANUP_INTERVAL_MS);
   cleanup.unref(); // this timer alone must not keep the process alive

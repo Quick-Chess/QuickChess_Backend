@@ -24,15 +24,7 @@ import {
   startBotMonitoring,
 } from '../../../src/services/bot-monitoring.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
-import {
-  abortBotGame,
-  clearGames,
-  createBotGame,
-  createGame,
-  joinGame,
-  makeMove,
-  resign,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 
 jest.setTimeout(15_000);
 
@@ -58,7 +50,7 @@ let engine: FakeEngine;
 let stopMonitoring: () => void;
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearBotSearches();
   clearBotMonitoring();
   engine = new FakeEngine();
@@ -69,7 +61,7 @@ beforeEach(() => {
 afterEach(() => {
   stopMonitoring();
   setLogListener(undefined);
-  clearGames();
+  gameManager.clear();
   clearBotMonitoring();
   setEngine(undefined);
 });
@@ -108,10 +100,10 @@ describe('the bot moves of the last 5 minutes', () => {
 
 describe('bot games started and aborted', () => {
   it('each bot game is counted once when it starts, by level and character', () => {
-    const first = createBotGame(newPlayer(), 'white', LEVEL_1, null, 'pip');
-    makeMove(first.gameId, first.white!.playerId, { from: 'e2', to: 'e4' }); // more updates
-    createBotGame(newPlayer(), 'white', LEVEL_3, null, 'juno');
-    createBotGame(newPlayer(), 'white', CUSTOM, null);
+    const first = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null, 'pip');
+    gameManager.makeMove(first.gameId, first.white!.playerId, { from: 'e2', to: 'e4' }); // more updates
+    gameManager.createBotGame(newPlayer(), 'white', LEVEL_3, null, 'juno');
+    gameManager.createBotGame(newPlayer(), 'white', CUSTOM, null);
 
     const { last24h } = readBotLiveStats(0);
     expect(last24h.started).toBe(3);
@@ -120,12 +112,12 @@ describe('bot games started and aborted', () => {
   });
 
   it('aborted games by cause; a game that ends normally is not an abort', () => {
-    const failed = createBotGame(newPlayer(), 'white', LEVEL_1, null);
-    abortBotGame(failed.gameId, 'engine_failure');
-    const idle = createBotGame(newPlayer(), 'white', LEVEL_1, null);
-    abortBotGame(idle.gameId, 'no_first_move');
-    const resigned = createBotGame(newPlayer(), 'white', LEVEL_1, null);
-    resign(resigned.gameId, resigned.white!.playerId);
+    const failed = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.abortBotGame(failed.gameId, 'engine_failure');
+    const idle = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.abortBotGame(idle.gameId, 'no_first_move');
+    const resigned = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.resign(resigned.gameId, resigned.white!.playerId);
 
     const { last24h } = readBotLiveStats(0);
     expect(last24h.started).toBe(3);
@@ -135,8 +127,8 @@ describe('bot games started and aborted', () => {
 
   it('games between people are not counted', () => {
     const creator = newPlayer();
-    const game = createGame(creator, 'white');
-    joinGame(game.gameId, newPlayer());
+    const game = gameManager.createGame(creator, 'white');
+    gameManager.joinAsPlayer(game.gameId, newPlayer());
 
     expect(readBotLiveStats(0).last24h.started).toBe(0);
   });
@@ -144,9 +136,9 @@ describe('bot games started and aborted', () => {
   it('only the last 24 hours count', () => {
     jest.useFakeTimers({ now: Date.parse('2026-12-25T00:00:00Z') });
     try {
-      createBotGame(newPlayer(), 'white', LEVEL_1, null);
-      const old = createBotGame(newPlayer(), 'white', LEVEL_1, null);
-      abortBotGame(old.gameId, 'engine_failure');
+      gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+      const old = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+      gameManager.abortBotGame(old.gameId, 'engine_failure');
 
       expect(readBotLiveStats(0).last24h).toMatchObject({ started: 2, aborted: 1 });
       const dayLater = Date.now() + GAMES_WINDOW_MS + 1;
@@ -162,7 +154,7 @@ describe('bot games started and aborted', () => {
 
   it('after stopping, new games are not counted', () => {
     stopMonitoring();
-    createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
     expect(readBotLiveStats(0).last24h.started).toBe(0);
     stopMonitoring = startBotMonitoring();
   });
@@ -170,8 +162,8 @@ describe('bot games started and aborted', () => {
 
 describe('the engine and the games now', () => {
   it('the engine’s state, version and processes; bot games against the limit', () => {
-    createBotGame(newPlayer(), 'white', LEVEL_1, null);
-    createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
 
     const stats = readBotLiveStats(1);
     expect(stats.enabled).toBe(env.BOT_GAMES_ENABLED); // not switched in this file
@@ -212,7 +204,7 @@ describe('the bot move logs', () => {
     logs.filter((details) => details.message === 'bot move waited long for an engine');
 
   it('one info line per bot move: strength, queue wait, search, depth; never the position', async () => {
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip'); // the bot is White
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip'); // the bot is White
     await eventually(() => game.moves.length === 1);
 
     expect(searched()).toHaveLength(1);
@@ -246,7 +238,7 @@ describe('the bot move logs', () => {
       }),
     });
     setEngine(waiting);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => game.moves.length === 1);
 
     expect(slow()).toHaveLength(1);
@@ -266,7 +258,7 @@ describe('the bot move logs', () => {
       }),
     });
     setEngine(waiting);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => game.moves.length === 1);
 
     expect(searched()).toHaveLength(1);
