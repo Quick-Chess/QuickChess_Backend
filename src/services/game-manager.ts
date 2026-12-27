@@ -228,8 +228,8 @@ export class GameManager {
   private readonly removalTimers = new Set<NodeJS.Timeout>();
 
   // Since the server started, for the admin's live numbers.
-  private startedSinceServerStart = 0;
-  private finishedSinceServerStart = 0;
+  private totalGamesStarted = 0;
+  private totalGamesFinished = 0;
 
   // ── Creating, finding, joining ─────────────────────────────────────────────
 
@@ -748,8 +748,8 @@ export class GameManager {
       publicGames,
       /** MAX_LIVE_GAMES: creating a game is refused once waiting + active reach it. */
       maxLiveGames: env.MAX_LIVE_GAMES,
-      startedSinceServerStart: this.startedSinceServerStart,
-      finishedSinceServerStart: this.finishedSinceServerStart,
+      startedSinceServerStart: this.totalGamesStarted,
+      finishedSinceServerStart: this.totalGamesFinished,
     };
   }
 
@@ -759,8 +759,8 @@ export class GameManager {
     for (const timer of this.removalTimers) clearTimeout(timer);
     this.removalTimers.clear();
     this.games.clear();
-    this.startedSinceServerStart = 0;
-    this.finishedSinceServerStart = 0;
+    this.totalGamesStarted = 0;
+    this.totalGamesFinished = 0;
   }
 
   // ── Inside: one game per player (GitHub issue #175; the rules: game-eligibility.ts) ──
@@ -886,7 +886,7 @@ export class GameManager {
     // From now on the in-game away rule applies (the WebSocket layer sets it from who is there).
     game.creatorAwayDeadline = null;
     this.scheduleGameTimer(game);
-    this.startedSinceServerStart++;
+    this.totalGamesStarted++;
   }
 
   /**
@@ -1057,7 +1057,7 @@ export class GameManager {
 
   private finishGame(game: Game, result: GameResult, now: number): void {
     game.status = 'finished';
-    this.finishedSinceServerStart++;
+    this.totalGamesFinished++;
     logger.info('game ended', { gameId: game.gameId });
     game.result = result;
     game.clock = stopClock(game.clock, now);
