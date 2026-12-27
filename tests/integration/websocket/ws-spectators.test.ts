@@ -504,3 +504,38 @@ describe('one game per player (#175): no watching while you have a game', () => 
     expect(getSpectatorCount(gameId)).toBe(1);
   });
 });
+
+describe('a spectator who deletes their account (GitHub issue #17)', () => {
+  it('their watching ends at once with 4409 "Account deleted"; the players see the count drop', async () => {
+    const { gameId, white } = await playedGame();
+    const carol = await createTestPlayer();
+    const watching = await watch(gameId, carol);
+    await white.waitFor(isCount(1));
+
+    await request(server)
+      .post('/api/auth/delete-user')
+      .set('Cookie', carol.cookie)
+      .send({})
+      .expect(200);
+
+    expect(await watching.closed).toEqual({
+      code: CLOSE_CODES.SESSION_ENDED,
+      reason: 'Account deleted',
+    });
+    await white.waitFor(isCount(0));
+  });
+
+  it('their old cookie can no longer connect: 4401', async () => {
+    const { gameId } = await playedGame();
+    const carol = await createTestPlayer();
+    await request(server)
+      .post('/api/auth/delete-user')
+      .set('Cookie', carol.cookie)
+      .send({})
+      .expect(200);
+
+    const client = await connect(gameId, carol);
+
+    expect((await client.closed).code).toBe(CLOSE_CODES.AUTH_FAILED);
+  });
+});

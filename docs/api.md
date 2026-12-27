@@ -4,28 +4,29 @@
 
 The REST endpoints, how sessions work, and the shape of a game. Live play uses the [WebSocket protocol](websocket.md); errors are described in [Errors and logs](errors-and-logs.md).
 
-| Method + URL                                         | Session cookie     | Success                                                                                                                  |
-| ---------------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `GET /health`                                        | —                  | `200 { status: "ok", uptimeSeconds }`                                                                                    |
-| `GET /health/ready`                                  | —                  | `200 { status: "ready", engine, engineVersion }`, `503` no DB                                                            |
-| `GET /app/version`                                   | —                  | `200 { android: { minVersion, latestUrl } }`                                                                             |
-| `POST /api/auth/sign-up/email`                       | — (sets it)        | `200 { user }` ([better-auth](#better-auth-apiauth))                                                                     |
-| `POST /api/auth/sign-in/username`, `/sign-in/email`  | — (sets it)        | `200 { redirect: false, user }`                                                                                          |
-| `POST /api/auth/sign-out`                            | — (removes it)     | `200 { success: true }`                                                                                                  |
-| `GET /me`                                            | a user             | `200 { user }`                                                                                                           |
-| `POST /games`                                        | a user             | `201 { ...game, role, yourColor }`                                                                                       |
-| `GET /bots`                                          | —                  | `200` the bot catalogue ([below](#games-against-the-computer))                                                           |
-| `POST /games/bot`                                    | a user             | `201 { ...game, role, yourColor }`, already active                                                                       |
-| `GET /me/game`                                       | a user             | `200 summary` or `200 null` (one game at most, #175)                                                                     |
-| `GET /me/stats?opponent=`                            | a user             | `200 { played, wins, losses, draws }`                                                                                    |
-| `GET /me/past-games`                                 | a user             | `200 { games, page, pageSize, total, totalPages }`                                                                       |
-| `GET /me/past-games/:id`                             | a user             | `200 saved game with its moves`                                                                                          |
-| `GET /public-games/:id`                              | a user             | `200` a public game's replay, or any game you played (`youPlayed`) ([below](#public-replays-and-player-profiles)); `404` |
-| `GET /players/:username`                             | a user             | `200 { username, joinedAt, stats: { human, bot } }`; `404 PLAYER_NOT_FOUND`                                              |
-| `GET /players/:username/public-games?cursor=&limit=` | a user             | `200 { games, nextCursor }`, newest first; `404 PLAYER_NOT_FOUND`                                                        |
-| `GET /games/:id`                                     | a user             | `200` by role ([below](#public-and-private-games)); `403`, `404`                                                         |
-| `POST /games/:id/join`                               | a user             | `200 { ...game, role, yourColor }`                                                                                       |
-| `DELETE /games/:id`                                  | the game's creator | `204` — cancel before anyone joined                                                                                      |
+| Method + URL                                         | Session cookie      | Success                                                                                                                  |
+| ---------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `GET /health`                                        | —                   | `200 { status: "ok", uptimeSeconds }`                                                                                    |
+| `GET /health/ready`                                  | —                   | `200 { status: "ready", engine, engineVersion }`, `503` no DB                                                            |
+| `GET /app/version`                                   | —                   | `200 { android: { minVersion, latestUrl } }`                                                                             |
+| `POST /api/auth/sign-up/email`                       | — (sets it)         | `200 { user }` ([better-auth](#better-auth-apiauth))                                                                     |
+| `POST /api/auth/sign-in/username`, `/sign-in/email`  | — (sets it)         | `200 { redirect: false, user }`                                                                                          |
+| `POST /api/auth/sign-out`                            | — (removes it)      | `200 { success: true }`                                                                                                  |
+| `POST /api/auth/delete-user`                         | a user (removes it) | `200 { success: true, message: "User deleted" }` ([below](#deleting-an-account)); `403`, `409`                           |
+| `GET /me`                                            | a user              | `200 { user }`                                                                                                           |
+| `POST /games`                                        | a user              | `201 { ...game, role, yourColor }`                                                                                       |
+| `GET /bots`                                          | —                   | `200` the bot catalogue ([below](#games-against-the-computer))                                                           |
+| `POST /games/bot`                                    | a user              | `201 { ...game, role, yourColor }`, already active                                                                       |
+| `GET /me/game`                                       | a user              | `200 summary` or `200 null` (one game at most, #175)                                                                     |
+| `GET /me/stats?opponent=`                            | a user              | `200 { played, wins, losses, draws }`                                                                                    |
+| `GET /me/past-games`                                 | a user              | `200 { games, page, pageSize, total, totalPages }`                                                                       |
+| `GET /me/past-games/:id`                             | a user              | `200 saved game with its moves`                                                                                          |
+| `GET /public-games/:id`                              | a user              | `200` a public game's replay, or any game you played (`youPlayed`) ([below](#public-replays-and-player-profiles)); `404` |
+| `GET /players/:username`                             | a user              | `200 { username, joinedAt, stats: { human, bot } }`; `404 PLAYER_NOT_FOUND`                                              |
+| `GET /players/:username/public-games?cursor=&limit=` | a user              | `200 { games, nextCursor }`, newest first; `404 PLAYER_NOT_FOUND`                                                        |
+| `GET /games/:id`                                     | a user              | `200` by role ([below](#public-and-private-games)); `403`, `404`                                                         |
+| `POST /games/:id/join`                               | a user              | `200 { ...game, role, yourColor }`                                                                                       |
+| `DELETE /games/:id`                                  | the game's creator  | `204` — cancel before anyone joined                                                                                      |
 
 - **Public routes** are only those with `—` above, plus `/api/auth/*`. Every other route answers
   `401` without a session (GitHub issue #188): `requirePlayer` guards the whole `/games`, `/me`,
@@ -94,8 +95,36 @@ sessions; the Android app's page runs there too. Bodies are JSON (sign-up and em
 sign-in also take form bodies), at most 100 kB (`413 PAYLOAD_TOO_LARGE`). Every route that takes a
 password refuses one over 72 bytes. `POST /api/auth/update-user` is switched off (404): players
 can't rename themselves. `GET /api/auth/list-sessions` and `POST /api/auth/change-password` are
-switched off too (404): they answer with session tokens in the body, and nothing uses them yet. Its errors have their own shape: see
+switched off too (404): they answer with session tokens in the body, and nothing uses them yet.
+`GET /api/auth/delete-user/callback` (the link of a deletion confirmed by email) is switched off:
+deletion is confirmed in the app. Its errors have their own shape: see
 [Errors and logs](errors-and-logs.md).
+
+**Deleting an account (GitHub issue #17)**
+
+`POST /api/auth/delete-user` with an empty JSON body `{}`, signed in. No password: a session of
+any age may delete (`freshAge: 0` in `auth.ts`; the app asks for a confirmation instead). Deletion
+is immediate, with no grace period and no email.
+
+- **Refused** (better-auth's error shape, `{ code, message, details? }`):
+  - `403 ADMIN_CANNOT_BE_DELETED`: an admin account (the default admin would be created again
+    from `.env` at the next start);
+  - `409 GAME_IN_PROGRESS` with `details: { gameId, status }`: the player has a game in memory,
+    waiting or being played, against a person or the computer. Nothing is ended for them: finish
+    or cancel it first.
+- **What happens**, in order (`beforeDelete` in `auth.ts`, `services/account-deletion.service.ts`):
+  1. every session of the account is deleted; its WebSockets close with `4409`
+     (`Account deleted`), e.g. a public game being watched;
+  2. game saves still running finish first (a game that ended a moment ago);
+  3. its saved **games against the computer are deleted** (their moves with them);
+  4. in its saved **games against people its name becomes `Deleted player`**: the opponents keep
+     them, with their record. Public ones stay public (to be discussed: GitHub issue #212);
+  5. better-auth deletes the user; its login account and sessions go with it, and the database
+     clears its user id in the games kept (`on delete set null`). The answer clears the cookies.
+- **Afterwards:** its profile answers `404 PLAYER_NOT_FOUND`; its username and email can be used
+  by a new sign-up; a game saved later with its id (a game created in the 5 minutes the cookie
+  copy still passes HTTP checks) is saved as `Deleted player` without the id, or not at all for a
+  game against the computer. Logs are kept and expire with the log retention (GitHub issue #47).
 
 **Limits per IP address** (#5, better-auth's limiter; the address is nginx's `X-Real-IP`):
 `RATE_LIMIT_SIGN_IN` (10) attempts on each sign-in route, `RATE_LIMIT_SIGN_UP` (5) sign-ups,

@@ -310,6 +310,10 @@ only a session that is **ended** closes it (GitHub issues #2, #177):
   shows that; signing in again answers `403 BANNED_USER` with the reason. A banned player in a
   game loses it by the 60-second disconnect rule. Any other ended session (an admin's "end
   sessions") closes with `Session ended`.
+- **Account deleted** (GitHub issue #17): deleting the account deletes its sessions first, and
+  their connections close at once with `4409` (reason `Account deleted`). A player with a game
+  can't delete, so this only closes connections that watch someone else's public game. A new
+  connection with the old cookie gets `4401`.
 - **Running out of time never closes it** (PR #163 review: a player in a game may finish it).
   After the connection opens, the session isn't checked again, also not when an HTTP call finds
   it gone meanwhile. Every connection belongs to a waiting or active game, and the game's end

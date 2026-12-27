@@ -122,6 +122,27 @@ export const memoryGamesRepository: GamesRepository = {
       .sort(newestFirst)
       .slice(0, limit);
   },
+
+  async detachSavedGamesOf(userId, name) {
+    let renamed = 0;
+    let deleted = 0;
+    for (let i = saved.length - 1; i >= 0; i--) {
+      const entry = saved[i]!;
+      const { game } = entry;
+      if (game.whiteUserId !== userId && game.blackUserId !== userId) continue;
+      if (game.botColor) {
+        saved.splice(i, 1);
+        deleted++;
+        continue;
+      }
+      entry.game = {
+        ...game,
+        ...(game.whiteUserId === userId ? { whiteName: name } : { blackName: name }),
+      };
+      renamed++;
+    }
+    return { renamed, deleted };
+  },
 };
 
 /** What insertFinishedGame received, oldest first. */

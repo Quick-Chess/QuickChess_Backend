@@ -19,6 +19,8 @@
  *                                                 can't sign in, and banning ends their sessions
  *   limits                                        its rate limiter, per IP address (#5): sign-in
  *                                                 and sign-up attempts (see rateLimit below)
+ *   deleting an account                           its delete-user route (GitHub issue #17), with
+ *                                                 our checks and steps (see user.deleteUser below)
  *
  * Every setting is passed in explicitly: better-auth would otherwise read BETTER_AUTH_* from
  * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
@@ -34,6 +36,7 @@ import { accounts, sessions, users, verifications } from '../db/schema/index.js'
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
 import { buildFieldIssues } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
+import { detachSavedGames, findDeletionRefusal } from '../services/account-deletion.service.js';
 import {
   announceSessionEnd,
   emitSessionEnded,
@@ -155,11 +158,17 @@ const DAY_SECONDS = 24 * 60 * 60;
  *               ended elsewhere (signed out on another device, later a ban) still passes HTTP
  *               checks for up to 5 minutes. The WebSocket never uses it (players.service.ts) and
  *               its sockets close at once (the session hook below).
+ *   freshAge    0: a session of any age may delete its account without the password (GitHub
+ *               issue #17; the app asks for a confirmation instead). better-auth's default, one
+ *               day, would refuse a session signed in more than a day ago with SESSION_EXPIRED
+ *               until the player signs in again. It also applies to /list-sessions and
+ *               /unlink-account, both unused (disabledPaths; no linked accounts yet).
  */
 export const SESSION = {
   expiresIn: 7 * DAY_SECONDS,
   updateAge: DAY_SECONDS,
   cookieCache: { enabled: true, maxAge: 5 * 60 },
+  freshAge: 0,
 } as const;
 
 /** Where better-auth keeps its users and sessions: Postgres, or memory in the tests. */
@@ -195,7 +204,15 @@ export function createAuth(database: AuthDatabase) {
     // token; the new session's token), which page JavaScript could read, and nothing in the app
     // uses them yet. Turned back on with the features that need them, their tokens removed
     // like sign-in's (the hook below). (PR #163 review)
-    disabledPaths: ['/update-user', '/list-sessions', '/change-password', ...ADMIN_PLUGIN_PATHS],
+    // /delete-user/callback: the link of a deletion confirmed by email; deletion is confirmed in
+    // the app instead (GitHub issue #17), so no such email is sent.
+    disabledPaths: [
+      '/update-user',
+      '/list-sessions',
+      '/change-password',
+      '/delete-user/callback',
+      ...ADMIN_PLUGIN_PATHS,
+    ],
 
     database,
     advanced: {
@@ -266,6 +283,37 @@ export function createAuth(database: AuthDatabase) {
             }
             emitSessionEnded({ userId: session.userId, sessionId: session.id, reason });
           },
+        },
+      },
+    },
+
+    // Deleting an account (GitHub issue #17): POST /api/auth/delete-user, signed in, no password
+    // (SESSION.freshAge). Immediate, no grace period. better-auth runs beforeDelete, deletes the
+    // user (its accounts and sessions go with it: on delete cascade; the games keep their rows,
+    // the database clears the user ids: on delete set null), then clears the cookies.
+    user: {
+      deleteUser: {
+        enabled: true,
+        beforeDelete: async (user) => {
+          // 1. Refused for an admin or a player with a game (services/account-deletion.service.ts).
+          const refusal = findDeletionRefusal(user);
+          if (refusal) {
+            const { status, ...body } = refusal;
+            throw new APIError(status, body);
+          }
+          // 2. End the sessions first, saying why: their connections close ("Account deleted")
+          //    and the WebSocket refuses them from now on. (The database would delete the rows
+          //    with the user, but without the session hook, so nothing would close.)
+          const store = (await self.auth?.$context)?.internalAdapter;
+          for (const session of (await store?.listSessions(user.id)) ?? []) {
+            announceSessionEnd(session.token, 'account_deleted');
+            await store?.deleteSession(session.token);
+          }
+          // 3. The saved games, while they still point to the user.
+          await detachSavedGames(user.id);
+        },
+        afterDelete: async (user) => {
+          authLogger.info('account deleted', { userId: user.id });
         },
       },
     },

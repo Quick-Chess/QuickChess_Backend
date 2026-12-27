@@ -1,0 +1,184 @@
+/**
+ * Deleting an account (GitHub issue #17) on a real Postgres (PGlite, every migration applied),
+ * through the whole app with better-auth on the Drizzle adapter: the rows that go (the user, by
+ * cascade its password account and sessions, its games against the computer and their moves),
+ * the games kept for the opponents ("Deleted player", the user id cleared by `on delete set null`),
+ * and what the opponents still see (their record, the public replay, no profile).
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import type { Express } from 'express';
+import { createApp } from '../../src/app.js';
+import { createAuth, createDrizzleAuthDatabase, setAuth } from '../../src/auth/auth.js';
+import {
+  getGamesRepository,
+  postgresGamesRepository,
+  setGamesRepository,
+} from '../../src/repositories/games.repository.js';
+import { clearGames, createGame } from '../../src/services/games.service.js';
+import { finishedGame, moveRows } from '../support/db-rows.js';
+import { request } from '../support/request.js';
+import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
+
+let database: TestDatabase;
+let app: Express;
+let memoryRepository: ReturnType<typeof getGamesRepository>;
+
+beforeAll(async () => {
+  database = await useTestDatabase();
+  setAuth(createAuth(createDrizzleAuthDatabase(database.db)));
+  memoryRepository = getGamesRepository();
+  setGamesRepository(postgresGamesRepository);
+  app = createApp();
+}, 60_000);
+beforeEach(async () => {
+  await database.empty();
+  clearGames();
+});
+afterAll(async () => {
+  clearGames();
+  setGamesRepository(memoryRepository);
+  await database.close();
+});
+
+interface SignedUp {
+  id: string;
+  name: string;
+  cookie: string;
+}
+
+/** Sign up through better-auth; the session cookie and the account's id. */
+async function signUp(name: string): Promise<SignedUp> {
+  const res = await request(app)
+    .post('/api/auth/sign-up/email')
+    .send({ username: name, name, email: `${name}@example.com`, password: 'password123' });
+  expect(res.status).toBe(200);
+  const cookie = ([] as string[])
+    .concat(res.headers['set-cookie'] ?? [])
+    .find((c) => c.startsWith('qc.session_token='))!
+    .split(';')[0]!;
+  const [user] = await database.query<{ id: string }>('select id from users where username = $1', [
+    name,
+  ]);
+  return { id: user!.id, name, cookie };
+}
+
+const deleteAccount = (player: SignedUp) =>
+  request(app).post('/api/auth/delete-user').set('Cookie', player.cookie).send({});
+
+const countWhere = async (table: string, column: string, value: string) =>
+  (
+    await database.query<{ n: number }>(
+      `select count(*)::int as n from ${table} where ${column} = $1`,
+      [value],
+    )
+  )[0]!.n;
+
+const gameRow = async (id: string) =>
+  (
+    await database.query<{
+      white_user_id: string | null;
+      white_name: string;
+      black_user_id: string | null;
+      black_name: string;
+      visibility: string;
+    }>(
+      'select white_user_id, white_name, black_user_id, black_name, visibility from games where id = $1',
+      [id],
+    )
+  )[0];
+
+describe('deleting an account on Postgres', () => {
+  it('removes the account, its logins and its computer games; keeps its games against people', async () => {
+    const alice = await signUp('alice');
+    const bob = await signUp('bob');
+    const carol = await signUp('carol');
+    const me = { id: alice.id, name: 'alice' };
+    const repo = getGamesRepository();
+    // Alice White v Bob (public, Bob lost), Carol v Alice Black, Alice v the computer, Bob v Carol.
+    const againstBob = finishedGame(
+      me,
+      { id: bob.id, name: 'bob' },
+      { visibility: 'public', winner: 'white' },
+    );
+    const againstCarol = finishedGame({ id: carol.id, name: 'carol' }, me);
+    const againstBot = finishedGame(
+      me,
+      { id: null, name: 'Pip · Level 1' },
+      { botColor: 'black', botLevel: 1 },
+    );
+    const notHers = finishedGame({ id: bob.id, name: 'bob' }, { id: carol.id, name: 'carol' });
+    await repo.insertFinishedGame(againstBob, moveRows(againstBob.id, 2));
+    await repo.insertFinishedGame(againstCarol, []);
+    await repo.insertFinishedGame(againstBot, moveRows(againstBot.id, 3));
+    await repo.insertFinishedGame(notHers, []);
+    const bobsRecord = await repo.getStatsOf(bob.id, 'human');
+
+    const res = await deleteAccount(alice);
+
+    expect(res.status).toBe(200);
+    // The account, and by cascade its password account and sessions.
+    expect(await countWhere('users', 'id', alice.id)).toBe(0);
+    expect(await countWhere('accounts', 'user_id', alice.id)).toBe(0);
+    expect(await countWhere('sessions', 'user_id', alice.id)).toBe(0);
+    // Its game against the computer and that game's moves.
+    expect(await gameRow(againstBot.id)).toBeUndefined();
+    expect(await countWhere('moves', 'game_id', againstBot.id)).toBe(0);
+    // Its games against people: kept, "Deleted player", the id cleared; public stays public.
+    expect(await gameRow(againstBob.id)).toEqual({
+      white_user_id: null,
+      white_name: 'Deleted player',
+      black_user_id: bob.id,
+      black_name: 'bob',
+      visibility: 'public',
+    });
+    expect(await countWhere('moves', 'game_id', againstBob.id)).toBe(2);
+    expect(await gameRow(againstCarol.id)).toMatchObject({
+      white_user_id: carol.id,
+      black_user_id: null,
+      black_name: 'Deleted player',
+    });
+    expect(await gameRow(notHers.id)).toMatchObject({ white_name: 'bob', black_name: 'carol' });
+    // The others: unchanged.
+    expect(await countWhere('users', 'id', bob.id)).toBe(1);
+    expect(await repo.getStatsOf(bob.id, 'human')).toEqual(bobsRecord);
+  });
+
+  it('what the opponent sees: past games and the replay say "Deleted player", no profile', async () => {
+    const alice = await signUp('alice');
+    const bob = await signUp('bob');
+    const game = finishedGame(
+      { id: alice.id, name: 'alice' },
+      { id: bob.id, name: 'bob' },
+      // A real game id: the replay route checks the format.
+      { id: 'Rp4yGame', visibility: 'public' },
+    );
+    await getGamesRepository().insertFinishedGame(game, moveRows(game.id, 2));
+
+    await deleteAccount(alice).expect(200);
+
+    const past = await request(app).get('/me/past-games').set('Cookie', bob.cookie).expect(200);
+    expect(past.body.games).toEqual([
+      expect.objectContaining({ gameId: game.id, opponent: { name: 'Deleted player' } }),
+    ]);
+    const replay = await request(app)
+      .get(`/public-games/${game.id}`)
+      .set('Cookie', bob.cookie)
+      .expect(200);
+    expect(replay.body.white).toEqual({ name: 'Deleted player', profile: null });
+    const profile = await request(app).get('/players/alice').set('Cookie', bob.cookie);
+    expect(profile.status).toBe(404);
+    expect(profile.body.error.code).toBe('PLAYER_NOT_FOUND');
+  });
+
+  it('a player with a game is refused: 409, and every row stays', async () => {
+    const alice = await signUp('alice');
+    createGame({ playerId: alice.id, name: 'alice' }, 'white');
+
+    const res = await deleteAccount(alice);
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('GAME_IN_PROGRESS');
+    expect(await countWhere('users', 'id', alice.id)).toBe(1);
+    expect(await countWhere('sessions', 'user_id', alice.id)).toBe(1);
+  });
+});

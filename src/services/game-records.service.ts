@@ -9,7 +9,7 @@
  * Also the reading side: an account's past games (the list and one game for the replay) and
  * its win/loss record.
  */
-import { findPgError, PG_UNIQUE_VIOLATION } from '../db/errors.js';
+import { findPgError, PG_FOREIGN_KEY_VIOLATION, PG_UNIQUE_VIOLATION } from '../db/errors.js';
 import { hasOneRealPlayer, isBotPlayerId } from '../game/bot.js';
 import { isAssisted } from '../game/clock.js';
 import { generateGameId } from '../game/game-id.js';
@@ -67,6 +67,59 @@ async function insertFinishedGameOnce(
   }
 }
 
+/** The name a deleted account's side gets in the games kept for its opponents (GitHub issue #17). */
+export const DELETED_PLAYER_NAME = 'Deleted player';
+
+/** The constraint that refuses a game whose player's account doesn't exist, per side. */
+const PLAYER_ACCOUNT_CONSTRAINTS: Record<string, Color> = {
+  games_white_user_id_users_id_fk: 'white',
+  games_black_user_id_users_id_fk: 'black',
+};
+
+/** The side whose account is gone, if the save was refused for that reason. */
+function findDeletedSide(error: unknown): Color | undefined {
+  const pg = findPgError(error);
+  if (pg?.code !== PG_FOREIGN_KEY_VIOLATION || !pg.constraint) return undefined;
+  return PLAYER_ACCOUNT_CONSTRAINTS[pg.constraint];
+}
+
+/**
+ * Saves the game; if a player's account was deleted meanwhile (GitHub issue #17), a game against
+ * a person is saved without that account, as "Deleted player", so the opponent keeps it. A game
+ * against the computer is not saved: a deleted account's computer games are deleted anyway.
+ * Returns the id used, or null if it was not saved. Each side is tried at most once.
+ */
+async function insertFinishedGameSafely(
+  repo: ReturnType<typeof getGamesRepository>,
+  row: NewGameRow,
+  moveRows: NewMoveRow[],
+): Promise<string | null> {
+  let current = row;
+  for (;;) {
+    try {
+      return await insertFinishedGameOnce(repo, current, moveRows);
+    } catch (error) {
+      const side = findDeletedSide(error);
+      const alreadyDetached = side === 'white' ? !current.whiteUserId : !current.blackUserId;
+      if (!side || alreadyDetached) throw error;
+      if (current.botColor) {
+        recordsLogger.info("game not saved: the player's account was deleted", {
+          gameId: row.id,
+        });
+        return null;
+      }
+      recordsLogger.info("saving game without a deleted player's account", {
+        gameId: row.id,
+        side,
+      });
+      current =
+        side === 'white'
+          ? { ...current, whiteUserId: null, whiteName: DELETED_PLAYER_NAME }
+          : { ...current, blackUserId: null, blackName: DELETED_PLAYER_NAME };
+    }
+  }
+}
+
 /** Save `game` (which has just finished). Never throws. */
 export function saveFinishedGame(game: Game): void {
   const { white, black, result, startedAt, endedAt } = game;
@@ -121,14 +174,16 @@ export function saveFinishedGame(game: Game): void {
     clockMsLeft: move.clockMsLeft,
   }));
 
-  const save = insertFinishedGameOnce(getGamesRepository(), row, moveRows)
+  const save = insertFinishedGameSafely(getGamesRepository(), row, moveRows)
     .then(
-      (savedId) =>
+      (savedId) => {
+        if (savedId === null) return;
         recordsLogger.info('game saved', {
           gameId: savedId,
           reason: result.reason,
           moves: moveRows.length,
-        }),
+        });
+      },
       (error: unknown) =>
         recordsLogger.error('could not save finished game', { gameId: game.gameId, err: error }),
     )

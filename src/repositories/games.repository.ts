@@ -65,6 +65,13 @@ export interface GamesRepository {
     userId: string,
     options: { limit: number; after?: GameKey },
   ): Promise<GameRow[]>;
+  /**
+   * Before an account is deleted (GitHub issue #17), in one transaction: its games against the
+   * computer are deleted (their moves with them), and in its games against people its side's
+   * name becomes `name`. The user ids are left for the database to clear when the account row
+   * goes (`on delete set null`). Returns how many games were renamed and deleted.
+   */
+  detachSavedGamesOf(userId: string, name: string): Promise<{ renamed: number; deleted: number }>;
 }
 
 /** Where a page of games ends: its last game's end time and id (keyset paging, #202). */
@@ -212,6 +219,29 @@ export const postgresGamesRepository: GamesRepository = {
       pageOf(games.blackUserId),
     ]);
     return [...asWhite, ...asBlack].sort(newestFirst).slice(0, limit);
+  },
+
+  // Three statements in one transaction: all of it happens or none of it. A game against the
+  // computer has the player in one seat only, so after its deletion every game left by
+  // buildPlayedByCondition is against a person.
+  async detachSavedGamesOf(userId, name) {
+    return getDb().transaction(async (tx) => {
+      const deleted = await tx
+        .delete(games)
+        .where(and(buildPlayedByCondition(userId), isNotNull(games.botColor)))
+        .returning({ id: games.id });
+      const asWhite = await tx
+        .update(games)
+        .set({ whiteName: name })
+        .where(eq(games.whiteUserId, userId))
+        .returning({ id: games.id });
+      const asBlack = await tx
+        .update(games)
+        .set({ blackName: name })
+        .where(eq(games.blackUserId, userId))
+        .returning({ id: games.id });
+      return { renamed: asWhite.length + asBlack.length, deleted: deleted.length };
+    });
   },
 };
 
