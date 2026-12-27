@@ -68,6 +68,7 @@ import { logger as rootLogger } from '../lib/logger/index.js';
 import {
   emitGameUpdated,
   onGameRemoved,
+  onGameSaved,
   onGameUpdated,
   onSeatTaken,
 } from '../services/game-events.js';
@@ -259,6 +260,14 @@ export function attachWebSocketServer(
         seatGameId: gameId,
       });
       connection.socket.close(CLOSE_CODES.PLAYING_ANOTHER_GAME, PLAYING_ANOTHER_GAME_REASON);
+    }
+  });
+
+  // ── A finished game was saved (or not): its players are told (#221) ───────
+  // After the result and before the close (GAME_ENDED). Spectators have no past games to look in.
+  const stopListeningToSaves = onGameSaved(({ gameId, saved }) => {
+    for (const connection of connectionsIn(gameId)) {
+      if (connection.role === 'player') send(connection, { type: 'game_saved', saved });
     }
   });
 
@@ -731,6 +740,7 @@ export function attachWebSocketServer(
       clearInterval(heartbeat);
       stopListening();
       stopListeningToRemovals();
+      stopListeningToSaves();
       stopListeningToSeats();
       for (const socket of wss.clients) {
         socket.close(CLOSE_CODES.SERVER_SHUTDOWN, 'Server shutting down');

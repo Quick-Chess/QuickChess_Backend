@@ -39,7 +39,7 @@ import {
 const recordsLogger = logger.child({ service: 'game-records' });
 
 // Saves still running, so shutdown can wait for them before closing the database.
-const savesInProgress = new Set<Promise<void>>();
+const savesInProgress = new Set<Promise<boolean>>();
 
 /** Saves the game; if its id is already taken by a saved game, saves it under a fresh id. Returns the id used. */
 async function insertFinishedGameOnce(
@@ -120,14 +120,18 @@ async function insertFinishedGameSafely(
   }
 }
 
-/** Save `game` (which has just finished). Never throws. */
-export function saveFinishedGame(game: Game): void {
+/**
+ * Save `game` (which has just finished), one attempt (#7). Resolves to whether it is in the
+ * database now; never rejects. GameManager waits for it before the game leaves memory, and tells
+ * the players (game_saved, #221).
+ */
+export function saveFinishedGame(game: Game): Promise<boolean> {
   const { white, black, result, startedAt, endedAt } = game;
-  if (!white || !black || !result || !startedAt || !endedAt) return; // not a finished game
+  if (!white || !black || !result || !startedAt || !endedAt) return Promise.resolve(false);
   if (!hasOneRealPlayer(game)) {
     // Never computer against computer (#166): such a game is a bug and is not saved.
     recordsLogger.error('a game without one real player was not saved', { gameId: game.gameId });
-    return;
+    return Promise.resolve(false);
   }
 
   const { bot } = game;
@@ -177,18 +181,22 @@ export function saveFinishedGame(game: Game): void {
   const save = insertFinishedGameSafely(getGamesRepository(), row, moveRows)
     .then(
       (savedId) => {
-        if (savedId === null) return;
+        if (savedId === null) return false;
         recordsLogger.info('game saved', {
           gameId: savedId,
           reason: result.reason,
           moves: moveRows.length,
         });
+        return true;
       },
-      (error: unknown) =>
-        recordsLogger.error('could not save finished game', { gameId: game.gameId, err: error }),
+      (error: unknown) => {
+        recordsLogger.error('could not save finished game', { gameId: game.gameId, err: error });
+        return false;
+      },
     )
     .finally(() => savesInProgress.delete(save));
   savesInProgress.add(save);
+  return save;
 }
 
 /** Resolves when no save is running (shutdown calls it). Includes saves started meanwhile. */

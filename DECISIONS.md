@@ -3128,6 +3128,34 @@ the Postgres note missing the games as black): a test failed every time.
 
 **Why:** one place for each kind of state, and no state that only mirrors another. The session rule lets a player always finish the game they are in; the takeover still keeps one screen per seat.
 
-**Left for later:** the "session ended" event (`services/session-events.ts`: `emitSessionEnded`, the reasons announced to better-auth's delete hook) has no listener any more; removing it touches the sign-in, sign-out and ban code and their tests, so it has its own issue.
+**Left for later:** the "session ended" event (`services/session-events.ts`: `emitSessionEnded`, the reasons announced to better-auth's delete hook) has no listener any more; removing it touches the sign-in, sign-out and ban code and their tests, so it has its own issue (#224).
 
-**Next (#217):** part 3 saves a finished game before it leaves memory and tells everyone (`game_saved`); part 4 joins and watches over the WebSocket.
+**Next (#217):** part 3 saves a finished game before it leaves memory and tells the players (`game_saved`); part 4 joins and watches over the WebSocket.
+
+## Step 108 — A finished game leaves memory after its save; the players are told (GitHub issue #221; #217 part 3 of 4)
+
+**What:** the end of a game, in order (`GameManager.saveThenRemove`):
+
+1. **The result** to everyone in the game, players and spectators (`game_state`, finished).
+2. **The save:** one attempt (#7), `saveFinishedGame`, which now resolves to whether the game is in the database.
+3. **The save status** to the players: `{ type: 'game_saved', saved }` (the `game-saved` event).
+4. **Out of memory:** from then on `404 GAME_NOT_FOUND`, and a new connection gets `4404`.
+5. **The close:** its connections get `4000` (the `game-removed` event).
+
+While the game is saved it stays in memory, finished: every action gets `409 GAME_OVER`, and whoever connects or reads it sees the result. It isn't anyone's current game, and isn't counted in the admin's live numbers, so its players may start another game at once.
+
+**Gone:** `removalTimers` (the next-tick `game-removed` timer, #177). The order now comes from the save itself, which always resolves after the caller has announced the result in the same tick.
+
+| Question                        | Decision                                                      |
+| ------------------------------- | ------------------------------------------------------------- |
+| Who gets `game_saved`           | The players: spectators have no past game to look in          |
+| A save that fails               | `saved: false`, then the close as usual; no retry (#7 closed) |
+| `clear()` during a save (tests) | No save status and no `game-removed` follow                   |
+
+**Tests:**
+
+- The five endings: result, save status, out of memory, then `game-removed`, in this order. `GAME_OVER` while saving.
+- A failing save.
+- WebSocket, with the save held open: a new connection gets the result; actions get `GAME_OVER`; then `game_saved` and `4000`.
+- A failing save over WebSocket: `saved: false`.
+- Spectators get no save status.

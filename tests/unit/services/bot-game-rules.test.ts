@@ -197,15 +197,16 @@ describe('no draw offers in bot games (#185)', () => {
 
 describe('the end of a bot game', () => {
   // Like every game since GitHub issue #177: out of memory at once, "removed" on the next tick.
-  it('leaves memory at once; the removed event follows its final state', async () => {
+  it('leaves memory once saved; the removed event follows its final state (#221)', async () => {
     const removed: string[] = [];
     const stop = onGameRemoved((gameId) => removed.push(gameId));
     const player = newPlayer();
     const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
     gameManager.resign(game.gameId, player.playerId);
-    expect(gameManager.findGame(game.gameId)).toBeUndefined();
+    expect(gameManager.findGame(game.gameId)?.status).toBe('finished');
     expect(removed).toEqual([]); // the final state goes out first
-    await pause(20);
+    await waitForGameSaves();
+    expect(gameManager.findGame(game.gameId)).toBeUndefined();
     expect(removed).toEqual([game.gameId]);
     stop();
   });

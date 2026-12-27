@@ -10,6 +10,7 @@ import type { Game } from '../game/types.js';
 const emitter = new EventEmitter();
 const GAME_UPDATED = 'game-updated';
 const GAME_REMOVED = 'game-removed';
+const GAME_SAVED = 'game-saved';
 const SEAT_TAKEN = 'seat-taken';
 
 /** Announce that a game's state changed (someone joined, a move was made, ...). */
@@ -22,6 +23,28 @@ export function onGameUpdated(listener: (game: Game) => void): () => void {
   emitter.on(GAME_UPDATED, listener);
   return () => {
     emitter.off(GAME_UPDATED, listener);
+  };
+}
+
+/** A finished game's save, done: whether it is in the database (GitHub issue #221). */
+export interface GameSaved {
+  gameId: string;
+  saved: boolean;
+}
+
+/**
+ * Announce that a finished game's save is done (saved or not). Sent after the result and before
+ * the game leaves memory (#221): the players learn whether the game is in their past games.
+ */
+export function emitGameSaved(event: GameSaved): void {
+  emitter.emit(GAME_SAVED, event);
+}
+
+/** Listen for finished games' saves. Returns a function that stops listening. */
+export function onGameSaved(listener: (event: GameSaved) => void): () => void {
+  emitter.on(GAME_SAVED, listener);
+  return () => {
+    emitter.off(GAME_SAVED, listener);
   };
 }
 

@@ -394,7 +394,7 @@ describe('watching a waiting public game, then taking the seat (one connection)'
 });
 
 describe('the end of a public game', () => {
-  it('spectators get the result, then 4000, like the players', async () => {
+  it('spectators get the result, then 4000, like the players; no save status (#221)', async () => {
     const { gameId, white } = await playedGame();
     const spectator = await watch(gameId);
 

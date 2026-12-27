@@ -8,10 +8,11 @@
  *   - waiting games: cancelled by the creator, or removed when the creator has been away for
  *     CREATOR_AWAY_TIMEOUT_MS; removeStaleWaitingGames() (server.ts, every few hours) is a
  *     safety net for any left over
- *   - finished games: at once (GitHub issue #177; removeFinishedGame). Memory holds only waiting
- *     and active games. A finished game is saved to the database (game-records.service.ts) and
- *     read only from there ("past games"); its players' connections get the final update, then
- *     close with GAME_ENDED.
+ *   - finished games: once saved (GitHub issues #177, #221; saveThenRemove): the result to
+ *     everyone, one save to the database (game-records.service.ts), the save status to the
+ *     players (game-saved), then out of memory, and its connections close with GAME_ENDED.
+ *     While it is saved it stays, finished: actions get GAME_OVER, a new connection the result.
+ *     From then on it is read only from the database ("past games").
  *
  * Methods announce changes through game-events.ts (game-updated, game-removed, seat-taken); the
  * WebSocket layer listens and pushes them to the browsers, so this file has no socket code.
@@ -61,7 +62,7 @@ import {
   TooManyRequestsError,
 } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { emitGameRemoved, emitGameUpdated, emitSeatTaken } from './game-events.js';
+import { emitGameRemoved, emitGameSaved, emitGameUpdated, emitSeatTaken } from './game-events.js';
 import {
   createGameEligibility,
   joinGameEligibility,
@@ -218,13 +219,7 @@ export class GameManager {
   //     is aborted)
   //   - a disconnected player's deadline (not back within 1 min, 5 in a bot game → they lose)
   //   - the moment the running clock reaches zero (game lost on time)
-  // Finished games have none (they leave memory at once).
-
-  /**
-   * Finished games already out of memory whose "removed" event is still to come (next tick).
-   * Goes in part 3 (GitHub issue #221): the event is then sent right after the save.
-   */
-  private readonly removalTimers = new Set<NodeJS.Timeout>();
+  // Finished games have none (they stay only while they are saved, #221).
 
   // Since the server started, for the admin's live numbers.
   private totalGamesStarted = 0;
@@ -765,12 +760,13 @@ export class GameManager {
 
   /** The live numbers for the admin dashboard. */
   getLiveGameStats() {
-    // Memory holds only waiting and active games (a finished one leaves at once, #177).
+    // Memory holds waiting and active games, and finished ones only while they are saved (#221):
+    // those aren't counted.
     const byStatus = { waiting: 0, active: 0, finished: 0 };
     let publicGames = 0;
     for (const game of this.games.values()) {
       byStatus[game.status]++;
-      if (game.visibility === 'public') publicGames++;
+      if (game.visibility === 'public' && game.status !== 'finished') publicGames++;
     }
     return {
       waiting: byStatus.waiting,
@@ -787,8 +783,6 @@ export class GameManager {
   /** Forget every game. For tests only. */
   clear(): void {
     for (const game of this.games.values()) this.cancelGameTimer(game);
-    for (const timer of this.removalTimers) clearTimeout(timer);
-    this.removalTimers.clear();
     this.games.clear();
     this.totalGamesStarted = 0;
     this.totalGamesFinished = 0;
@@ -799,7 +793,7 @@ export class GameManager {
   /**
    * The player's game in memory, waiting for an opponent or being played (at most one, #175).
    * Deadlines are checked first, so a game whose time ran out, or a waiting game whose creator has
-   * been away too long, doesn't count. Finished games have already left memory (#177).
+   * been away too long, doesn't count, nor does a finished game still being saved (#221).
    */
   private findCurrentGameOf(playerId: string): Game | undefined {
     const now = Date.now();
@@ -983,20 +977,24 @@ export class GameManager {
   }
 
   /**
-   * Take a game that just finished out of server memory (GitHub issue #177): memory holds only
-   * waiting and active games, so from now on its id gives 404 GAME_NOT_FOUND and a new connection
-   * to it is refused (GAME_NOT_FOUND). The game-removed event, which closes its players'
-   * connections with GAME_ENDED, comes on the next tick: after the caller has sent the final
-   * update (the result). The game itself is saved to the database by finishGame.
+   * The end of a game, after its result (GitHub issues #217, #221), in this order:
+   *   1. the result: the caller announces the finished state (game-updated) in the same tick as
+   *      finishGame, before the save below can resolve; everyone in the game sees it
+   *   2. the save: one attempt (#7). Meanwhile the game stays in memory, finished: every action
+   *      gets 409 GAME_OVER, and whoever connects or reads it sees the result
+   *   3. the save status (game-saved): the players learn whether it is in their past games
+   *   4. out of memory: from now on its id gives 404 GAME_NOT_FOUND, a new connection is refused
+   *      (GAME_NOT_FOUND)
+   *   5. game-removed: its connections are closed with GAME_ENDED
+   * Never rejects (the save never does).
    */
-  private removeFinishedGame(game: Game): void {
+  private async saveThenRemove(game: Game): Promise<void> {
+    const saved = await saveFinishedGame(game);
+    // Gone meanwhile (clear(), in tests): nothing of it is left to tell.
+    if (this.games.get(game.gameId) !== game) return;
+    emitGameSaved({ gameId: game.gameId, saved });
     this.games.delete(game.gameId);
-    const timer = setTimeout(() => {
-      this.removalTimers.delete(timer);
-      emitGameRemoved(game.gameId);
-    }, 0);
-    timer.unref();
-    this.removalTimers.add(timer);
+    emitGameRemoved(game.gameId);
   }
 
   private cancelGameTimer(game: Game): void {
@@ -1098,9 +1096,8 @@ export class GameManager {
     game.drawOffer = null;
     game.endedAt = new Date(now);
     this.cancelGameTimer(game);
-    // Into the database, by the save rules (in the background), and out of memory.
-    saveFinishedGame(game);
-    this.removeFinishedGame(game);
+    // Saved, then out of memory (the steps: saveThenRemove). The caller announces the result.
+    void this.saveThenRemove(game);
   }
 }
 
