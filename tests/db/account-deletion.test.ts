@@ -170,6 +170,55 @@ describe('deleting an account on Postgres', () => {
     expect(profile.body.error.code).toBe('PLAYER_NOT_FOUND');
   });
 
+  it("the user row's delete fails inside better-auth's transaction: every row stays (PR #214 review)", async () => {
+    const alice = await signUp('alice');
+    const bob = await signUp('bob');
+    const me = { id: alice.id, name: 'alice' };
+    const againstBob = finishedGame(me, { id: bob.id, name: 'bob' });
+    const againstBot = finishedGame(
+      me,
+      { id: null, name: 'Pip · Level 1' },
+      { botColor: 'black', botLevel: 1 },
+    );
+    await getGamesRepository().insertFinishedGame(againstBob, []);
+    await getGamesRepository().insertFinishedGame(againstBot, moveRows(againstBot.id, 3));
+    // The last statement of better-auth's transaction (after the sessions and accounts) fails.
+    await database.query(
+      `create function refuse_user_delete() returns trigger language plpgsql as
+         $$ begin raise exception 'user delete refused (test)'; end $$`,
+    );
+    await database.query(
+      `create trigger refuse_user_delete before delete on users
+         for each row execute function refuse_user_delete()`,
+    );
+    try {
+      const res = await deleteAccount(alice);
+
+      expect(res.status).toBeGreaterThanOrEqual(500);
+    } finally {
+      await database.query('drop trigger refuse_user_delete on users');
+      await database.query('drop function refuse_user_delete()');
+    }
+    // Rolled back: the sessions and the password account too; the games untouched.
+    expect(await countWhere('users', 'id', alice.id)).toBe(1);
+    expect(await countWhere('accounts', 'user_id', alice.id)).toBe(1);
+    expect(await countWhere('sessions', 'user_id', alice.id)).toBe(1);
+    expect(await gameRow(againstBob.id)).toMatchObject({
+      white_user_id: alice.id,
+      white_name: 'alice',
+    });
+    expect(await countWhere('moves', 'game_id', againstBot.id)).toBe(3);
+    await request(app).get('/me').set('Cookie', alice.cookie).expect(200);
+
+    // Without the trigger, the next attempt deletes as usual.
+    await deleteAccount(alice).expect(200);
+    expect(await gameRow(againstBot.id)).toBeUndefined();
+    expect(await gameRow(againstBob.id)).toMatchObject({
+      white_user_id: null,
+      white_name: 'Deleted player',
+    });
+  });
+
   it('a player with a game is refused: 409, and every row stays', async () => {
     const alice = await signUp('alice');
     createGame({ playerId: alice.id, name: 'alice' }, 'white');

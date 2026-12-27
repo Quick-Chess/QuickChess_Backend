@@ -113,8 +113,10 @@ A connection whose session ends closes with `4409` (`SESSION_ENDED` in `protocol
 another device` at once when the account signs in elsewhere (with auth's `signed in on another
 device: other sessions ended`), `websocket closed: account suspended` at once when an admin
 bans the account (#133), `websocket closed: account deleted` at once when the player deletes
-their account (#17; then `saved games detached from a deleted account` with `renamed` and
-`deleted` counts, service `account-deletion`, and auth's `account deleted` with the user id), or
+their account (#17; then auth's `account deleted` with the user id and `saved games detached
+from a deleted account` with `renamed` and `deleted` counts, service `account-deletion`; if that
+fails, the `error` `saved games not detached from a deleted account` with the user id and the
+game ids, `botGameIds`, `whiteGameIds`, `blackGameIds`, to fix by hand), or
 `websocket closed: session ended` when an admin ends its sessions. Game saves (#17): `saving game
 without a deleted player's account` (`side`) or `game not saved: the player's account was
 deleted` (a game against the computer), both `info`. A

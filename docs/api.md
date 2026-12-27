@@ -112,15 +112,22 @@ is immediate, with no grace period and no email.
   - `409 GAME_IN_PROGRESS` with `details: { gameId, status }`: the player has a game in memory,
     waiting or being played, against a person or the computer. Nothing is ended for them: finish
     or cancel it first.
-- **What happens**, in order (`beforeDelete` in `auth.ts`, `services/account-deletion.service.ts`):
-  1. every session of the account is deleted; its WebSockets close with `4409`
-     (`Account deleted`), e.g. a public game being watched;
-  2. game saves still running finish first (a game that ended a moment ago);
+- **What happens**, in order (`beforeDelete` and `afterDelete` in `auth.ts`,
+  `services/account-deletion.service.ts`):
+  1. game saves still running finish first (a game that ended a moment ago), then the ids of the
+     account's saved games are noted; nothing is changed yet;
+  2. better-auth deletes the user's sessions, login account and user row in one transaction; the
+     database clears its user id in the saved games (`on delete set null`). Once that commits,
+     its WebSockets close with `4409` (`Account deleted`), e.g. a public game being watched. The
+     answer clears the cookies;
   3. its saved **games against the computer are deleted** (their moves with them);
   4. in its saved **games against people its name becomes `Deleted player`**: the opponents keep
-     them, with their record. Public ones stay public (to be discussed: GitHub issue #212);
-  5. better-auth deletes the user; its login account and sessions go with it, and the database
-     clears its user id in the games kept (`on delete set null`). The answer clears the cookies.
+     them, with their record. Public ones stay public (to be discussed: GitHub issue #212).
+
+  If step 2 fails, nothing has changed: the answer is an error and the account is as it was. If
+  steps 3–4 fail, the account is already deleted: the answer is still `200` and the error is
+  logged with the game ids (PR #214 review).
+
 - **Afterwards:** its profile answers `404 PLAYER_NOT_FOUND`; its username and email can be used
   by a new sign-up; a game saved later with its id (a game created in the 5 minutes the cookie
   copy still passes HTTP checks) is saved as `Deleted player` without the id, or not at all for a

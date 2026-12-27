@@ -36,7 +36,11 @@ import { accounts, sessions, users, verifications } from '../db/schema/index.js'
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
 import { buildFieldIssues } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
-import { detachSavedGames, findDeletionRefusal } from '../services/account-deletion.service.js';
+import {
+  detachPreparedGames,
+  findDeletionRefusal,
+  prepareGamesDetach,
+} from '../services/account-deletion.service.js';
 import {
   announceSessionEnd,
   emitSessionEnded,
@@ -273,13 +277,16 @@ export function createAuth(database: AuthDatabase) {
         delete: {
           after: async (session, context) => {
             let reason = takeSessionEndReason(session.token, session.expiresAt);
-            // Banning (the admin plugin, #133) marks the user banned, then deletes their
-            // sessions: their game connections are told "Account suspended".
             if (reason === 'ended') {
               const store =
                 context?.context.internalAdapter ?? (await self.auth?.$context)?.internalAdapter;
-              const user = await store?.findUserById(session.userId);
-              if (user && 'banned' in user && user.banned === true) reason = 'banned';
+              const user = store ? await store.findUserById(session.userId) : undefined;
+              // Deleting an account (#17): better-auth deletes its sessions with the user, in one
+              // transaction, and runs this hook after it commits, so the user is gone (null).
+              if (user === null) reason = 'account_deleted';
+              // Banning (the admin plugin, #133) marks the user banned, then deletes their
+              // sessions: their game connections are told "Account suspended".
+              else if (user && 'banned' in user && user.banned === true) reason = 'banned';
             }
             emitSessionEnded({ userId: session.userId, sessionId: session.id, reason });
           },
@@ -288,32 +295,28 @@ export function createAuth(database: AuthDatabase) {
     },
 
     // Deleting an account (GitHub issue #17): POST /api/auth/delete-user, signed in, no password
-    // (SESSION.freshAge). Immediate, no grace period. better-auth runs beforeDelete, deletes the
-    // user (its accounts and sessions go with it: on delete cascade; the games keep their rows,
-    // the database clears the user ids: on delete set null), then clears the cookies.
+    // (SESSION.freshAge). Immediate, no grace period. better-auth runs beforeDelete, then deletes
+    // the user's sessions, accounts and user row in one transaction (the session hook above runs
+    // for each session after it commits: "Account deleted"; the games keep their rows, the
+    // database clears their user ids: on delete set null), clears the cookies, runs afterDelete.
+    // Nothing changes before that transaction, so a deletion that fails leaves the account as it
+    // was. (PR #214 review)
     user: {
       deleteUser: {
         enabled: true,
         beforeDelete: async (user) => {
-          // 1. Refused for an admin or a player with a game (services/account-deletion.service.ts).
+          // Refused for an admin or a player with a game (services/account-deletion.service.ts).
           const refusal = findDeletionRefusal(user);
           if (refusal) {
             const { status, ...body } = refusal;
             throw new APIError(status, body);
           }
-          // 2. End the sessions first, saying why: their connections close ("Account deleted")
-          //    and the WebSocket refuses them from now on. (The database would delete the rows
-          //    with the user, but without the session hook, so nothing would close.)
-          const store = (await self.auth?.$context)?.internalAdapter;
-          for (const session of (await store?.listSessions(user.id)) ?? []) {
-            announceSessionEnd(session.token, 'account_deleted');
-            await store?.deleteSession(session.token);
-          }
-          // 3. The saved games, while they still point to the user.
-          await detachSavedGames(user.id);
+          // The ids of its saved games, while they still point to the user.
+          await prepareGamesDetach(user.id);
         },
         afterDelete: async (user) => {
           authLogger.info('account deleted', { userId: user.id });
+          await detachPreparedGames(user.id);
         },
       },
     },

@@ -1,6 +1,6 @@
 /**
  * Deleting an account (GitHub issue #17): better-auth's POST /api/auth/delete-user with our checks
- * and steps in its beforeDelete (auth.ts, services/account-deletion.service.ts).
+ * and steps in its beforeDelete and afterDelete (auth.ts, services/account-deletion.service.ts).
  *
  *   refused     an admin (403 ADMIN_CANNOT_BE_DELETED); any game in memory, waiting or being
  *               played, against a person or the computer (409 GAME_IN_PROGRESS)
@@ -8,6 +8,8 @@
  *   deleted     the account and its sessions, the cookies cleared; its saved games against the
  *               computer deleted, "Deleted player" in its games against people; saves still
  *               running are waited for first
+ *   a step fails better-auth's user delete: nothing has changed (the games are only read before
+ *               it); the detach after it: logged with the game ids, still 200 (PR #214 review)
  *
  * better-auth and the repositories run in memory. The database's own part (the user ids cleared
  * by `on delete set null`, the cascades) is in tests/db/account-deletion.test.ts.
@@ -39,7 +41,13 @@ import {
 } from '../../support/memory-repositories.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { request } from '../../support/request.js';
-import { authStore, clearUsers, storedSessions, storedUsers } from '../../support/test-auth.js';
+import {
+  authStore,
+  clearUsers,
+  storedSessions,
+  storedUsers,
+  testAuth,
+} from '../../support/test-auth.js';
 
 jest.setTimeout(20_000);
 
@@ -53,6 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.useRealTimers();
+  jest.restoreAllMocks();
   setGamesRepository(memoryGamesRepository);
   setLogListener(undefined);
   clearGames();
@@ -200,6 +209,121 @@ describe('POST /api/auth/delete-user: deleted', () => {
     });
 
     expect(res.status).toBe(200);
+  });
+});
+
+describe('POST /api/auth/delete-user: when a step fails (PR #214 review)', () => {
+  /** Alice's saved games: one against Bob (she is white), one against the computer. */
+  async function saveAlicesGames(alice: TestPlayer, bob: TestPlayer) {
+    const me = { id: alice.playerId, name: 'alice' };
+    const againstBob = finishedGame(me, { id: bob.playerId, name: 'bob' });
+    const againstBot = finishedGame(me, { id: null, name: 'Pip · Level 1' }, { botColor: 'black' });
+    await getGamesRepository().insertFinishedGame(againstBob, []);
+    await getGamesRepository().insertFinishedGame(againstBot, []);
+    return { againstBob, againstBot };
+  }
+
+  it("better-auth's user delete fails after beforeDelete: nothing has changed; a retry deletes", async () => {
+    const alice = await createTestPlayer('alice');
+    const bob = await createTestPlayer('bob');
+    const { againstBob, againstBot } = await saveAlicesGames(alice, bob);
+    const { internalAdapter } = await testAuth.$context;
+    jest
+      .spyOn(internalAdapter, 'deleteUser')
+      .mockRejectedValueOnce(new Error('the database went away'));
+    const ended: EndedSession[] = [];
+    const stop = onSessionEnded((session) => ended.push(session));
+
+    const failed = await deleteAccount(alice);
+
+    expect(failed.status).toBe(500);
+    // The account, its session and its saved games: as they were.
+    expect(accountExists(alice)).toBe(true);
+    expect(storedSessions().some((s) => s.id === alice.sessionId)).toBe(true);
+    expect(ended).toEqual([]);
+    await request(app).get('/me').set('Cookie', alice.cookie).expect(200);
+    const byId = new Map(savedGames().map(({ game }) => [game.id, game]));
+    expect(byId.has(againstBot.id)).toBe(true);
+    expect(byId.get(againstBob.id)).toMatchObject({ whiteName: 'alice', blackName: 'bob' });
+
+    // The next attempt goes through, with the games noted again.
+    await deleteAccount(alice).expect(200);
+    stop();
+    expect(accountExists(alice)).toBe(false);
+    expect(ended.map((session) => session.reason)).toEqual(['account_deleted']);
+    expect(savedGames().some(({ game }) => game.id === againstBot.id)).toBe(false);
+    expect(savedGames().find(({ game }) => game.id === againstBob.id)?.game.whiteName).toBe(
+      'Deleted player',
+    );
+  });
+
+  it('the games are changed only after the account is gone (beforeDelete only reads them)', async () => {
+    const alice = await createTestPlayer('alice');
+    const bob = await createTestPlayer('bob');
+    const { againstBob, againstBot } = await saveAlicesGames(alice, bob);
+    // What the saved games looked like when better-auth deleted the user.
+    let seenAtDelete: string[] = [];
+    const { internalAdapter } = await testAuth.$context;
+    const deleteUser = internalAdapter.deleteUser.bind(internalAdapter);
+    jest.spyOn(internalAdapter, 'deleteUser').mockImplementationOnce(async (userId) => {
+      seenAtDelete = savedGames().map(({ game }) => `${game.id}:${game.whiteName}`);
+      return deleteUser(userId);
+    });
+
+    await deleteAccount(alice).expect(200);
+
+    expect(seenAtDelete.sort()).toEqual(
+      [`${againstBob.id}:alice`, `${againstBot.id}:alice`].sort(),
+    );
+  });
+
+  it('the detach fails after the account is gone: logged with the game ids, still 200', async () => {
+    const alice = await createTestPlayer('alice');
+    const bob = await createTestPlayer('bob');
+    const { againstBob, againstBot } = await saveAlicesGames(alice, bob);
+    setGamesRepository({
+      ...memoryGamesRepository,
+      detachGames: async () => {
+        throw new Error('the database went away');
+      },
+    });
+    const logged: LogDetails[] = [];
+    setLogListener((entry) => logged.push(entry.details));
+
+    const res = await deleteAccount(alice);
+
+    expect(res.status).toBe(200);
+    expect(accountExists(alice)).toBe(false);
+    // Left as they were, to be fixed by hand from the log.
+    expect(savedGames().some(({ game }) => game.id === againstBot.id)).toBe(true);
+    const entry = logged.find(
+      (details) => details.message === 'saved games not detached from a deleted account',
+    );
+    expect(entry).toMatchObject({
+      level: 'error',
+      service: 'account-deletion',
+      data: expect.objectContaining({
+        botGameIds: [againstBot.id],
+        whiteGameIds: [againstBob.id],
+        blackGameIds: [],
+      }),
+    });
+    expect(JSON.stringify(entry)).toContain(alice.playerId);
+  });
+
+  it('a session ended while its user still exists keeps the reason "ended", not account_deleted', async () => {
+    const alice = await createTestPlayer('alice');
+    const ended: EndedSession[] = [];
+    const stop = onSessionEnded((session) => ended.push(session));
+
+    const token = String(authStore.session.find((row) => row.id === alice.sessionId)?.token);
+    const { internalAdapter } = await testAuth.$context;
+    await internalAdapter.deleteSession(token);
+    stop();
+
+    expect(ended).toEqual([
+      { userId: alice.playerId, sessionId: alice.sessionId, reason: 'ended' },
+    ]);
   });
 });
 

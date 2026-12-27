@@ -1638,7 +1638,8 @@ A second review, done one item at a time.
   on its timers, and it is saved as "Deleted player" (or not at all against the computer).
 - **Account deletion** (Step 105): no confirmation email until transactional emails exist
   (GitHub issue #134); a deleted player's public games against people stay public (to be
-  discussed: GitHub issue #212); no password asked (`freshAge: 0`, for the reviewer to keep or
+  discussed: GitHub issue #212); a game created during the deletion request or with a copied
+  cookie in the 5-minute cache (GitHub issue #215, parked); no password asked (`freshAge: 0`, for the reviewer to keep or
   change); data export is GitHub issue #213. Logs about the account are kept until the log
   retention (GitHub issue #47); retention under India's DPDP Rules is still open (#17,
   decision 2).
@@ -2976,22 +2977,53 @@ export moved out of #17 into GitHub issue #213.
 - **The safety net covers games against people only.** A game against the computer whose save
   finds the account gone is not saved: the deletion removes such games anyway.
 
-**Order in `beforeDelete`:**
+**Order** (changed in review, below):
 
-1. The refusals above (`findDeletionRefusal`), returned as `{ status, code, message, details }`
-   and thrown as better-auth's `APIError`: anything else thrown there would be a `500`.
-2. Every session of the account is deleted, announced as `account_deleted`: its WebSockets close
-   at once with `4409 Account deleted` (it can only be watching someone's public game), and the
-   WebSocket refuses the cookie from then on. The database would delete the rows with the user
-   too, but without better-auth's session hook, so nothing would close.
-3. `waitForGameSaves`: a game that ended a moment before the request is out of memory but may
-   still be saving; without the wait it would keep the real username.
-4. `detachSavedGamesOf` in one transaction: the account's games against the computer are deleted
-   (moves by cascade); in its games against people its name becomes `Deleted player`. Done while
-   the user ids still point at the account: afterwards nothing finds those rows.
-5. better-auth deletes the user (accounts and sessions cascade; `games.*_user_id` set null),
-   deletes any session left and clears the cookies; `afterDelete` logs `account deleted` with
-   the user id only.
+1. `beforeDelete`: the refusals above (`findDeletionRefusal`), returned as `{ status, code,
+message, details }` and thrown as better-auth's `APIError`: anything else thrown there would
+   be a `500`.
+2. `beforeDelete`: `prepareGamesDetach`: `waitForGameSaves` (a game that ended a moment before
+   the request is out of memory but may still be saving; without the wait it would keep the real
+   username), then `findGamesToDetach` notes the ids of the account's saved games, by kind and
+   side, while they still point at it. Nothing is changed.
+3. better-auth deletes the user's sessions, accounts and user row in one transaction
+   (`internalAdapter.deleteUser`); `games.*_user_id` are set null. Its session delete hook runs
+   for each session after the commit and finds the user gone (`null`): reason `account_deleted`,
+   so the WebSockets close at once with `4409 Account deleted` (it can only be watching someone's
+   public game) and the WebSocket refuses the cookie from then on. Then it clears the cookies.
+4. `afterDelete`: logs `account deleted` (the user id only), then `detachPreparedGames`:
+   `detachGames` in one transaction, by game id: the games against the computer deleted (moves by
+   cascade), `Deleted player` on the account's side in games against people.
+
+**Changed in review** (PR #214, Animesh's comment, 27 Dec 2026):
+
+- **A failed deletion left the account half-deleted.** The first version ended the sessions and
+  ran `detachSavedGamesOf` (its own transaction) in `beforeDelete`, before better-auth deleted the
+  user in a separate one. A failure in between (database error, lost connection) answered `500`
+  with the account still there but its computer games deleted, "Deleted player" in its other
+  games and every session ended, none of it reversible. Now nothing changes before better-auth's
+  transaction: `beforeDelete` only reads the game ids, `afterDelete` changes the games by id (the
+  user ids are already cleared then). Considered and not done: one transaction for both. better-
+  auth's transaction runs on its own adapter and our repository on its own Drizzle connection;
+  joining them would mean adding `games` to better-auth's adapter schema or using its internal
+  transaction, which its updates could break.
+- **If `afterDelete`'s detach fails** the account is already deleted, so `detachPreparedGames`
+  never throws: it logs `saved games not detached from a deleted account` (`error`, with the
+  game ids) and the answer stays `200`. What is left: the games keep the real username with the
+  user id cleared, the computer games stay saved; fixed by hand from the log. A `500` would tell
+  the player the deletion failed when it didn't.
+- **The session loop is gone.** The first version listed and deleted the sessions itself through
+  `self.auth?.$context` (optional chaining: a missing instance would have skipped it without a
+  word), only to announce the reason `account_deleted`. Its comment said the database would
+  otherwise delete the session rows without better-auth's session hook: **that was wrong.**
+  better-auth's `deleteUser` deletes the sessions itself through `deleteManyWithHooks`, in its
+  transaction, and runs the session delete hook for each one after the commit. The reviewer's
+  fix (throw when the instance is missing) rested on the same assumption. Now the session hook
+  gives `account_deleted` when the user is gone (`findUserById` → `null`, only possible after the
+  commit; an unknown adapter is not taken as "gone"), the same way it finds `banned`. So the
+  sessions end only if the deletion succeeds, and `beforeDelete` no longer needs the instance.
+- **Parked:** a game created during the deletion request, or with a copied cookie within the
+  5-minute cache: GitHub issue #215 (low priority).
 
 **Kept for the opponents:** games against people, with their results and records, and their
 visibility. Public ones stay public with `Deleted player` (no id, no profile link, no way to find
@@ -3018,7 +3050,11 @@ waiting game, a game against a person and one against the computer (`409`, right
 cleared, a spectator socket closed `4409 Account deleted`; the game against a person kept with
 `Deleted player` (A's past games and the public replay show it, no profile link), the game
 against the computer gone, the profile `404`; the old cookie: `GET /me` still `200` (the accepted
-5-minute gap), the WebSocket `4401`; the username and email free for a new sign-up.
+5-minute gap), the WebSocket `4401`; the username and email free for a new sign-up. After the
+review: better-auth's user delete made to fail once (after `beforeDelete`) → `500`, the spectator
+socket still open, the saved games unchanged, the session still accepted by a new WebSocket; the
+next attempt deleted. The detach made to fail once → `200`, the account gone, the computer game
+left and the error logged with its id.
 
 **Tests:** `tests/integration/http/delete-account.test.ts` (in memory): deleted with `{}` (the
 account, its sessions, the cookies), a session signed in two days ago still deletes (`freshAge`),
@@ -3038,4 +3074,15 @@ as "Deleted player", a computer game isn't, and "a failed save is logged, not th
 save with a clock value the column can't hold (its old way, a missing account, is now saved).
 Each part was broken on purpose once (no wait for saves, `freshAge` default, sessions not ended
 first, admin not refused, computer games kept, no safety net, computer games saved, the callback
-on): a test failed every time.
+on): a test failed every time. **After the review** (the session loop and its check gone):
+`delete-account.test.ts`: better-auth's user delete made to fail after `beforeDelete` → `500`,
+the account, session and saved games unchanged and no session ended, then a retry deletes (one
+`account_deleted`); the games are still unchanged when better-auth deletes the user; a failing
+detach → `200`, the account gone, an `error` log with `botGameIds`/`whiteGameIds`/
+`blackGameIds` and the user id; a session deleted while its user exists keeps `ended`.
+`tests/db/account-deletion.test.ts`: a trigger makes the `users` delete fail inside
+better-auth's transaction → every row stays (user, password account, session, the games and
+their moves), then the next attempt deletes as usual. Broken on purpose once each (the games
+changed in `beforeDelete`, a failed detach thrown, no `account_deleted` in the session hook,
+every ended session taken as `account_deleted`, the Postgres detach skipping the computer games,
+the Postgres note missing the games as black): a test failed every time.

@@ -1,15 +1,20 @@
 /**
  * Deleting an account (GitHub issue #17): what better-auth's delete (POST /api/auth/delete-user,
- * src/auth/auth.ts) checks and does before it removes the user row.
+ * src/auth/auth.ts) checks and does before and after it removes the user row.
  *
  *   findDeletionRefusal(user)   why this account can't be deleted now, or null:
  *                                 403 ADMIN_CANNOT_BE_DELETED  an admin: the default admin
  *                                     would be created again from .env at the next start
  *                                 409 GAME_IN_PROGRESS  any game in memory (waiting, against a
  *                                     person or the computer); details: { gameId, status }
- *   detachSavedGames(userId)    after the sessions are ended: waits for game saves still
- *                               running, then deletes the account's games against the computer
+ *   prepareGamesDetach(userId)  before the user row is deleted: waits for game saves still
+ *                               running, then notes the ids of the account's saved games
+ *   detachPreparedGames(userId) after the row is gone: deletes its games against the computer
  *                               and renames it "Deleted player" in its games against people
+ *
+ * Nothing is changed before the user row is deleted, so a deletion that fails leaves the account
+ * as it was (PR #214 review). The games are found by id because the database clears their user
+ * ids with the row (on delete set null).
  *
  * Deletion never ends a game: a player with a game is refused, so nothing in memory belongs to
  * them. A game that ended a moment before is out of memory but may still be saving, hence the
@@ -20,7 +25,7 @@
 import { ADMIN_ROLE } from '../auth/auth.js';
 import type { GameStatus } from '../game/types.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { getGamesRepository } from '../repositories/games.repository.js';
+import { getGamesRepository, type GamesToDetach } from '../repositories/games.repository.js';
 import { DELETED_PLAYER_NAME, waitForGameSaves } from './game-records.service.js';
 import { getCurrentGameOf } from './games.service.js';
 
@@ -58,16 +63,36 @@ export function findDeletionRefusal(user: {
   return null;
 }
 
+/** The games noted by prepareGamesDetach, by user id, until detachPreparedGames takes them. */
+const pendingDetaches = new Map<string, GamesToDetach>();
+
 /**
- * The account's saved games, before its row is deleted: games against the computer deleted,
- * "Deleted player" in games against people. Waits for saves still running first, so a game that
- * ended a moment ago is included.
+ * Before the account's row is deleted: the ids of its saved games, while they still point to it.
+ * Waits for saves still running first, so a game that ended a moment ago is included. Changes
+ * nothing. (A deletion that then fails leaves the note; the next attempt replaces it.)
  */
-export async function detachSavedGames(userId: string): Promise<void> {
+export async function prepareGamesDetach(userId: string): Promise<void> {
   await waitForGameSaves();
-  const { renamed, deleted } = await getGamesRepository().detachSavedGamesOf(
-    userId,
-    DELETED_PLAYER_NAME,
-  );
-  logger.info('saved games detached from a deleted account', { userId, renamed, deleted });
+  pendingDetaches.set(userId, await getGamesRepository().findGamesToDetach(userId));
+}
+
+/**
+ * After the account's row is gone: its games against the computer deleted, "Deleted player" in
+ * its games against people. Never throws: the account is already deleted, so a failure is logged
+ * (with the game ids, to fix by hand) and the deletion still succeeds.
+ */
+export async function detachPreparedGames(userId: string): Promise<void> {
+  const games = pendingDetaches.get(userId);
+  pendingDetaches.delete(userId);
+  if (!games) return;
+  try {
+    const { renamed, deleted } = await getGamesRepository().detachGames(games, DELETED_PLAYER_NAME);
+    logger.info('saved games detached from a deleted account', { userId, renamed, deleted });
+  } catch (error) {
+    logger.error('saved games not detached from a deleted account', {
+      userId,
+      ...games,
+      err: error,
+    });
+  }
 }
