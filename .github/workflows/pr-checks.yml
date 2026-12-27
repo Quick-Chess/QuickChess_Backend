@@ -9,7 +9,8 @@
 #   Type check · Lint · Formatting · Unit tests · Production build
 #                              In parallel, once the label is on.
 #   End-to-end                 The Playwright suite (QuickChess_E2E, GitHub issue #112) with
-#                              this pull request's backend and the frontend's main: two players in
+#                              this pull request's backend and the frontend's main (or the
+#                              frontend and E2E branches the description names, #228): two players in
 #                              Chromium and Firefox, a full game, Past games. Report in the
 #                              run's artifacts.
 #
@@ -225,13 +226,46 @@ jobs:
       - run: npm ci
       - run: npm run build
 
+  # Which frontend and E2E branches the end-to-end suite runs with (GitHub issue #228). A change
+  # that alters the protocol together with them names its matching branches in the description,
+  # one per line:
+  #   Frontend-ref: feat/some-branch
+  #   E2E-ref: feat/some-branch
+  # Only plain branch names (letters, digits, . _ - /) are taken; none, or anything else: main.
+  # The description is the PR author's text: it reaches the shell only through an environment
+  # variable, and only a name that passed the check is passed on.
+  e2e-refs:
+    name: End-to-end branches
+    needs: ready
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.refs.outputs.frontend }}
+      e2e: ${{ steps.refs.outputs.e2e }}
+    steps:
+      - id: refs
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          pick() {
+            printf '%s\n' "$BODY" | tr -d '\r' |
+              sed -nE "s/^$1:[[:space:]]*\`?([A-Za-z0-9._/-]+)\`?[[:space:]]*$/\1/p" | head -n 1
+          }
+          frontend=$(pick 'Frontend-ref')
+          e2e=$(pick 'E2E-ref')
+          echo "frontend=${frontend:-main}" >> "$GITHUB_OUTPUT"
+          echo "e2e=${e2e:-main}" >> "$GITHUB_OUTPUT"
+          echo "End-to-end with the frontend's ${frontend:-main} and the tests' ${e2e:-main}" >> "$GITHUB_STEP_SUMMARY"
+
   # The end-to-end suite, from its own repository (reusable workflow): this pull request's
-  # backend, the frontend and the tests on main. Needs the organization secrets
-  # E2E_WHITE_PASSWORD / E2E_BLACK_PASSWORD (QuickChess_E2E docs/test-accounts.md).
+  # backend, with the frontend and the tests on main, or on the branches its description names
+  # (e2e-refs above). Needs the organization secrets E2E_WHITE_PASSWORD / E2E_BLACK_PASSWORD
+  # (QuickChess_E2E docs/test-accounts.md).
   e2e:
     name: End-to-end
-    needs: ready
+    needs: [ready, e2e-refs]
     uses: Quick-Chess/QuickChess_E2E/.github/workflows/e2e.yml@main
     with:
       backend-ref: ${{ github.event.pull_request.head.sha }}
+      frontend-ref: ${{ needs.e2e-refs.outputs.frontend }}
+      e2e-ref: ${{ needs.e2e-refs.outputs.e2e }}
     secrets: inherit
