@@ -1166,3 +1166,45 @@ describe('GameManager (GitHub issue #217)', () => {
     expect(games.map((game) => game.timer)).toEqual([null, null]);
   });
 });
+
+describe('spectators on the game (GitHub issue #220)', () => {
+  it('addSpectator: each user once; the count is in every view; removeSpectator takes them off', () => {
+    const alice = newPlayer();
+    const game = gameManager.createGame(alice, 'white', 'public');
+    const carol = newPlayer();
+
+    expect(gameManager.addSpectator(game.gameId, carol)).toBe(true);
+    expect(gameManager.addSpectator(game.gameId, carol)).toBe(false); // already watching
+    expect(game.spectators).toEqual(new Map([[carol.playerId, { name: carol.name }]]));
+    expect(getGameView(game).spectators).toBe(1);
+    expect(gameManager.countAllSpectators()).toBe(1);
+
+    expect(gameManager.removeSpectator(game.gameId, carol.playerId)).toBe(true);
+    expect(gameManager.removeSpectator(game.gameId, carol.playerId)).toBe(false);
+    expect(getGameView(game).spectators).toBe(0);
+  });
+
+  it('a spectator who takes the empty seat stops counting as a spectator', () => {
+    const game = gameManager.createGame(newPlayer(), 'white', 'public');
+    const carol = newPlayer();
+    gameManager.addSpectator(game.gameId, carol);
+
+    gameManager.joinAsPlayer(game.gameId, carol);
+
+    expect(game.spectators.size).toBe(0);
+    expect(game.black?.playerId).toBe(carol.playerId);
+  });
+
+  it('a game that left memory: nothing to add or remove', () => {
+    expect(gameManager.addSpectator('ABCDEFGH', newPlayer())).toBe(false);
+    expect(gameManager.removeSpectator('ABCDEFGH', 'nobody')).toBe(false);
+  });
+
+  it('countAllSpectators adds up every live game', () => {
+    const games = [1, 2].map(() => gameManager.createGame(newPlayer(), 'white', 'public'));
+    gameManager.addSpectator(games[0]!.gameId, newPlayer());
+    gameManager.addSpectator(games[1]!.gameId, newPlayer());
+    gameManager.addSpectator(games[1]!.gameId, newPlayer());
+    expect(gameManager.countAllSpectators()).toBe(3);
+  });
+});

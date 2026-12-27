@@ -1,7 +1,8 @@
 /**
  * Spectators (GitHub issue #201): anyone signed in may watch a **public** game live over the same
  * WebSocket as its players, with role 'spectator'. A private game closes them with 4403. One
- * connection per user per game: a spectator who takes the empty seat plays on that connection.
+ * connection per user per game (#220): opening it again takes over, and a spectator who takes the
+ * empty seat plays on that connection.
  *
  * MAX_SPECTATORS_PER_GAME is 3 in the tests (tests/setup-env.ts).
  */
@@ -14,7 +15,6 @@ import { createApp } from '../../../src/app.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
 import { gameManager } from '../../../src/services/game-manager.js';
-import { clearSpectatorCounts, getSpectatorCount } from '../../../src/services/spectator-counts.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
   attachWebSocketServer,
@@ -47,8 +47,7 @@ let baseUrl: string;
 const sockets: WebSocket[] = [];
 
 beforeAll(async () => {
-  // Counts sent at once, so the tests don't wait for the 2-second pace (tested on its own below).
-  ({ server, wsServer, url: baseUrl } = await startServer({ spectatorCountIntervalMs: 0 }));
+  ({ server, wsServer, url: baseUrl } = await startServer({}));
 });
 
 afterAll(async () => {
@@ -61,7 +60,6 @@ afterAll(async () => {
 beforeEach(() => {
   gameManager.clear();
   clearUsers();
-  clearSpectatorCounts();
   setLogListener(undefined);
 });
 
@@ -110,6 +108,8 @@ type Client = Awaited<ReturnType<typeof connect>>;
 const isState = (m: Message) => m.type === 'game_state';
 const stateWith = (check: (game: GameView) => boolean) => (m: Message) =>
   m.type === 'game_state' && check(m.game as GameView);
+/** How many watch the game now, read from the game itself (game.spectators, #220); 0 once it is gone. */
+const spectatorsOf = (gameId: string) => gameManager.findGame(gameId)?.spectators.size ?? 0;
 const isCount = (count: number) => (m: Message) => m.type === 'spectators' && m.count === count;
 
 async function createGame(
@@ -189,9 +189,14 @@ describe('who may watch', () => {
         black: { name: bob.name },
       },
     });
-    // A spectator has no opponent: no presence message.
+    // A spectator has no opponent: no opponent_presence, but both players' presence (#220).
     expect(client.received.some((m) => m.type === 'opponent_presence')).toBe(false);
-    expect(getSpectatorCount(gameId)).toBe(1);
+    expect(await client.waitFor((m) => m.type === 'presence')).toEqual({
+      type: 'presence',
+      white: true,
+      black: true,
+    });
+    expect(spectatorsOf(gameId)).toBe(1);
   });
 });
 
@@ -238,24 +243,40 @@ describe('what spectators and players get', () => {
     expect((moved.game as GameView).moves[0]!.san).toBe('d4');
   });
 
-  it('a spectator with two tabs counts once; the count drops as they leave, down to 0', async () => {
+  it('opening the game again takes over (4410): still one spectator; the count drops as they leave', async () => {
     const { gameId, white } = await playedGame();
     const carol = await createTestPlayer();
 
     const tab1 = await watch(gameId, carol);
     const tab2 = await watch(gameId, carol);
-    expect(getSpectatorCount(gameId)).toBe(1);
+    expect(await tab1.closed).toEqual({
+      code: CLOSE_CODES.GAME_OPENED_ELSEWHERE,
+      reason: 'Game opened on another device',
+    });
+    expect(spectatorsOf(gameId)).toBe(1); // Carol still watches, in tab 2
     const dave = await watch(gameId);
     await white.waitFor(isCount(2));
+    // The takeover sent no count: 1 (Carol), then 2 (Dave).
+    expect(white.received.filter((m) => m.type === 'spectators').map((m) => m.count)).toEqual([
+      1, 2,
+    ]);
 
-    tab1.close();
-    await tab1.closed;
-    expect(getSpectatorCount(gameId)).toBe(2); // Carol still watches in tab 2
     tab2.close();
     await white.waitFor(isCount(1));
     dave.close();
     await white.waitFor(isCount(0));
-    expect(getSpectatorCount(gameId)).toBe(0);
+    expect(spectatorsOf(gameId)).toBe(0);
+  });
+
+  it("spectators hear when a player leaves and comes back ('presence', #220)", async () => {
+    const { gameId, bob, black } = await playedGame();
+    const spectator = await watch(gameId);
+    await spectator.waitFor((m) => m.type === 'presence');
+
+    black.close();
+    await spectator.waitFor((m) => m.type === 'presence' && m.black === false);
+    await connect(gameId, bob);
+    await spectator.waitFor((m) => m.type === 'presence' && m.black === true);
   });
 
   it('a spectator leaving sets no deadline: the players see no one away', async () => {
@@ -271,7 +292,7 @@ describe('what spectators and players get', () => {
 });
 
 describe('the limit (MAX_SPECTATORS_PER_GAME, 3 in tests)', () => {
-  it('the 4th person → closed with 4430; a watcher’s second tab still connects', async () => {
+  it('the 4th person → closed with 4430; a watcher opening it again still connects (takeover)', async () => {
     const { gameId } = await playedGame();
     const watchers = [await createTestPlayer(), await createTestPlayer(), await createTestPlayer()];
     for (const watcher of watchers) await watch(gameId, watcher);
@@ -294,7 +315,7 @@ describe('the limit (MAX_SPECTATORS_PER_GAME, 3 in tests)', () => {
 
     const secondTab = await watch(gameId, watchers[0]);
     expect(secondTab.isClosed()).toBe(false);
-    expect(getSpectatorCount(gameId)).toBe(3);
+    expect(spectatorsOf(gameId)).toBe(3);
   });
 
   it('the players are never refused: a full public game still takes their connections', async () => {
@@ -368,7 +389,7 @@ describe('watching a waiting public game, then taking the seat (one connection)'
     await request(server).delete(`/games/${gameId}`).set('Cookie', alice.cookie).expect(204);
 
     expect(await spectator.closed).toEqual({ code: CLOSE_CODES.GAME_ENDED, reason: 'Game ended' });
-    expect(getSpectatorCount(gameId)).toBe(0);
+    expect(spectatorsOf(gameId)).toBe(0);
   });
 });
 
@@ -386,29 +407,17 @@ describe('the end of a public game', () => {
   });
 });
 
-describe('the count is paced (spectatorCountIntervalMs)', () => {
-  it('a crowd arriving at once: the first count at once, the rest in one message after the pause', async () => {
-    const paced = await startServer({ spectatorCountIntervalMs: 1_000 });
-    try {
-      const { gameId, alice, bob } = await (async () => {
-        const [a, b] = [await createTestPlayer(), await createTestPlayer()];
-        const id = await createGame(a, { color: 'white', visibility: 'public' });
-        await join(b, id).expect(200);
-        return { gameId: id, alice: a, bob: b };
-      })();
-      const white = await connect(gameId, alice, paced.url);
-      await connect(gameId, bob, paced.url);
-      await white.waitFor(isState);
+describe('every change is sent at once (#220: no pacing)', () => {
+  it('a crowd arriving: one count per arrival, to the players and the spectators', async () => {
+    const { gameId, white } = await playedGame();
 
-      for (let i = 0; i < 3; i++) await connect(gameId, await createTestPlayer(), paced.url);
-      await white.waitFor(isCount(3));
+    const first = await watch(gameId);
+    for (let i = 0; i < 2; i++) await watch(gameId);
+    await white.waitFor(isCount(3));
+    await first.waitFor(isCount(3));
 
-      const counts = white.received.filter((m) => m.type === 'spectators').map((m) => m.count);
-      expect(counts).toEqual([1, 3]);
-    } finally {
-      paced.wsServer.close();
-      paced.server.close();
-    }
+    const counts = white.received.filter((m) => m.type === 'spectators').map((m) => m.count);
+    expect(counts).toEqual([1, 2, 3]);
   });
 });
 
@@ -425,7 +434,7 @@ describe('one game per player (#175): no watching while you have a game', () => 
       reason: 'You are playing another game',
     });
     expect(client.received.some(isState)).toBe(false);
-    expect(getSpectatorCount(gameId)).toBe(0);
+    expect(spectatorsOf(gameId)).toBe(0);
   });
 
   it('someone playing a game → 4431 at a waiting public game too', async () => {
@@ -450,7 +459,7 @@ describe('one game per player (#175): no watching while you have a game', () => 
       reason: 'You are playing another game',
     });
     await white.waitFor(isCount(0));
-    expect(getSpectatorCount(gameId)).toBe(0);
+    expect(spectatorsOf(gameId)).toBe(0);
   });
 
   it('a spectator who joins another game → their watching ends with 4431', async () => {
@@ -506,33 +515,39 @@ describe('one game per player (#175): no watching while you have a game', () => 
     const client = await watch(gameId, carol);
 
     expect(client.isClosed()).toBe(false);
-    expect(getSpectatorCount(gameId)).toBe(1);
+    expect(spectatorsOf(gameId)).toBe(1);
   });
 });
 
-describe('a spectator who deletes their account (GitHub issue #17)', () => {
-  it('their watching ends at once with 4409 "Account deleted"; the players see the count drop', async () => {
+describe('deleting the account needs WebSocket clearance (GitHub issue #216)', () => {
+  it('while watching: 409 CONNECTED_TO_GAME, nothing deleted, the watching goes on', async () => {
     const { gameId, white } = await playedGame();
     const carol = await createTestPlayer();
     const watching = await watch(gameId, carol);
     await white.waitFor(isCount(1));
 
-    await request(server)
+    const refused = await request(server)
       .post('/api/auth/delete-user')
       .set('Cookie', carol.cookie)
-      .send({})
-      .expect(200);
+      .send({});
 
-    expect(await watching.closed).toEqual({
-      code: CLOSE_CODES.SESSION_ENDED,
-      reason: 'Account deleted',
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      code: 'CONNECTED_TO_GAME',
+      details: { gameId, role: 'spectator' },
     });
-    await white.waitFor(isCount(0));
+    expect(watching.isClosed()).toBe(false);
+    await request(server).get('/me').set('Cookie', carol.cookie).expect(200);
   });
 
-  it('their old cookie can no longer connect: 4401', async () => {
-    const { gameId } = await playedGame();
+  it('after leaving the game page, the same request deletes the account; its cookie can no longer connect (4401)', async () => {
+    const { gameId, white } = await playedGame();
     const carol = await createTestPlayer();
+    const watching = await watch(gameId, carol);
+    await white.waitFor(isCount(1));
+    watching.close();
+    await white.waitFor(isCount(0));
+
     await request(server)
       .post('/api/auth/delete-user')
       .set('Cookie', carol.cookie)
@@ -540,7 +555,6 @@ describe('a spectator who deletes their account (GitHub issue #17)', () => {
       .expect(200);
 
     const client = await connect(gameId, carol);
-
     expect((await client.closed).code).toBe(CLOSE_CODES.AUTH_FAILED);
   });
 });

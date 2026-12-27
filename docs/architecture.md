@@ -31,7 +31,7 @@ src/
     game-records.service.ts  Saving finished games; past games and the win/loss record
     players.service.ts The better-auth session cookie → the player (the one login check, for
                        HTTP and the WebSocket)
-    session-events.ts  "A session ended" notifications (sign-out, ban…), so the WebSocket closes it
+    session-events.ts  Why each session ended, and sessions replaced by a sign-in elsewhere (the 4409 on reconnect)
     default-admin.service.ts   Creates the default admin (ADMIN_* in .env) at startup (#133)
     admin-users.service.ts     The admin API's users: list, ban, unban, end sessions (#133)
     logs-dashboard.service.ts  What the admin API shows about the saved logs
@@ -55,9 +55,9 @@ src/
     clock.ts           Clock arithmetic (time left, switching sides); pure, time passed in
 
   websocket/           WebSocket server at /ws/games/<id> (same port as HTTP)
-    ws-server.ts       Connections: origin check, cookie auth, messages, heartbeat, presence, updates
+    ws-server.ts       Connections: origin check, cookie auth, takeover, messages, heartbeat, presence, updates
     protocol.ts        Every message format (zod schemas) and close codes
-    game-rooms.ts      Which connections receive updates for which game
+    connections.ts     The one map of open connections (connectionsBySocket) and the lookups read from it
 
   middlewares/
     request-context.ts Gives each request an ID (reuses a safe incoming X-Request-Id)

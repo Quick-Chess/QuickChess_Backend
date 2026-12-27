@@ -17,7 +17,7 @@ import {
   type InsightTotals,
 } from '../../repositories/insights.repository.js';
 import type { InsightSnapshotRow } from '../../db/schema/index.js';
-import { playerIdsInGames, countPlayersInGames } from '../../websocket/ws-server.js';
+import { playerIdsInGames, countPlayersInGames } from '../../websocket/connections.js';
 import { gameManager } from '../game-manager.js';
 import {
   readPlayerActivity,

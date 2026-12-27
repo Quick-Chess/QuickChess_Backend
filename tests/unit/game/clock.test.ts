@@ -99,6 +99,7 @@ describe('stopClock / buildClockView', () => {
     const game = {
       gameId: 'ABCDEFGH',
       clock,
+      spectators: new Map([['u1', { name: 'carol' }]]),
       firstMoveDeadline: T0 + 60_000,
       disconnectDeadline: { white: null, black: T0 + 60_000 },
     } as unknown as Game;
@@ -110,6 +111,8 @@ describe('stopClock / buildClockView', () => {
     expect(view.clock).toEqual({ whiteMs: 60_000, blackMs: 35_000, running: 'black' });
     expect(view).not.toHaveProperty('firstMoveDeadline');
     expect(view).not.toHaveProperty('disconnectDeadline');
+    // How many watch, never who (#220: the spectators are kept on the game).
+    expect(view.spectators).toBe(1);
   });
 
   it('buildGameView: firstMoveMsLeft is null without a deadline, never below 0 after it', () => {
@@ -117,11 +120,13 @@ describe('stopClock / buildClockView', () => {
       clock,
       firstMoveDeadline: null,
       disconnectDeadline: noDisconnect,
+      spectators: new Map(),
     } as unknown as Game;
     const passed = {
       clock,
       firstMoveDeadline: T0,
       disconnectDeadline: noDisconnect,
+      spectators: new Map(),
     } as unknown as Game;
 
     expect(buildGameView(noDeadline, T0).firstMoveMsLeft).toBeNull();

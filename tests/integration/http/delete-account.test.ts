@@ -3,7 +3,9 @@
  * and steps in its beforeDelete and afterDelete (auth.ts, services/account-deletion.service.ts).
  *
  *   refused     an admin (403 ADMIN_CANNOT_BE_DELETED); any game in memory, waiting or being
- *               played, against a person or the computer (409 GAME_IN_PROGRESS)
+ *               played, against a person or the computer (409 GAME_IN_PROGRESS); any open
+ *               WebSocket connection, e.g. watching a game (409 CONNECTED_TO_GAME, #216), also
+ *               when it opens while the deletion runs
  *   no password a session of any age may delete (SESSION.freshAge 0)
  *   deleted     the account and its sessions, the cookies cleared; its saved games against the
  *               computer deleted, "Deleted player" in its games against people; saves still
@@ -25,6 +27,9 @@ import {
 } from '../../../src/repositories/games.repository.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
 import { gameManager } from '../../../src/services/game-manager.js';
+import { connectionsBySocket, type Connection } from '../../../src/websocket/connections.js';
+import type { MessageRateLimiter } from '../../../src/websocket/message-rate-limiter.js';
+import type { WebSocket } from 'ws';
 import { onSessionEnded, type EndedSession } from '../../../src/services/session-events.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
 import { finishedGame } from '../../support/db-rows.js';
@@ -59,7 +64,28 @@ afterEach(() => {
   setGamesRepository(memoryGamesRepository);
   setLogListener(undefined);
   gameManager.clear();
+  connectionsBySocket.clear();
 });
+
+/**
+ * An accepted WebSocket connection of this player, as ws-server.ts keeps it (#216: deletion looks
+ * in connectionsBySocket). No real socket: the deletion only reads the map.
+ */
+function openConnectionOf(player: TestPlayer, role: 'player' | 'spectator', gameId = 'ABCDEFGH') {
+  const connection: Connection = {
+    id: 'test',
+    socket: {} as WebSocket,
+    gameId,
+    ip: undefined,
+    player: { playerId: player.playerId, name: player.name },
+    role,
+    heldMessages: [],
+    isAlive: true,
+    rateLimiter: {} as MessageRateLimiter,
+  };
+  connectionsBySocket.set(connection.socket, connection);
+  return connection;
+}
 
 const deleteAccount = (player: TestPlayer) =>
   request(app).post('/api/auth/delete-user').set('Cookie', player.cookie).send({});
@@ -112,7 +138,7 @@ describe('POST /api/auth/delete-user: deleted', () => {
     expect(accountExists(alice)).toBe(false);
   });
 
-  it('its sessions end with the reason account_deleted (its WebSockets close "Account deleted")', async () => {
+  it('its sessions end with the reason account_deleted (no WebSocket is open: #216 refuses it first)', async () => {
     const alice = await createTestPlayer('alice');
     const ended: EndedSession[] = [];
     const stop = onSessionEnded((session) => ended.push(session));
@@ -390,6 +416,41 @@ describe('POST /api/auth/delete-user: refused (nothing deleted, still signed in)
     await waitForGameSaves();
 
     await deleteAccount(alice).expect(200);
+  });
+
+  it('an open WebSocket connection, e.g. watching a game → 409 CONNECTED_TO_GAME with it (#216)', async () => {
+    const carol = await createTestPlayer('carol');
+    openConnectionOf(carol, 'spectator');
+
+    await expectRefused(carol, 409, {
+      code: 'CONNECTED_TO_GAME',
+      message: 'You have a game open: leave the game page before deleting your account',
+      details: { gameId: 'ABCDEFGH', role: 'spectator' },
+    });
+  });
+
+  it('after the connection closes, the same request deletes the account (#216)', async () => {
+    const carol = await createTestPlayer('carol');
+    const connection = openConnectionOf(carol, 'spectator');
+    await deleteAccount(carol).expect(409);
+
+    connectionsBySocket.delete(connection.socket);
+
+    await deleteAccount(carol).expect(200);
+    expect(accountExists(carol)).toBe(false);
+  });
+
+  it('a connection opened while the deletion runs refuses it too: checked again last (#216)', async () => {
+    const carol = await createTestPlayer('carol');
+    const repository = getGamesRepository();
+    const findGamesToDetach = repository.findGamesToDetach.bind(repository);
+    // Between the first check and the row's deletion (prepareGamesDetach reads the games).
+    jest.spyOn(repository, 'findGamesToDetach').mockImplementation(async (userId) => {
+      openConnectionOf(carol, 'spectator');
+      return findGamesToDetach(userId);
+    });
+
+    await expectRefused(carol, 409, { code: 'CONNECTED_TO_GAME' });
   });
 
   it('without a session → 401', async () => {

@@ -10,8 +10,7 @@ import { readBotLiveStats } from '../services/bot-monitoring.js';
 import { getPendingBotSearches } from '../services/bot-player.service.js';
 import { getBotStats } from '../services/bot-stats.service.js';
 import { gameManager } from '../services/game-manager.js';
-import { countPlayersInGames } from '../websocket/ws-server.js';
-import { countAllSpectators } from '../services/spectator-counts.js';
+import { countPlayersInGames } from '../websocket/connections.js';
 import * as logsDashboardService from '../services/logs-dashboard.service.js';
 import {
   banUserSchema,
@@ -48,7 +47,7 @@ export const getLiveStatsHandler: RequestHandler = (_req, res) => {
     games: gameManager.getLiveGameStats(),
     playersInGames: countPlayersInGames(),
     /** People watching public games now (#201), each counted once per game. */
-    spectators: countAllSpectators(),
+    spectators: gameManager.countAllSpectators(),
     bots: readBotLiveStats(getPendingBotSearches()),
   });
 };

@@ -108,22 +108,20 @@ Hint logs (`service: bot-hints`, #142): `hint served` (info: `gameId`, `ply`, `h
 `searchMs`, `waitedMs`), `hint dropped: the game moved on` (info) and `hint failed` (warn:
 `code`, `message`). `getHintCounts()` (requested, served, dropped, failed) is for monitoring (#95).
 
-A connection whose session ends closes with `4409` (`SESSION_ENDED` in `protocol.ts`) and an
-`info` log: `websocket closed: signed out` at once on sign-out, `websocket closed: signed in on
-another device` at once when the account signs in elsewhere (with auth's `signed in on another
-device: other sessions ended`), `websocket closed: account suspended` at once when an admin
-bans the account (#133), `websocket closed: account deleted` at once when the player deletes
-their account (#17; then auth's `account deleted` with the user id and `saved games detached
+A session that ends never closes an open connection (GitHub issue #220). Opening a game again
+(another device or tab) takes it over: the older connection closes with `4410`
+(`GAME_OPENED_ELSEWHERE` in `protocol.ts`) and an `info` log `websocket closed: game opened on
+another device` (with `newConn`, the connection that took over). Connecting with a session
+ended by a sign-in elsewhere closes with `4409` (`Signed in on another device`), with no log.
+
+Deleting an account (#17): auth's `account deleted` with the user id and `saved games detached
 from a deleted account` with `renamed` and `deleted` counts, service `account-deletion`; if that
 fails, the `error` `saved games not detached from a deleted account` with the user id and the
-game ids, `botGameIds`, `whiteGameIds`, `blackGameIds`, to fix by hand), or
-`websocket closed: session ended` when an admin ends its sessions. Game saves (#17): `saving game
-without a deleted player's account` (`side`) or `game not saved: the player's account was
-deleted` (a game against the computer), both `info`. A
-session that only runs out never closes a game connection (GitHub issue #177): the game's end
-does. `websocket session check failed` is an `error` when
-the check on connect fails (the connection closes with `1011`, the server goes on) and a
-`warn` when a later check fails (the connection stays; the next heartbeat tries again).
+game ids, `botGameIds`, `whiteGameIds`, `blackGameIds`, to fix by hand. Game saves (#17):
+`saving game without a deleted player's account` (`side`) or `game not saved: the player's
+account was deleted` (a game against the computer), both `info`. `websocket session check
+failed` is an `error` when the check on connect fails (the connection closes with `1011`, the
+server goes on).
 
 ## Logs
 

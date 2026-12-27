@@ -68,7 +68,6 @@ import {
   watchGameEligibility,
 } from './game-eligibility.js';
 import { saveFinishedGame } from './game-records.service.js';
-import { getSpectatorCount } from './spectator-counts.js';
 
 const logger = rootLogger.child({ service: 'games' });
 
@@ -141,7 +140,7 @@ export function getGamePreview(game: Game): GamePreview {
  * stored game: the stored clock numbers are only correct together with `runningSince`.
  */
 export function getGameView(game: Game): GameView {
-  return buildGameView(game, Date.now(), getSpectatorCount(game.gameId));
+  return buildGameView(game, Date.now());
 }
 
 /**
@@ -380,6 +379,8 @@ export class GameManager {
     if (eligibility.kind === 'rejoin') return game;
 
     game[eligibility.color] = { ...player };
+    // A spectator who takes the empty seat stops watching (#201): the count drops by them.
+    game.spectators.delete(player.playerId);
     this.startGame(game, Date.now());
     logger.info('game joined', { gameId });
     emitSeatTaken({ gameId, playerId: player.playerId });
@@ -732,6 +733,36 @@ export class GameManager {
     return removed;
   }
 
+  // ── Spectators (GitHub issues #201, #220) ────────────────────────────────────
+  // Kept on the game (game.spectators). The WebSocket layer decides who may watch
+  // (getSocketRole) and calls these as people connect and leave.
+
+  /**
+   * This user now watches the game. Returns true if they weren't watching it already (the count
+   * changed), false if they were, or if the game has left memory.
+   */
+  addSpectator(gameId: string, spectator: Player): boolean {
+    const game = this.findGame(gameId);
+    if (!game || game.spectators.has(spectator.playerId)) return false;
+    game.spectators.set(spectator.playerId, { name: spectator.name });
+    return true;
+  }
+
+  /**
+   * This user stopped watching the game. Returns true if they were watching it (the count
+   * changed), false otherwise, or if the game has left memory.
+   */
+  removeSpectator(gameId: string, playerId: string): boolean {
+    return this.findGame(gameId)?.spectators.delete(playerId) ?? false;
+  }
+
+  /** People watching live games now, each counted once per game (admin's live numbers). */
+  countAllSpectators(): number {
+    let total = 0;
+    for (const game of this.games.values()) total += game.spectators.size;
+    return total;
+  }
+
   /** The live numbers for the admin dashboard. */
   getLiveGameStats() {
     // Memory holds only waiting and active games (a finished one leaves at once, #177).
@@ -832,6 +863,7 @@ export class GameManager {
       status: 'waiting',
       white: color === 'white' ? { ...creator } : null,
       black: color === 'black' ? { ...creator } : null,
+      spectators: new Map(),
       timeControl: { ...DEFAULT_TIME_CONTROL },
       fen: STARTING_FEN,
       turn: 'white',

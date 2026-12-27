@@ -55,6 +55,15 @@ import {
 } from '../validators/auth.validators.js';
 import { buildLogContext } from './log-context.js';
 
+/** Throw better-auth's APIError if this account can't be deleted now (account-deletion.service.ts). */
+function refuseDeletionIfNeeded(user: { id: string; role?: string | null }): void {
+  const refusal = findDeletionRefusal(user);
+  if (refusal) {
+    const { status, ...body } = refusal;
+    throw new APIError(status, body);
+  }
+}
+
 const authLogger = logger.child({ service: 'auth' });
 
 /** better-auth's routes that take a password, and the body fields that carry one. */
@@ -305,14 +314,14 @@ export function createAuth(database: AuthDatabase) {
       deleteUser: {
         enabled: true,
         beforeDelete: async (user) => {
-          // Refused for an admin or a player with a game (services/account-deletion.service.ts).
-          const refusal = findDeletionRefusal(user);
-          if (refusal) {
-            const { status, ...body } = refusal;
-            throw new APIError(status, body);
-          }
+          // Refused for an admin, a player with a game, or anyone with a game page open
+          // (services/account-deletion.service.ts).
+          refuseDeletionIfNeeded(user);
           // The ids of its saved games, while they still point to the user.
           await prepareGamesDetach(user.id);
+          // Again, last, right before the row is deleted: a game created or a game page opened
+          // while the step above waited refuses it too (#215, #216).
+          refuseDeletionIfNeeded(user);
         },
         afterDelete: async (user) => {
           authLogger.info('account deleted', { userId: user.id });

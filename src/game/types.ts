@@ -192,6 +192,12 @@ export interface Game {
   /** null = seat still empty. */
   white: Player | null;
   black: Player | null;
+  /**
+   * Who is watching now (GitHub issues #201, #220): user id → name, each user once. Only in a
+   * public game; the WebSocket layer adds a spectator when they connect and removes them when
+   * they leave. Its size is the count every game view carries. Memory only, never saved.
+   */
+  spectators: Map<string, { name: string }>;
   timeControl: TimeControl;
   /** The board position in FEN notation (the standard one-line text format for a position). */
   fen: string;

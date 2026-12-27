@@ -75,6 +75,8 @@ interface TestClient {
   nextPresence(): Promise<Message>;
   /** How many presence messages arrived that nobody has read yet. */
   unreadPresence(): number;
+  /** The next 'presence' message (both players, #220), kept apart like 'opponent_presence'. */
+  nextPlayersPresence(): Promise<Message>;
   /** Resolves when the server closes the connection. */
   closed: Promise<{ code: number; reason: string }>;
 }
@@ -115,9 +117,12 @@ async function connect(
 
   const main = messageQueue();
   const presence = messageQueue();
+  const playersPresence = messageQueue();
   ws.on('message', (data) => {
     const message = JSON.parse(data.toString()) as Message;
-    (message.type === 'opponent_presence' ? presence : main).push(message);
+    if (message.type === 'opponent_presence') presence.push(message);
+    else if (message.type === 'presence') playersPresence.push(message);
+    else main.push(message);
   });
 
   const closed = new Promise<{ code: number; reason: string }>((resolve) => {
@@ -131,6 +136,7 @@ async function connect(
     next: main.next,
     nextPresence: presence.next,
     unreadPresence: presence.size,
+    nextPlayersPresence: playersPresence.next,
     closed,
   };
 }
@@ -177,6 +183,10 @@ async function connectToOwnGame(player?: TestPlayer) {
 }
 
 const GAME_ENDED = { code: CLOSE_CODES.GAME_ENDED, reason: 'Game ended' };
+const TAKEN_OVER = {
+  code: CLOSE_CODES.GAME_OPENED_ELSEWHERE,
+  reason: 'Game opened on another device',
+};
 
 // ── tests ────────────────────────────────────────────────────────────────────
 
@@ -682,23 +692,60 @@ describe('opponent presence and reconnecting', () => {
     expect(await white.nextPresence()).toEqual({ type: 'opponent_presence', connected: true });
   });
 
-  it("a player's second tab changes nothing for the opponent", async () => {
+  it('opening the game again (another tab or device) takes it over: the old one closes with 4410, the opponent sees nothing (#220)', async () => {
     const { gameId, white, black, bob } = await playingPair();
 
     const blackTab2 = await enterGame(bob, gameId);
-    await blackTab2.nextPresence();
+    expect(await blackTab2.nextPresence()).toEqual({ type: 'opponent_presence', connected: true });
 
-    black.ws.close(); // tab 1 closes; tab 2 is still open
-    await once(black.ws, 'close');
+    expect(await black.closed).toEqual(TAKEN_OVER);
 
     // A round trip through the server, so the close above has certainly been handled.
     white.send({ type: 'move', from: 'e2', to: 'e4' });
-    await white.next();
-
+    const moved = await white.next();
+    // Bob never counted as away: no countdown, no presence change.
+    expect(moved).toMatchObject({ game: { disconnectMsLeft: { white: null, black: null } } });
     expect(white.unreadPresence()).toBe(0);
 
-    blackTab2.ws.close(); // the last tab closes → now the opponent is told
+    // The new tab plays on.
+    expect(await blackTab2.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
+    blackTab2.send({ type: 'move', from: 'e7', to: 'e5' });
+    expect(await white.next()).toMatchObject({ game: { turn: 'white' } });
+
+    blackTab2.ws.close(); // the last connection closes → now the opponent is told
     expect(await white.nextPresence()).toEqual({ type: 'opponent_presence', connected: false });
+  });
+
+  it("'presence' (both players) goes to everyone: on connecting, and when a player connects or leaves (#220)", async () => {
+    const alice = await createTestPlayer();
+    const bob = await createTestPlayer();
+    const gameId = await createGame(alice, 'white');
+    await request(server).post(`/games/${gameId}/join`).set('Cookie', bob.cookie);
+
+    const white = await enterGame(alice, gameId);
+    expect(await white.nextPlayersPresence()).toEqual({
+      type: 'presence',
+      white: true,
+      black: false,
+    });
+    const black = await enterGame(bob, gameId);
+    expect(await black.nextPlayersPresence()).toEqual({
+      type: 'presence',
+      white: true,
+      black: true,
+    });
+    expect(await white.nextPlayersPresence()).toEqual({
+      type: 'presence',
+      white: true,
+      black: true,
+    });
+
+    black.ws.close();
+    expect(await white.nextPlayersPresence()).toEqual({
+      type: 'presence',
+      white: true,
+      black: false,
+    });
   });
 });
 
@@ -922,33 +969,61 @@ describe('limits (GitHub issue #1)', () => {
     expect(handled).toBeGreaterThanOrEqual(20); // the burst, plus what refilled
   }, 10_000);
 
-  it('a player can have 10 connections; the 11th is closed with 4429, the others stay open', async () => {
-    const alice = await createTestPlayer();
-    const gameId = await createGame(alice, 'white');
+  // One connection per user per game (#220), so only someone watching many public games can
+  // reach the limit.
+  /** `count` waiting public games, each by its own creator. */
+  async function publicGames(count: number): Promise<string[]> {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const creator = await createTestPlayer();
+      const res = await request(server)
+        .post('/games')
+        .set('Cookie', creator.cookie)
+        .send({ visibility: 'public' });
+      ids.push(res.body.gameId as string);
+    }
+    return ids;
+  }
+
+  it('a user can have 4 connections in tests (watching 4 games); the 5th is closed with 4429, the others stay open', async () => {
+    const carol = await createTestPlayer();
+    const [lastGame, ...games] = await publicGames(5);
     const tabs: TestClient[] = [];
-    for (let i = 0; i < 10; i++) tabs.push(await authenticatedClient(alice, gameId));
+    for (const gameId of games) tabs.push(await authenticatedClient(carol, gameId));
 
-    const eleventh = await connect(gameId, alice.cookie);
+    const fifth = await connect(lastGame!, carol.cookie);
 
-    expect(await eleventh.closed).toEqual({
+    expect(await fifth.closed).toEqual({
       code: CLOSE_CODES.TOO_MANY_REQUESTS,
       reason: 'Too many connections',
     });
     expect(tabs.every((tab) => tab.ws.readyState === WebSocket.OPEN)).toBe(true);
   });
 
-  it('the limit is per player: another player connects; closing a tab frees its place', async () => {
-    const alice = await createTestPlayer();
-    const gameId = await createGame(alice, 'white');
+  it('opening one of those games again is a takeover, not one more connection', async () => {
+    const carol = await createTestPlayer();
+    const games = await publicGames(4);
     const tabs: TestClient[] = [];
-    for (let i = 0; i < 10; i++) tabs.push(await authenticatedClient(alice, gameId));
+    for (const gameId of games) tabs.push(await authenticatedClient(carol, gameId));
 
-    await connectToOwnGame(); // someone else: not limited by Alice's
+    const again = await authenticatedClient(carol, games[0]!);
+
+    expect(await tabs[0]!.closed).toEqual(TAKEN_OVER);
+    expect(again.ws.readyState).toBe(WebSocket.OPEN);
+  });
+
+  it('the limit is per user: another player connects; closing a connection frees its place', async () => {
+    const carol = await createTestPlayer();
+    const [lastGame, ...games] = await publicGames(5);
+    const tabs: TestClient[] = [];
+    for (const gameId of games) tabs.push(await authenticatedClient(carol, gameId));
+
+    await connectToOwnGame(); // someone else: not limited by Carol's
 
     tabs[0]!.ws.close();
     await tabs[0]!.closed;
     await wait(50); // the server has handled the close too
-    await authenticatedClient(alice, gameId);
+    await authenticatedClient(carol, lastGame!);
   });
 });
 
@@ -1071,55 +1146,37 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     }
   });
 
-  it('a sign-out mid-game still closes at once ("Signed out"); the game goes on', async () => {
-    const { alice, bob, gameId, white, black } = await playOn(baseUrl);
+  // GitHub issue #220: nothing that happens to the session closes an open connection. It is
+  // checked again only when the page connects or reconnects.
+  it('a sign-out mid-game leaves the open connection: the player plays on', async () => {
+    const { alice, white, black } = await playOn(baseUrl);
+    for (const client of [white, black]) await readUntil(client, (m) => m.type === 'game_state');
 
     await request(server).post('/api/auth/sign-out').set('Cookie', alice.cookie).expect(200);
+    await wait(50);
 
-    expect(await white.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
-    expect(black.ws.readyState).toBe(WebSocket.OPEN);
-    const game = await request(server).get(`/games/${gameId}`).set('Cookie', bob.cookie);
-    expect(game.body.status).toBe('active');
+    expect(white.ws.readyState).toBe(WebSocket.OPEN);
+    white.send({ type: 'move', from: 'e2', to: 'e4' });
+    await readUntil(black, (m) => JSON.stringify(m).includes('"san":"e4"'));
   });
 
-  it("sign-out closes that session's connections with 4409 at once; other players stay", async () => {
-    const alice = await createTestPlayer();
-    const gameId = await createGame(alice, 'white');
-    const tabs = [await connect(gameId, alice.cookie), await connect(gameId, alice.cookie)];
-    for (const tab of tabs) {
-      expect((await tab.next()).type).toBe('authenticated');
-      expect((await tab.next()).type).toBe('game_state');
-    }
-    const { client: bob } = await connectToOwnGame();
-
-    const start = Date.now();
-    await request(server).post('/api/auth/sign-out').set('Cookie', alice.cookie).expect(200);
-
-    for (const tab of tabs) {
-      expect(await tab.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
-    }
-    expect(Date.now() - start).toBeLessThan(1_000);
-    expect(bob.ws.readyState).toBe(WebSocket.OPEN);
-  });
-
-  it('a sign-in on another device closes the old one mid-game; the new device plays on', async () => {
+  it('a sign-in on another device leaves the old one open until the new device opens the game: then it takes over (4410)', async () => {
     const { gameId, white: oldDevice, black, alice } = await playingPair();
     oldDevice.send({ type: 'move', from: 'e2', to: 'e4' });
     expect(await oldDevice.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
     expect(await black.next()).toMatchObject({ type: 'game_state', game: { turn: 'black' } });
 
     const newCookie = await signInElsewhere(alice);
+    await wait(50);
 
-    expect(await oldDevice.closed).toEqual({
-      code: CLOSE_CODES.SESSION_ENDED,
-      reason: 'Signed in on another device',
-    });
-    // One session left: the new device's.
+    // One session left, the new device's; the old device's connection is still open.
     expect(storedSessions().filter((row) => row.userId === alice.playerId)).toHaveLength(1);
-    expect(black.ws.readyState).toBe(WebSocket.OPEN);
+    expect(oldDevice.ws.readyState).toBe(WebSocket.OPEN);
 
-    // The new device opens the running game and plays on.
+    // The new device opens the running game: it takes over, and plays on.
     const newDevice = await enterGame({ ...alice, cookie: newCookie }, gameId);
+    expect(await oldDevice.closed).toEqual(TAKEN_OVER);
+    expect(black.ws.readyState).toBe(WebSocket.OPEN);
     black.send({ type: 'move', from: 'e7', to: 'e5' });
     await readUntil(
       newDevice,
@@ -1149,7 +1206,7 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     });
   });
 
-  it("the close's log line carries the client's IP behind nginx (GitHub issue #6)", async () => {
+  it("the takeover's log line carries the client's IP behind nginx (GitHub issue #6)", async () => {
     const player = await createTestPlayer();
     const gameId = await createGame(player, 'white');
     // TRUST_PROXY_HOPS=1 in tests: the address nginx appended counts, not what the client sent.
@@ -1161,57 +1218,49 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
     setLogListener((entry) => logs.push(entry.details));
 
     try {
-      await request(server).post('/api/auth/sign-out').set('Cookie', player.cookie).expect(200);
+      await enterGame(player, gameId);
       await client.closed;
     } finally {
       setLogListener(undefined);
     }
 
-    const line = logs.find((log) => log.message === 'websocket closed: signed out');
+    const line = logs.find(
+      (log) => log.message === 'websocket closed: game opened on another device',
+    );
     expect(line?.data.ip).toBe('203.0.113.9');
   });
 
-  it("better-auth's own sign-out closes them the same way", async () => {
-    const { client, player } = await connectToOwnGame();
-
-    await request(server).post('/api/auth/sign-out').set('Cookie', player.cookie).expect(200);
-
-    expect(await client.closed).toEqual({ code: CLOSE_CODES.SESSION_ENDED, reason: 'Signed out' });
-  });
-
-  it("deleting all of a user's sessions at once (sign out everywhere) closes every connection", async () => {
-    // better-auth runs the hook for each deleted session.
-    const player = await createTestPlayer();
-    const gameId = await createGame(player, 'white');
-    const tabs = [await connect(gameId, player.cookie), await connect(gameId, player.cookie)];
-    for (const tab of tabs) expect((await tab.next()).type).toBe('authenticated');
-    const context = await testAuth.$context;
-
-    await context.internalAdapter.deleteUserSessions(player.playerId);
-
-    for (const tab of tabs) {
-      expect(await tab.closed).toEqual({
-        code: CLOSE_CODES.SESSION_ENDED,
-        reason: 'Session ended',
-      });
-    }
-  });
-
-  it('an admin ban closes the player\'s connections at once, mid-game, with "Account suspended" (#133)', async () => {
-    const { white, black, alice } = await playingPair();
+  it('sign out everywhere, an admin ending the sessions, an admin ban (#133): the open connection stays', async () => {
     const admin = await createTestAdmin();
-
-    await request(server)
-      .post(`/admin/users/${alice.name}/ban`)
-      .set('Cookie', admin.cookie)
-      .send({ reason: 'cheating' })
-      .expect(200);
-
-    expect(await white.closed).toEqual({
-      code: CLOSE_CODES.SESSION_ENDED,
-      reason: 'Account suspended',
-    });
-    expect(black.ws.readyState).toBe(WebSocket.OPEN); // the opponent stays, and wins later
+    const context = await testAuth.$context;
+    const endings: [string, (player: TestPlayer) => Promise<unknown>][] = [
+      ['sign out everywhere', (p) => context.internalAdapter.deleteUserSessions(p.playerId)],
+      [
+        'admin end-sessions',
+        (p) =>
+          request(server)
+            .post(`/admin/users/${p.name}/end-sessions`)
+            .set('Cookie', admin.cookie)
+            .expect(204),
+      ],
+      [
+        'admin ban',
+        (p) =>
+          request(server)
+            .post(`/admin/users/${p.name}/ban`)
+            .set('Cookie', admin.cookie)
+            .send({ reason: 'cheating' })
+            .expect(200),
+      ],
+    ];
+    for (const [, end] of endings) {
+      const { client, player } = await connectToOwnGame();
+      await end(player);
+      await wait(50);
+      expect(client.ws.readyState).toBe(WebSocket.OPEN);
+      client.send(junk); // still handled
+      expect(await client.next()).toMatchObject({ code: 'INVALID_MESSAGE' });
+    }
   });
 
   it('a banned player reconnecting → 4401 (no session any more)', async () => {
@@ -1226,21 +1275,6 @@ describe('session expiry and sign-out (GitHub issues #2, #131)', () => {
 
     const again = await connect(gameId, alice.cookie);
     expect(await again.closed).toEqual({ code: CLOSE_CODES.AUTH_FAILED, reason: 'Not logged in' });
-  });
-
-  it('an admin ending the sessions closes them with "Session ended" (#133)', async () => {
-    const { client, player } = await connectToOwnGame();
-    const admin = await createTestAdmin();
-
-    await request(server)
-      .post(`/admin/users/${player.name}/end-sessions`)
-      .set('Cookie', admin.cookie)
-      .expect(204);
-
-    expect(await client.closed).toEqual({
-      code: CLOSE_CODES.SESSION_ENDED,
-      reason: 'Session ended',
-    });
   });
 
   it('after sign-out: that device reconnects → 4401', async () => {

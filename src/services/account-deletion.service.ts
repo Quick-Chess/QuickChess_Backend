@@ -7,6 +7,9 @@
  *                                     would be created again from .env at the next start
  *                                 409 GAME_IN_PROGRESS  any game in memory (waiting, against a
  *                                     person or the computer); details: { gameId, status }
+ *                                 409 CONNECTED_TO_GAME  any open WebSocket connection, playing
+ *                                     or watching (GitHub issue #216); details: { gameId, role }
+ *                               Checked again just before the user row is deleted (auth.ts).
  *   prepareGamesDetach(userId)  before the user row is deleted: waits for game saves still
  *                               running, then notes the ids of the account's saved games
  *   detachPreparedGames(userId) after the row is gone: deletes its games against the computer
@@ -16,8 +19,9 @@
  * as it was (PR #214 review). The games are found by id because the database clears their user
  * ids with the row (on delete set null).
  *
- * Deletion never ends a game: a player with a game is refused, so nothing in memory belongs to
- * them. A game that ended a moment before is out of memory but may still be saving, hence the
+ * Deletion never ends a game and never closes a connection: it needs WebSocket clearance (#216).
+ * A player with a game, or anyone with a game page open, is refused, so nothing in memory belongs
+ * to them. A game that ended a moment before is out of memory but may still be saving, hence the
  * wait. A game created in the 5 minutes after the deletion (the session cookie cache, auth.ts
  * SESSION) can't be played (the WebSocket reads the database) and is saved without the account
  * (game-records.service.ts, insertFinishedGameSafely).
@@ -28,15 +32,17 @@ import { logger as rootLogger } from '../lib/logger/index.js';
 import { getGamesRepository, type GamesToDetach } from '../repositories/games.repository.js';
 import { DELETED_PLAYER_NAME, waitForGameSaves } from './game-records.service.js';
 import { gameManager } from './game-manager.js';
+import { findConnectionOf } from '../websocket/connections.js';
 
 const logger = rootLogger.child({ service: 'account-deletion' });
 
 /** A refused deletion, as better-auth answers it: HTTP status name, code, message, details. */
 export interface DeletionRefusal {
   status: 'FORBIDDEN' | 'CONFLICT';
-  code: 'ADMIN_CANNOT_BE_DELETED' | 'GAME_IN_PROGRESS';
+  code: 'ADMIN_CANNOT_BE_DELETED' | 'GAME_IN_PROGRESS' | 'CONNECTED_TO_GAME';
   message: string;
-  details?: { gameId: string; status: GameStatus };
+  details?:
+    { gameId: string; status: GameStatus } | { gameId: string; role: 'player' | 'spectator' };
 }
 
 /** Why this account can't be deleted now, or null if it can. */
@@ -58,6 +64,16 @@ export function findDeletionRefusal(user: {
       code: 'GAME_IN_PROGRESS',
       message: 'You have a game: finish or cancel it before deleting your account',
       details: { gameId: game.gameId, status: game.status },
+    };
+  }
+  // WebSocket clearance (#216): watching a game (or any page with a game open) refuses it too.
+  const connection = findConnectionOf(user.id);
+  if (connection) {
+    return {
+      status: 'CONFLICT',
+      code: 'CONNECTED_TO_GAME',
+      message: 'You have a game open: leave the game page before deleting your account',
+      details: connection,
     };
   }
   return null;
