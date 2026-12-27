@@ -208,28 +208,28 @@ export class GameManager {
   /** The only map of live games (GitHub issue #217): waiting and active games, by id. */
   private readonly games = new Map<string, Game>();
 
-  /**
-   * One timer per game, set for whichever deadline comes first:
-   *   waiting game:
-   *   - the creator's away deadline (not back within 1 min → the game is removed)
-   *   active game:
-   *   - the first-move deadline, before White's opening move (missed → White loses; a bot game
-   *     is aborted)
-   *   - a disconnected player's deadline (not back within 1 min, 5 in a bot game → they lose)
-   *   - the moment the running clock reaches zero (game lost on time)
-   * Finished games have none (they leave memory at once).
-   */
-  private readonly gameTimers = new Map<string, NodeJS.Timeout>();
+  // Everything else about a game lives on the game itself (game.timer, game.lastTakebackAt),
+  // so it leaves memory with the game.
+  //
+  // A game's timer (game.timer) is set for whichever deadline comes first:
+  //   waiting game:
+  //   - the creator's away deadline (not back within 1 min → the game is removed)
+  //   active game:
+  //   - the first-move deadline, before White's opening move (missed → White loses; a bot game
+  //     is aborted)
+  //   - a disconnected player's deadline (not back within 1 min, 5 in a bot game → they lose)
+  //   - the moment the running clock reaches zero (game lost on time)
+  // Finished games have none (they leave memory at once).
 
-  /** Finished games already out of memory whose "removed" event is still to come (next tick). */
+  /**
+   * Finished games already out of memory whose "removed" event is still to come (next tick).
+   * Goes in part 3 (GitHub issue #221): the event is then sent right after the save.
+   */
   private readonly removalTimers = new Set<NodeJS.Timeout>();
 
-  /** When each game's last takeback was (gone with the game). */
-  private readonly lastTakebackAt = new WeakMap<Game, number>();
-
   // Since the server started, for the admin's live numbers.
-  private gamesStarted = 0;
-  private gamesFinished = 0;
+  private startedSinceServerStart = 0;
+  private finishedSinceServerStart = 0;
 
   // ── Creating, finding, joining ─────────────────────────────────────────────
 
@@ -565,11 +565,11 @@ export class GameManager {
         code: 'TAKEBACK_NOT_AVAILABLE',
       });
     }
-    const last = this.lastTakebackAt.get(game);
-    if (last !== undefined && now - last < TAKEBACK_INTERVAL_MS) {
+    const last = game.lastTakebackAt;
+    if (last !== null && now - last < TAKEBACK_INTERVAL_MS) {
       throw new TooManyRequestsError('One takeback per second', { code: 'TAKEBACK_TOO_SOON' });
     }
-    this.lastTakebackAt.set(game, now);
+    game.lastTakebackAt = now;
 
     const { fen, turn } = game.position.undo(plies);
     game.moves.splice(-plies, plies);
@@ -748,19 +748,19 @@ export class GameManager {
       publicGames,
       /** MAX_LIVE_GAMES: creating a game is refused once waiting + active reach it. */
       maxLiveGames: env.MAX_LIVE_GAMES,
-      startedSinceServerStart: this.gamesStarted,
-      finishedSinceServerStart: this.gamesFinished,
+      startedSinceServerStart: this.startedSinceServerStart,
+      finishedSinceServerStart: this.finishedSinceServerStart,
     };
   }
 
   /** Forget every game. For tests only. */
   clear(): void {
-    for (const gameId of this.gameTimers.keys()) this.cancelGameTimer(gameId);
+    for (const game of this.games.values()) this.cancelGameTimer(game);
     for (const timer of this.removalTimers) clearTimeout(timer);
     this.removalTimers.clear();
     this.games.clear();
-    this.gamesStarted = 0;
-    this.gamesFinished = 0;
+    this.startedSinceServerStart = 0;
+    this.finishedSinceServerStart = 0;
   }
 
   // ── Inside: one game per player (GitHub issue #175; the rules: game-eligibility.ts) ──
@@ -852,6 +852,8 @@ export class GameManager {
       createdAt: new Date(),
       startedAt: null,
       endedAt: null,
+      timer: null,
+      lastTakebackAt: null,
     };
 
     this.games.set(game.gameId, game);
@@ -884,7 +886,7 @@ export class GameManager {
     // From now on the in-game away rule applies (the WebSocket layer sets it from who is there).
     game.creatorAwayDeadline = null;
     this.scheduleGameTimer(game);
-    this.gamesStarted++;
+    this.startedSinceServerStart++;
   }
 
   /**
@@ -892,7 +894,7 @@ export class GameManager {
    * creator's connections still open to it are closed (game-removed event).
    */
   private removeWaitingGame(game: Game): void {
-    this.cancelGameTimer(game.gameId);
+    this.cancelGameTimer(game);
     this.games.delete(game.gameId);
     emitGameRemoved(game.gameId);
   }
@@ -965,14 +967,15 @@ export class GameManager {
     this.removalTimers.add(timer);
   }
 
-  private cancelGameTimer(gameId: string): void {
-    clearTimeout(this.gameTimers.get(gameId));
-    this.gameTimers.delete(gameId);
+  private cancelGameTimer(game: Game): void {
+    if (game.timer === null) return;
+    clearTimeout(game.timer);
+    game.timer = null;
   }
 
   /** (Re)start the game's timer for its next deadline, if it has one. */
   private scheduleGameTimer(game: Game): void {
-    this.cancelGameTimer(game.gameId);
+    this.cancelGameTimer(game);
 
     const now = Date.now();
     const delays: number[] = [];
@@ -990,7 +993,7 @@ export class GameManager {
 
     const timer = setTimeout(
       () => {
-        this.gameTimers.delete(game.gameId);
+        game.timer = null;
         const firedAt = Date.now();
         if (this.removeIfCreatorAway(game, firedAt)) return;
         if (this.endGameIfTimeIsUp(game, firedAt)) {
@@ -1002,7 +1005,7 @@ export class GameManager {
       Math.max(0, delay),
     );
     timer.unref(); // a pending deadline must not keep the process alive at shutdown
-    this.gameTimers.set(game.gameId, timer);
+    game.timer = timer;
   }
 
   /**
@@ -1054,7 +1057,7 @@ export class GameManager {
 
   private finishGame(game: Game, result: GameResult, now: number): void {
     game.status = 'finished';
-    this.gamesFinished++;
+    this.finishedSinceServerStart++;
     logger.info('game ended', { gameId: game.gameId });
     game.result = result;
     game.clock = stopClock(game.clock, now);
@@ -1062,7 +1065,7 @@ export class GameManager {
     game.disconnectDeadline = { white: null, black: null };
     game.drawOffer = null;
     game.endedAt = new Date(now);
-    this.cancelGameTimer(game.gameId);
+    this.cancelGameTimer(game);
     // Into the database, by the save rules (in the background), and out of memory.
     saveFinishedGame(game);
     this.removeFinishedGame(game);

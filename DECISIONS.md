@@ -3103,6 +3103,8 @@ the Postgres note missing the games as black): a test failed every time.
 | `readGameAccess` / `verifyConnectAllowed`          | `getAccess` / `getSocketRole`                | What they return                                                       |
 | `clearGames`                                       | `gameManager.clear`                          | —                                                                      |
 
+**One map:** the manager's only map is `games` (the maintainer's request, 28 Dec 2026). What belonged to one game moved onto the game: the deadline timer (`gameTimers` map → `game.timer`) and the last takeback time (`lastTakebackAt` WeakMap → `game.lastTakebackAt`), so both leave memory with the game. Like `position`, they are never sent to browsers or saved (the views and the saved row list their fields one by one). The admin counters stay, renamed `startedSinceServerStart` / `finishedSinceServerStart` (the names they already had in the admin numbers). `removalTimers` (the next-tick `game-removed` event) goes in part 3, when the event is sent right after the save.
+
 **Why a class:** the maintainer chose it (27 Dec 2026). One object holds all live-game state, so there is exactly one place to look, and tests can spy on a method (`jest.spyOn(gameManager, 'resign')`) instead of replacing the whole module.
 
 **Next (#217):** part 2 moves spectators into the `Game` and removes the socket rooms and the spectator-count map; part 3 saves a finished game before it leaves memory; part 4 joins and watches over the WebSocket.

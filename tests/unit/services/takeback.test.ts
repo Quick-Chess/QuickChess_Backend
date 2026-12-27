@@ -228,8 +228,11 @@ describe('when there is nothing to take back, and the errors', () => {
       await jest.advanceTimersByTimeAsync(1_000);
     }
     expect(game.moves).toHaveLength(4);
+    expect(game.lastTakebackAt).toBeNull();
 
     gameManager.takeback(game.gameId, player.playerId);
+    // Kept on the game itself (#217: the game manager's only map is the games map).
+    expect(game.lastTakebackAt).toBe(Date.now());
     expect(() => gameManager.takeback(game.gameId, player.playerId)).toThrow(
       expect.objectContaining({ statusCode: 429, code: 'TAKEBACK_TOO_SOON' }),
     );

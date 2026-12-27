@@ -1145,4 +1145,24 @@ describe('GameManager (GitHub issue #217)', () => {
       gameManager.makeMove(again.gameId, again.alice.playerId, { from: 'e2', to: 'e4' }).moves,
     ).toHaveLength(1);
   });
+
+  it('a game holds its own timer (no separate map), cleared when the game ends', () => {
+    const { gameId, alice } = activeGame();
+    const game = gameManager.findGame(gameId)!;
+    expect(game.timer).not.toBeNull(); // the first-move deadline
+    expect(game.lastTakebackAt).toBeNull();
+
+    gameManager.resign(gameId, alice.playerId);
+    expect(game.timer).toBeNull();
+  });
+
+  it('clear() stops the timer of every game in memory', () => {
+    const waiting = gameManager.createGame(newPlayer(), 'white');
+    const { gameId } = activeGame();
+    const games = [gameManager.findGame(waiting.gameId)!, gameManager.findGame(gameId)!];
+    expect(games.map((game) => game.timer)).not.toContain(null);
+
+    gameManager.clear();
+    expect(games.map((game) => game.timer)).toEqual([null, null]);
+  });
 });
