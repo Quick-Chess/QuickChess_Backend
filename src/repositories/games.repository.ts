@@ -52,6 +52,25 @@ export interface GamesRepository {
    * Aborted games (no result) and assisted ones (takebacks or hints, #94/#142) don't count.
    */
   getStatsOf(userId: string, opponent: StatsOpponent): Promise<PlayerStats>;
+  /**
+   * A saved game with its moves, for anyone (#202): undefined if there is none. The caller decides
+   * who may see it (public, or one of its players).
+   */
+  findSavedGame(gameId: string): Promise<{ game: GameRow; moves: MoveRow[] } | undefined>;
+  /**
+   * The account's PUBLIC saved games (#202), newest first (by ended_at, then id), at most
+   * `limit`, after the keyset `after` (the last game of the page before) if given.
+   */
+  listPublicGamesOf(
+    userId: string,
+    options: { limit: number; after?: GameKey },
+  ): Promise<GameRow[]>;
+}
+
+/** Where a page of games ends: its last game's end time and id (keyset paging, #202). */
+export interface GameKey {
+  endedAt: Date;
+  id: string;
 }
 
 // ── Postgres ─────────────────────────────────────────────────────────────────
@@ -159,7 +178,49 @@ export const postgresGamesRepository: GamesRepository = {
     const { played, wins, draws } = counts ?? { played: 0, wins: 0, draws: 0 };
     return { played, wins, losses: played - wins - draws, draws };
   },
+
+  async findSavedGame(gameId) {
+    const [[game], gameMoves] = await Promise.all([
+      getDb().select().from(games).where(eq(games.id, gameId)),
+      getDb().select().from(moves).where(eq(moves.gameId, gameId)).orderBy(asc(moves.ply)),
+    ]);
+    if (!game) return undefined;
+    return { game, moves: gameMoves };
+  },
+
+  // One query per seat, run together, each an index range scan on its partial index
+  // (games_white_public_ended_idx / games_black_public_ended_idx, DECISIONS Step 103); the two
+  // are merged here. An account never sits on both sides of one game, so nothing repeats.
+  async listPublicGamesOf(userId, { limit, after }) {
+    const pageOf = (seat: typeof games.whiteUserId | typeof games.blackUserId) =>
+      getDb()
+        .select()
+        .from(games)
+        .where(
+          and(
+            eq(seat, userId),
+            eq(games.visibility, 'public'),
+            after
+              ? sql`(${games.endedAt}, ${games.id}) < (${after.endedAt.toISOString()}::timestamptz, ${after.id})`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(games.endedAt), desc(games.id))
+        .limit(limit);
+    const [asWhite, asBlack] = await Promise.all([
+      pageOf(games.whiteUserId),
+      pageOf(games.blackUserId),
+    ]);
+    return [...asWhite, ...asBlack].sort(newestFirst).slice(0, limit);
+  },
 };
+
+/** Newest first by end time, then by id: the order of the profile list and its keyset. */
+export function newestFirst(a: GameKey, b: GameKey): number {
+  const byTime = b.endedAt.getTime() - a.endedAt.getTime();
+  if (byTime !== 0) return byTime;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+}
 
 // ── The active implementation ────────────────────────────────────────────────
 

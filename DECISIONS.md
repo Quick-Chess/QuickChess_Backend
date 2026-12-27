@@ -2902,3 +2902,33 @@ app couldn't take the player to "their" game (frontend #163).
   game, the count drops; the seat in the watched game keeps the connection; free after a
   cancel). Removing each check, or closing the watched game's connection too, fails them.
 - **Frontend:** the popup for `GAME_IN_PROGRESS` and `4431` is Quick-Chess/QuickChess_Frontend#163.
+
+## Step 103 — Public games, part 2: saved visibility, public replays and player profiles (GitHub issue #202, epic #203)
+
+- **`games.visibility`** (migration `0013_public_games`): `text NOT NULL DEFAULT 'private'` with a
+  check (`'public'` or `'private'`); games saved before are private. `saveFinishedGame` writes the
+  live game's visibility; no route changes it.
+- **Indexes, from `EXPLAIN`:** two partial indexes, `(white_user_id, ended_at DESC, id DESC)` and
+  the same for `black_user_id`, `WHERE visibility = 'public'`. The profile list runs one query per
+  seat (each a range on its index, keyset in the index condition) and merges them, instead of one
+  `OR` query that can't walk an index in order. A player never sits on both sides of one game, so
+  nothing repeats. `tests/db/public-games.test.ts` seeds 2,000 games and checks the plan uses
+  the index; with few rows per player Postgres may add a small sort after a bitmap scan.
+- **Keyset paging:** `nextCursor` is base64url of "<endedAt ISO>|<id>", opaque to the app; one row
+  more than asked tells whether there is a next page.
+- **`GET /public-games/:id` for a player of the game,** public or private: `200` with
+  `youPlayed: true`, so a link to your own private game leads to your Past games instead of a 404. Anyone else: a private game is `404 GAME_NOT_FOUND`, like no game. No analysis here.
+  The issue asked for "the position after each move": the app already works positions out from
+  the moves for Past games, so the replay sends the same moves and no positions.
+- **Profile stats:** `{ human, bot }`, each `{ played, wins, losses, draws }`, the two records of
+  `GET /me/stats` (#62 keeps them apart, never mixed), instead of the issue's single
+  `{ games, wins, losses, draws }`. Private games count, as numbers only.
+- **Who has a profile:** an account that exists and isn't banned now (a ban past its end date
+  no longer hides it). Read through better-auth's adapter (lowercase username). In a replay or a
+  list, `profile` is the username to link to, from the stored user id, never the display name;
+  `null` for the computer, a banned account or a missing one. Account deletion (#17) isn't built:
+  a deleted account will read as missing.
+- **One limit for all three routes:** 60 requests a minute per player (`limitRequests`, #189).
+- **Logs:** `public game opened` at `info` (the logger has no `debug` level), with `youPlayed`.
+- **Rollout:** apply the migration to production before the deploy, and by hand to the shared
+  test database before this PR's End-to-end check can pass.

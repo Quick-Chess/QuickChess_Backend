@@ -1,0 +1,4 @@
+ALTER TABLE "games" ADD COLUMN "visibility" text DEFAULT 'private' NOT NULL;--> statement-breakpoint
+CREATE INDEX "games_white_public_ended_idx" ON "games" USING btree ("white_user_id","ended_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "games"."visibility" = 'public';--> statement-breakpoint
+CREATE INDEX "games_black_public_ended_idx" ON "games" USING btree ("black_user_id","ended_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "games"."visibility" = 'public';--> statement-breakpoint
+ALTER TABLE "games" ADD CONSTRAINT "games_visibility_check" CHECK ("games"."visibility" in ('public', 'private'));

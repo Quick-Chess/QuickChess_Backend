@@ -67,6 +67,11 @@ export const games = pgTable(
     // Any takeback or hint: not counted in the player's record (#94, #142).
     assisted: boolean().notNull().default(false),
 
+    // Public or private (GitHub issues #201, #202): chosen at creation, never changed. A public
+    // game can be replayed by anyone signed in and is listed on both players' profiles; a private
+    // one is seen by its two players only. Games saved before #202 are private.
+    visibility: text().notNull().default('private'),
+
     createdAt: timestamp({ withTimezone: true }).notNull(), // the link was created
     startedAt: timestamp({ withTimezone: true }).notNull(), // both players were in
     endedAt: timestamp({ withTimezone: true }).notNull(),
@@ -77,6 +82,15 @@ export const games = pgTable(
     index('games_black_user_id_idx').on(table.blackUserId),
     // Insights (#106): games per hour/day and the totals over the last 30 days.
     index('games_started_at_idx').on(table.startedAt),
+    // A profile's public games, newest first (#202): keyset pages by (ended_at, id), one index
+    // per seat. Partial: private games, most of the table, are left out.
+    index('games_white_public_ended_idx')
+      .on(table.whiteUserId, table.endedAt.desc(), table.id.desc())
+      .where(sql`${table.visibility} = 'public'`),
+    index('games_black_public_ended_idx')
+      .on(table.blackUserId, table.endedAt.desc(), table.id.desc())
+      .where(sql`${table.visibility} = 'public'`),
+    check('games_visibility_check', sql`${table.visibility} in ('public', 'private')`),
     // A human game has no bot details at all.
     check(
       'games_bot_columns_check',
