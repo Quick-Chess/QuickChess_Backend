@@ -18,6 +18,7 @@ import type {
   BotView,
   Color,
   Game,
+  GameVisibility,
   Outcome,
   PastGame,
   PastGameSummary,
@@ -204,6 +205,7 @@ export async function getPastGame(player: Player, gameId: string): Promise<PastG
     assisted: row.assisted,
     hintsUsed: row.hintsUsed,
     hintPlies: row.hintPlies,
+    visibility: getVisibilityOf(row),
     createdAt: row.createdAt,
     startedAt: row.startedAt,
     endedAt: row.endedAt,
@@ -223,6 +225,10 @@ export async function getPlayerStats(
 
 const getColorIn = (row: GameRow, userId: string): Color =>
   row.whiteUserId === userId ? 'white' : 'black';
+
+/** A saved game's visibility (the column is text, checked by the database: #202). */
+export const getVisibilityOf = (row: Pick<GameRow, 'visibility'>): GameVisibility =>
+  row.visibility === 'public' ? 'public' : 'private';
 
 /** A saved bot game's bot, as browsers see it; null for a game between two people. */
 export function getBotViewOf(row: GameRow): BotView | null {
@@ -259,6 +265,7 @@ function buildPastGameSummary(row: GameRow, userId: string): PastGameSummary {
     takebacks: row.takebackCount,
     assisted: row.assisted,
     hintsUsed: row.hintsUsed,
+    visibility: getVisibilityOf(row),
     endedAt: row.endedAt,
   };
 }

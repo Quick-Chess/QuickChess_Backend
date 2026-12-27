@@ -69,6 +69,8 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   result), `bot`, `takebacks`, `assisted` (takebacks or hints were used: show a badge) and
   `hintsUsed` (#142). `/me/past-games/:id` also has `hintPlies`: the plies (moves played before
   it) at which each hint was shown, for the replay.
+- **Both carry `visibility`** (`public` or `private`, #210): as the game was created (#201), saved
+  since #202; older games are `private`. For the app's badge; nothing changes it.
 - **A finished game leaves memory the moment it ends** (GitHub issue #177): the players get its
   last `game_state` (the result), then their connections close with `4000`. From then on the
   game id gives `404 GAME_NOT_FOUND` on `/games/:id` and on join; the game is read only from

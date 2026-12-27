@@ -92,6 +92,33 @@ describe('saving: the live game’s visibility goes with it', () => {
   });
 });
 
+describe('your Past games show each game’s visibility (#210)', () => {
+  it('the list and the replay: public, private, and an older game (no visibility saved) private', async () => {
+    const [alice, bob] = [await newAccount('alice'), await newAccount('bob')];
+    const pub = await played(alice.player, bob.player, 'public');
+    const priv = await played(alice.player, bob.player, 'private');
+    const old = await save(gameRow(alice.seat, bob.seat, { endedAt: new Date(0) }));
+
+    const list = await get('/me/past-games', alice.cookie).expect(200);
+    const byId = Object.fromEntries(
+      (list.body.games as { gameId: string; visibility: string }[]).map((g) => [
+        g.gameId,
+        g.visibility,
+      ]),
+    );
+    expect(byId).toEqual({ [pub]: 'public', [priv]: 'private', [old]: 'private' });
+
+    for (const [id, visibility] of [
+      [pub, 'public'],
+      [priv, 'private'],
+      [old, 'private'],
+    ]) {
+      const game = await get(`/me/past-games/${id}`, bob.cookie).expect(200);
+      expect(game.body.visibility).toBe(visibility);
+    }
+  });
+});
+
 describe('GET /public-games/:id', () => {
   it('a public game → 200 for anyone signed in: players with profile links, moves, no ids', async () => {
     const [alice, bob, carol] = [

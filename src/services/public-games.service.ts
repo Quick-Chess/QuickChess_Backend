@@ -28,7 +28,7 @@ import type {
 import { NotFoundError } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
 import { getGamesRepository, type GameKey } from '../repositories/games.repository.js';
-import { getBotViewOf, getOutcomeFor } from './game-records.service.js';
+import { getBotViewOf, getOutcomeFor, getVisibilityOf } from './game-records.service.js';
 
 const publicLogger = logger.child({ service: 'public-games' });
 
@@ -90,7 +90,7 @@ export async function getPublicGame(viewerId: string, gameId: string): Promise<P
   publicLogger.info('public game opened', { gameId, youPlayed });
   return {
     gameId: row.id,
-    visibility: row.visibility === 'public' ? 'public' : 'private',
+    visibility: getVisibilityOf(row),
     white: { name: row.whiteName, profile: whiteProfile },
     black: { name: row.blackName, profile: blackProfile },
     result: { winner: row.winner, reason: row.endReason },
