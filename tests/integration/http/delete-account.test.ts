@@ -24,13 +24,7 @@ import {
   setGamesRepository,
 } from '../../../src/repositories/games.repository.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import {
-  clearGames,
-  createBotGame,
-  createGame,
-  joinGame,
-  resign,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { onSessionEnded, type EndedSession } from '../../../src/services/session-events.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
 import { finishedGame } from '../../support/db-rows.js';
@@ -55,7 +49,7 @@ const app = createApp();
 
 beforeEach(() => {
   clearUsers();
-  clearGames();
+  gameManager.clear();
   clearSavedGames();
 });
 
@@ -64,7 +58,7 @@ afterEach(() => {
   jest.restoreAllMocks();
   setGamesRepository(memoryGamesRepository);
   setLogListener(undefined);
-  clearGames();
+  gameManager.clear();
 });
 
 const deleteAccount = (player: TestPlayer) =>
@@ -83,7 +77,12 @@ function startBotGame(player: TestPlayer) {
     { level: 1 },
     { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
   );
-  return createBotGame({ playerId: player.playerId, name: player.name }, 'white', strength, null);
+  return gameManager.createBotGame(
+    { playerId: player.playerId, name: player.name },
+    'white',
+    strength,
+    null,
+  );
 }
 
 describe('POST /api/auth/delete-user: deleted', () => {
@@ -169,9 +168,9 @@ describe('POST /api/auth/delete-user: deleted', () => {
         await memoryGamesRepository.insertFinishedGame(game, moves);
       },
     });
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
-    resign(game.gameId, bob.playerId);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
+    gameManager.resign(game.gameId, bob.playerId);
 
     const deleting = deleteAccount(alice).then((res) => res);
     setTimeout(openGate, 50);
@@ -346,7 +345,7 @@ describe('POST /api/auth/delete-user: refused (nothing deleted, still signed in)
 
   it('a waiting game → 409 GAME_IN_PROGRESS with the game; the game is not cancelled', async () => {
     const alice = await createTestPlayer('alice');
-    const game = createGame(alice, 'white');
+    const game = gameManager.createGame(alice, 'white');
 
     await expectRefused(alice, 409, {
       code: 'GAME_IN_PROGRESS',
@@ -359,8 +358,8 @@ describe('POST /api/auth/delete-user: refused (nothing deleted, still signed in)
   it('a game being played against a person → 409 GAME_IN_PROGRESS, for either player', async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
 
     for (const player of [alice, bob]) {
       await expectRefused(player, 409, {
@@ -383,11 +382,11 @@ describe('POST /api/auth/delete-user: refused (nothing deleted, still signed in)
   it('once the game is over, the account can be deleted', async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
     await deleteAccount(alice).expect(409);
 
-    resign(game.gameId, alice.playerId);
+    gameManager.resign(game.gameId, alice.playerId);
     await waitForGameSaves();
 
     await deleteAccount(alice).expect(200);

@@ -3086,3 +3086,25 @@ their moves), then the next attempt deletes as usual. Broken on purpose once eac
 changed in `beforeDelete`, a failed detach thrown, no `account_deleted` in the session hook,
 every ended session taken as `account_deleted`, the Postgres detach skipping the computer games,
 the Postgres note missing the games as black): a test failed every time.
+
+## Step 106 — One GameManager for live games, and clearer names (GitHub issue #217, part 1 of 4)
+
+**What:** `services/games.service.ts` (module-level maps and functions) became `services/game-manager.ts`: a `GameManager` class whose one instance, `gameManager`, owns the only map of live games, the deadline timers and the counters. Every action is a method (`createGame`, `joinAsPlayer`, `makeMove`, `resign`, `offerDraw`, …). Functions that only read a game (`getGameView`, `getGameViewForPlayer`, `getGameViewForSpectator`, `getGamePreview`, `getColorOf`) stay plain functions beside it. No behaviour changes.
+
+**Renamed** (the maintainer's request, 27 Dec 2026):
+
+| Before                                             | After                                        | Why                                                                    |
+| -------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------- |
+| `gamesRoutes`, `meRoutes`, … (9), `router`         | `gamesRouter`, `meRouter`, …, `apiRouter`    | They are Express routers, not routes                                   |
+| Controller exports `createGame`, `getGame`, … (27) | `createGameHandler`, `getLiveGameHandler`, … | Never the same name as the service method they call                    |
+| `joinGame`                                         | `joinAsPlayer`                               | Spectators join too (#217, part 4)                                     |
+| `getCurrentGameOf`                                 | `getCurrentGameSummary`                      | It returns a summary; the private `findCurrentGameOf` returns the game |
+| `syncPresence`                                     | `updatePresence`                             | It changes deadlines, not a copy                                       |
+| `readGameAccess` / `verifyConnectAllowed`          | `getAccess` / `getSocketRole`                | What they return                                                       |
+| `clearGames`                                       | `gameManager.clear`                          | —                                                                      |
+
+**One map:** the manager's only map is `games` (the maintainer's request, 28 Dec 2026). What belonged to one game moved onto the game: the deadline timer (`gameTimers` map → `game.timer`) and the last takeback time (`lastTakebackAt` WeakMap → `game.lastTakebackAt`), so both leave memory with the game. Like `position`, they are never sent to browsers or saved (the views and the saved row list their fields one by one). The admin counters stay, renamed `totalGamesStarted` / `totalGamesFinished` (since the server started; the admin numbers still call them `startedSinceServerStart` / `finishedSinceServerStart`). `removalTimers` (the next-tick `game-removed` event) goes in part 3, when the event is sent right after the save.
+
+**Why a class:** the maintainer chose it (27 Dec 2026). One object holds all live-game state, so there is exactly one place to look, and tests can spy on a method (`jest.spyOn(gameManager, 'resign')`) instead of replacing the whole module.
+
+**Next (#217):** part 2 moves spectators into the `Game` and removes the socket rooms and the spectator-count map; part 3 saves a finished game before it leaves memory; part 4 joins and watches over the WebSocket.

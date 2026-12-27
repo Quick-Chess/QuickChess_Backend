@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import supertest from 'supertest';
 import { createApp } from '../../../src/app.js';
-import { clearGames } from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer } from '../../support/players.js';
 import { TEST_ORIGIN } from '../../support/request.js';
@@ -16,7 +16,7 @@ const app = createApp();
 
 beforeEach(() => {
   clearUsers();
-  clearGames();
+  gameManager.clear();
 });
 
 const alice = {

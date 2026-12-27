@@ -1,8 +1,8 @@
 import { Router } from 'express';
 import {
-  getPlayerProfile,
-  getPublicGame,
-  listPlayerPublicGames,
+  getPlayerProfileHandler,
+  getPublicGameHandler,
+  listPlayerPublicGamesHandler,
 } from '../controllers/players.controller.js';
 import { limitRequests } from '../middlewares/limit-requests.js';
 import { requirePlayer } from '../middlewares/require-player.js';
@@ -14,11 +14,11 @@ import { requirePlayer } from '../middlewares/require-player.js';
  */
 const limit = limitRequests({ limit: 60, windowMs: 60_000, key: 'player' });
 
-export const playersRoutes: Router = Router();
-playersRoutes.use(requirePlayer, limit);
-playersRoutes.get('/:username', getPlayerProfile); // joined date and the record
-playersRoutes.get('/:username/public-games', listPlayerPublicGames); // newest first, by cursor
+export const playersRouter: Router = Router();
+playersRouter.use(requirePlayer, limit);
+playersRouter.get('/:username', getPlayerProfileHandler); // joined date and the record
+playersRouter.get('/:username/public-games', listPlayerPublicGamesHandler); // newest first, by cursor
 
-export const publicGamesRoutes: Router = Router();
-publicGamesRoutes.use(requirePlayer, limit);
-publicGamesRoutes.get('/:id', getPublicGame); // a public game's replay, without analysis
+export const publicGamesRouter: Router = Router();
+publicGamesRouter.use(requirePlayer, limit);
+publicGamesRouter.get('/:id', getPublicGameHandler); // a public game's replay, without analysis

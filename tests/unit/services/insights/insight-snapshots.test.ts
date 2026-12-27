@@ -15,13 +15,13 @@ import {
   recordPlayerSeen,
   recordRequest,
 } from '../../../../src/services/insights/live-metrics.js';
-import { clearGames, createGame } from '../../../../src/services/games.service.js';
+import { gameManager } from '../../../../src/services/game-manager.js';
 import { clearUsers } from '../../../support/memory-repositories.js';
 import { createTestPlayer } from '../../../support/players.js';
 
 beforeEach(async () => {
   clearLiveMetrics();
-  clearGames();
+  gameManager.clear();
   clearUsers();
   await getInsightSnapshotsRepository().deleteSnapshotsBefore(new Date(8.64e15));
 });
@@ -29,7 +29,7 @@ beforeEach(async () => {
 describe('takeSnapshot', () => {
   it('saves the live numbers on the 5-minute mark, counts only', async () => {
     const alice = await createTestPlayer();
-    createGame(alice, 'white');
+    gameManager.createGame(alice, 'white');
     const now = Date.now();
     recordPlayerSeen(alice.playerId, { client: 'website' }, now);
     recordRequest({ status: 200, durationMs: 12, client: 'website' }, now);

@@ -17,7 +17,7 @@ import { getAuth } from '../../../src/auth/auth.js';
 import { createTestPlayer } from '../../support/players.js';
 import { authStore, clearUsers, storedSessions, testAuth } from '../../support/test-auth.js';
 import { DAY_MS, MINUTE_MS, moveClockBy } from '../../support/clock.js';
-import { clearGames } from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 
 jest.setTimeout(20_000);
 
@@ -25,7 +25,7 @@ const app = createApp();
 
 beforeEach(() => {
   clearUsers();
-  clearGames();
+  gameManager.clear();
 });
 
 afterEach(() => {

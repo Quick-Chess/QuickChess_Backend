@@ -4,7 +4,7 @@
  * It listens to game updates. When an active bot game turns to the bot, it asks the engine for a
  * move (the strength's limits within the bot's clock budget, engine/strength.ts), waits so the
  * reply never shows sooner than MIN_REPLY_MS after the player's move, and plays it through
- * makeMove with BOT_PLAYER_ID: the same checks as any player's move. No other code path applies
+ * gameManager.makeMove with BOT_PLAYER_ID: the same checks as any player's move. No other code path applies
  * an engine move.
  *
  * An answer is played only if the game is still the same game, still active, and its move token
@@ -23,10 +23,10 @@
  * Engine failures (#61): a crash, a deadline overrun, a busy queue, an unavailable engine or an
  * illegal answer is retried once (the pool replaces a crashed or stuck process; the bot's clock
  * keeps running). A second failure on the same move ends the game 'aborted'
- * (games.service.ts, abortBotGame): no winner, not counted. Each failure is logged and reported
+ * (gameManager.abortBotGame): no winner, not counted. Each failure is logged and reported
  * to the listeners of onBotEngineFailure.
  *
- * No draw offers in bot games (GitHub issue #185): games.service.ts refuses them, so the bot
+ * No draw offers in bot games (GitHub issue #185): the game manager refuses them, so the bot
  * never answers one. It never offers a draw and never resigns; automatic draws still apply.
  *
  * Characters (#141): a character with a style and a tolerance (levels 1–6) asks for
@@ -55,7 +55,7 @@ import { AppError } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { recordBotMove, SLOW_QUEUE_WAIT_MS } from './bot-monitoring.js';
 import { onGameRemoved, onGameUpdated } from './game-events.js';
-import { abortBotGame, findGame, makeMove } from './games.service.js';
+import { gameManager } from './game-manager.js';
 
 const logger = rootLogger.child({ service: 'bot-player' });
 
@@ -157,7 +157,9 @@ function cancelSearch(gameId: string): void {
 
 /** The game is still the one the search was for, active, at the same position, bot to move. */
 function isStillCurrent(game: Game, token: string): boolean {
-  return findGame(game.gameId) === game && isBotTurn(game) && botMoveToken(game) === token;
+  return (
+    gameManager.findGame(game.gameId) === game && isBotTurn(game) && botMoveToken(game) === token
+  );
 }
 
 /** A wait that jest's fake timers control, and that an abort ends early. */
@@ -290,10 +292,10 @@ function styledCharacterOf(characterId: string | null): BotCharacter | undefined
     : undefined;
 }
 
-/** Play the engine's move through makeMove; an illegal one is an engine failure. */
+/** Play the engine's move through gameManager.makeMove; an illegal one is an engine failure. */
 function playOrReport(game: Game, uciMove: string): void {
   try {
-    makeMove(game.gameId, BOT_PLAYER_ID, toMoveRequest(uciMove));
+    gameManager.makeMove(game.gameId, BOT_PLAYER_ID, toMoveRequest(uciMove));
     failedAt.delete(game.gameId);
   } catch (error) {
     if (error instanceof AppError && error.code === 'ILLEGAL_MOVE') {
@@ -319,7 +321,7 @@ function handleFailure(game: Game, failure: BotEngineFailure): void {
   if (failedAt.get(game.gameId) === token) {
     failedAt.delete(game.gameId);
     logger.error('bot engine failed again: game aborted', { ...failure, token });
-    abortBotGame(game.gameId, 'engine_failure');
+    gameManager.abortBotGame(game.gameId, 'engine_failure');
     return;
   }
   failedAt.set(game.gameId, token);

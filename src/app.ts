@@ -17,7 +17,7 @@ import { errorHandler } from './middlewares/error-handler.js';
 import { notFound } from './middlewares/not-found.js';
 import { requestContext } from './middlewares/request-context.js';
 import { requestLogger } from './middlewares/request-logger.js';
-import { router as defaultRouter } from './routes/index.js';
+import { apiRouter as defaultRouter } from './routes/index.js';
 
 /** The largest request body accepted. */
 const BODY_LIMIT = '100kb';

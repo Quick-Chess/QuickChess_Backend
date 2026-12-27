@@ -15,7 +15,7 @@ import { getEngine } from '../engine/index.js';
 import type { AbortCause, Game } from '../game/types.js';
 import { areBotGamesOn } from './bots.service.js';
 import { onGameRemoved, onGameUpdated } from './game-events.js';
-import { countActiveBotGames } from './games.service.js';
+import { gameManager } from './game-manager.js';
 import { percentile } from './insights/live-metrics.js';
 
 export const MOVES_WINDOW_MS = 5 * 60_000;
@@ -138,7 +138,7 @@ export function readBotLiveStats(searching: number, now = Date.now()): BotLiveSt
       restartsLast24h: status.restartsLast24h,
     },
     games: {
-      active: countActiveBotGames(),
+      active: gameManager.countActiveBotGames(),
       maxBotGames: env.MAX_BOT_GAMES,
       searching,
     },

@@ -6,7 +6,7 @@ import type { RequestHandler } from 'express';
 import { AppError } from '../lib/errors/index.js';
 import { getPlayer } from '../middlewares/require-player.js';
 import * as botsService from '../services/bots.service.js';
-import * as gamesService from '../services/games.service.js';
+import { getGameViewForPlayer } from '../services/game-manager.js';
 import { buildCreateBotGameSchema } from '../validators/bots.validators.js';
 
 /** How long a browser should wait before trying again after 503 BOT_BUSY. */
@@ -17,7 +17,7 @@ export const BOT_BUSY_RETRY_AFTER_SECONDS = 30;
  * levels, the custom ranges and the time controls. Cached 5 minutes (30 s while unavailable,
  * so a server that has just been switched on is seen soon).
  */
-export const getBots: RequestHandler = async (_req, res) => {
+export const getBotsHandler: RequestHandler = async (_req, res) => {
   const catalogue = await botsService.getBotCatalogue();
   res.setHeader('Cache-Control', `public, max-age=${catalogue.enabled ? 300 : 30}`);
   res.json(catalogue);
@@ -33,14 +33,14 @@ export const getBots: RequestHandler = async (_req, res) => {
  *   503 TOO_MANY_LIVE_GAMES  the server already holds MAX_LIVE_GAMES games
  *   503 BOT_BUSY          MAX_BOT_GAMES bot games are being played (Retry-After: 30)
  */
-export const createBotGame: RequestHandler = async (req, res) => {
+export const createBotGameHandler: RequestHandler = async (req, res) => {
   const player = getPlayer(res);
   try {
     const info = await botsService.requireBotEngine();
     const schema = buildCreateBotGameSchema(botsService.strengthLimitsOf(info));
     const input = schema.parse(req.body ?? {});
     const game = botsService.startBotGame(player, input, info);
-    res.status(201).json(gamesService.getGameViewForPlayer(game, player.playerId));
+    res.status(201).json(getGameViewForPlayer(game, player.playerId));
   } catch (error) {
     if (error instanceof AppError && error.code === 'BOT_BUSY') {
       res.setHeader('Retry-After', String(BOT_BUSY_RETRY_AFTER_SECONDS));

@@ -17,14 +17,7 @@ import {
   waitForGameSaves,
 } from '../../src/services/game-records.service.js';
 import { resolveBotStrength } from '../../src/engine/strength.js';
-import {
-  clearGames,
-  createBotGame,
-  createGame,
-  joinGame,
-  makeMove,
-  resign,
-} from '../../src/services/games.service.js';
+import { gameManager } from '../../src/services/game-manager.js';
 import { setLogListener, type LogDetails } from '../../src/lib/logger/index.js';
 import { createAccount, finishedGame, moveRows } from '../support/db-rows.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
@@ -41,11 +34,11 @@ beforeAll(async () => {
 }, 60_000);
 beforeEach(async () => {
   await database.empty();
-  clearGames();
+  gameManager.clear();
   alice = { playerId: (await createAccount('alice')).id, name: 'alice' };
   bob = { playerId: (await createAccount('bob')).id, name: 'bob' };
 });
-afterEach(() => clearGames());
+afterEach(() => gameManager.clear());
 afterAll(async () => {
   setGamesRepository(memoryRepository);
   await database.close();
@@ -53,8 +46,8 @@ afterAll(async () => {
 
 describe('saving finished games', () => {
   it('a game whose id is already saved is saved under a fresh id', async () => {
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
     // An older game with the same id is already in the database.
     await postgresGamesRepository.insertFinishedGame(
       finishedGame(
@@ -65,7 +58,7 @@ describe('saving finished games', () => {
       [],
     );
 
-    resign(game.gameId, bob.playerId); // finishing saves it
+    gameManager.resign(game.gameId, bob.playerId); // finishing saves it
     await waitForGameSaves();
 
     const saved = await database.query<{ id: string }>('select id from games order by id');
@@ -74,22 +67,22 @@ describe('saving finished games', () => {
   });
 
   it('an unfinished game is not saved', async () => {
-    const game = createGame(alice, 'white');
+    const game = gameManager.createGame(alice, 'white');
     saveFinishedGame(game);
     await waitForGameSaves();
     expect(await database.query('select id from games')).toEqual([]);
   });
 
   it('a failed save is logged, not thrown (the game itself is unaffected)', async () => {
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
-    makeMove(game.gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
+    gameManager.makeMove(game.gameId, alice.playerId, { from: 'e2', to: 'e4' });
     // A value Postgres refuses (moves.clock_ms_left is a 32-bit integer): the save fails.
     game.moves[0]!.clockMsLeft = 2 ** 40;
     const logged: LogDetails[] = [];
     setLogListener((entry) => logged.push(entry.details));
 
-    expect(() => resign(game.gameId, bob.playerId)).not.toThrow();
+    expect(() => gameManager.resign(game.gameId, bob.playerId)).not.toThrow();
     await waitForGameSaves();
     setLogListener(undefined);
 
@@ -100,10 +93,10 @@ describe('saving finished games', () => {
   it('a player\'s account gone (deleted, GitHub issue #17): saved without it, as "Deleted player"', async () => {
     // An id with no account: what a game created in the 5 minutes after a deletion carries.
     const gone = { playerId: '00000000-0000-0000-0000-000000000000', name: 'ghost' };
-    const game = createGame(gone, 'white');
-    joinGame(game.gameId, bob);
+    const game = gameManager.createGame(gone, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
 
-    expect(() => resign(game.gameId, bob.playerId)).not.toThrow();
+    expect(() => gameManager.resign(game.gameId, bob.playerId)).not.toThrow();
     await waitForGameSaves();
 
     expect(
@@ -126,9 +119,9 @@ describe('saving finished games', () => {
       { level: 1 },
       { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
     );
-    const game = createBotGame(gone, 'white', strength, null);
+    const game = gameManager.createBotGame(gone, 'white', strength, null);
 
-    resign(game.gameId, gone.playerId);
+    gameManager.resign(game.gameId, gone.playerId);
     await waitForGameSaves();
 
     expect(await database.query('select id from games')).toEqual([]);
@@ -171,8 +164,8 @@ describe('bot games (GitHub issue #60)', () => {
       { level: 5 },
       { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
     );
-    const game = createBotGame(alice, 'white', strength, 'Stockfish 17');
-    resign(game.gameId, alice.playerId);
+    const game = gameManager.createBotGame(alice, 'white', strength, 'Stockfish 17');
+    gameManager.resign(game.gameId, alice.playerId);
     await waitForGameSaves();
 
     const [row] = await database.query(
@@ -208,9 +201,9 @@ describe('bot games (GitHub issue #60)', () => {
   });
 
   it('games saved before #60 (and human games) read with no bot', async () => {
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
-    resign(game.gameId, bob.playerId);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
+    gameManager.resign(game.gameId, bob.playerId);
     await waitForGameSaves();
     expect(await getPastGame(alice, game.gameId)).toMatchObject({ bot: null, takebacks: 0 });
   });

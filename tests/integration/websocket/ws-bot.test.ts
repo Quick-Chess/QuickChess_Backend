@@ -22,12 +22,7 @@ import { startBotHints } from '../../../src/services/bot-hints.service.js';
 import { startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
 import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import {
-  clearGames,
-  createBotGame,
-  createGame,
-  joinGame,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
   attachWebSocketServer,
@@ -71,7 +66,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   setEngine(new FakeEngine(fakeLineScript(['e7e5', 'd8h4'])));
   stopBotPlayer = startBotPlayer();
@@ -128,7 +123,7 @@ describe('a bot game over the WebSocket', () => {
       { level: 1 },
       { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
     );
-    const { gameId } = createBotGame(alice, 'white', strength, null);
+    const { gameId } = gameManager.createBotGame(alice, 'white', strength, null);
     const client = await connect(gameId, alice.cookie);
 
     const first = await client.waitFor((m) => m.type === 'game_state');
@@ -181,7 +176,7 @@ describe('a bot game over the WebSocket', () => {
       { level: 1 },
       { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
     );
-    const { gameId } = createBotGame(alice, 'white', strength, null);
+    const { gameId } = gameManager.createBotGame(alice, 'white', strength, null);
     const client = await connect(gameId, alice.cookie);
     await client.waitFor((m) => m.type === 'game_state');
     client.send({ type: 'move', from: 'e2', to: 'e4' });
@@ -211,7 +206,7 @@ describe('a bot game over the WebSocket', () => {
       { level: 1 },
       { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
     );
-    const { gameId } = createBotGame(alice, 'white', strength, null);
+    const { gameId } = gameManager.createBotGame(alice, 'white', strength, null);
     const client = await connect(gameId, alice.cookie);
     await client.waitFor((m) => m.type === 'game_state');
 
@@ -306,7 +301,7 @@ describe('hints over the WebSocket (#142)', () => {
   /** Alice (White) in a bot game, connected, on her first move. */
   async function botGame() {
     const alice = await createTestPlayer();
-    const { gameId } = createBotGame(alice, 'white', level1(), null);
+    const { gameId } = gameManager.createBotGame(alice, 'white', level1(), null);
     const client = await connect(gameId, alice.cookie);
     await client.waitFor((m) => m.type === 'game_state');
     return { alice, gameId, client };
@@ -342,7 +337,7 @@ describe('hints over the WebSocket (#142)', () => {
 
   it('a public bot game (#201): a spectator sees the bot move and the hint count, never the hint', async () => {
     const alice = await createTestPlayer();
-    const { gameId } = createBotGame(alice, 'white', level1(), null, null, 'public');
+    const { gameId } = gameManager.createBotGame(alice, 'white', level1(), null, null, 'public');
     const client = await connect(gameId, alice.cookie);
     await client.waitFor((m) => m.type === 'game_state');
     const carol = await createTestPlayer();
@@ -398,8 +393,8 @@ describe('hints over the WebSocket (#142)', () => {
   it('in a game between people: NOT_A_BOT_GAME', async () => {
     const alice = await createTestPlayer();
     const bob = await createTestPlayer();
-    const game = createGame(alice, 'white');
-    joinGame(game.gameId, bob);
+    const game = gameManager.createGame(alice, 'white');
+    gameManager.joinAsPlayer(game.gameId, bob);
     const client = await connect(game.gameId, alice.cookie);
     const first = await client.waitFor((m) => m.type === 'game_state');
     expect(first.game).toMatchObject({ hintsUsed: 0, hintsLeft: null });

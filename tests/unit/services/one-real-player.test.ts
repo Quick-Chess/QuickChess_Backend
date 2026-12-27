@@ -12,14 +12,7 @@ import { InternalError } from '../../../src/lib/errors/index.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { onGameRemoved } from '../../../src/services/game-events.js';
 import { saveFinishedGame, waitForGameSaves } from '../../../src/services/game-records.service.js';
-import {
-  clearGames,
-  countActiveBotGames,
-  createBotGame,
-  createGame,
-  findGame,
-  joinGame,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
 const LEVEL_1 = resolveBotStrength(
@@ -34,13 +27,13 @@ const newPlayer = (): Player => {
 
 let logs: LogDetails[];
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearSavedGames();
   logs = [];
   setLogListener((entry) => logs.push(entry.details));
 });
 afterEach(() => {
-  clearGames();
+  gameManager.clear();
   setLogListener(undefined);
 });
 
@@ -48,28 +41,30 @@ describe('the computer never takes a player seat', () => {
   it('creating a game as the computer → 500, no game made', () => {
     const removed: string[] = [];
     const stop = onGameRemoved((id) => removed.push(id));
-    expect(() => createGame(THE_COMPUTER, 'white')).toThrow(InternalError);
+    expect(() => gameManager.createGame(THE_COMPUTER, 'white')).toThrow(InternalError);
     stop();
     expect(removed).toEqual([]);
   });
 
   it('starting a bot game as the computer → 500, no bot game made', () => {
-    expect(() => createBotGame(THE_COMPUTER, 'white', LEVEL_1, null)).toThrow(InternalError);
-    expect(countActiveBotGames()).toBe(0);
+    expect(() => gameManager.createBotGame(THE_COMPUTER, 'white', LEVEL_1, null)).toThrow(
+      InternalError,
+    );
+    expect(gameManager.countActiveBotGames()).toBe(0);
   });
 
   it('joining as the computer → 500; the game still waits for a real opponent', () => {
     const alice = newPlayer();
-    const game = createGame(alice, 'white');
-    expect(() => joinGame(game.gameId, THE_COMPUTER)).toThrow(InternalError);
-    expect(findGame(game.gameId)).toMatchObject({ status: 'waiting', black: null });
+    const game = gameManager.createGame(alice, 'white');
+    expect(() => gameManager.joinAsPlayer(game.gameId, THE_COMPUTER)).toThrow(InternalError);
+    expect(gameManager.findGame(game.gameId)).toMatchObject({ status: 'waiting', black: null });
 
     // A real player can still join.
-    expect(joinGame(game.gameId, newPlayer()).status).toBe('active');
+    expect(gameManager.joinAsPlayer(game.gameId, newPlayer()).status).toBe('active');
   });
 
   it('a bot game made the normal way passes the rule', () => {
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     expect(game.status).toBe('active');
     expect(game.white?.playerId).toBe(BOT_PLAYER_ID);
     expect(game.black?.playerId).not.toBe(BOT_PLAYER_ID);
@@ -78,18 +73,18 @@ describe('the computer never takes a player seat', () => {
 
 describe('the safety net when a game starts', () => {
   it('a join that would start a game with the computer in a seat is refused and removed; the error is logged', () => {
-    const game = createGame(newPlayer(), 'white');
+    const game = gameManager.createGame(newPlayer(), 'white');
     // A bug elsewhere put the computer in the waiting creator's seat.
-    findGame(game.gameId)!.white = { ...THE_COMPUTER };
+    gameManager.findGame(game.gameId)!.white = { ...THE_COMPUTER };
 
     const removed: string[] = [];
     const stop = onGameRemoved((id) => removed.push(id));
-    expect(() => joinGame(game.gameId, newPlayer())).toThrow(InternalError);
+    expect(() => gameManager.joinAsPlayer(game.gameId, newPlayer())).toThrow(InternalError);
     stop();
 
     // The refused game was removed: it never starts.
     expect(removed).toEqual([game.gameId]);
-    expect(findGame(game.gameId)).toBeUndefined();
+    expect(gameManager.findGame(game.gameId)).toBeUndefined();
     expect(logs.some((l) => l.message === 'a game without one real player was refused')).toBe(true);
   });
 });

@@ -13,7 +13,7 @@
  *   game/bot.ts) it was asked at. If the player moves or takes back meanwhile, or the game ends,
  *   the search is aborted and the hint is not counted.
  * - **Failures don't use a hint:** a full queue, a crash or an unavailable engine answer
- *   HINT_NOT_AVAILABLE (`details.retryable`); only a hint that is shown counts (recordHint).
+ *   HINT_NOT_AVAILABLE (`details.retryable`); only a hint that is shown counts (gameManager.recordHint).
  *
  * Errors (AppError, sent to that player's connection by the WebSocket layer):
  *   409 NOT_A_BOT_GAME, 409 GAME_OVER / GAME_NOT_ACTIVE (as any action)
@@ -31,7 +31,7 @@ import { ConflictError } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import { toMoveRequest, toUci } from './bot-player.service.js';
 import { onGameRemoved, onGameUpdated } from './game-events.js';
-import { findGame, recordHint, verifyHintAllowed } from './games.service.js';
+import { gameManager } from './game-manager.js';
 
 const logger = rootLogger.child({ service: 'bot-hints' });
 
@@ -90,7 +90,7 @@ function cancelHint(gameId: string): void {
 /** The game is still the one the hint was asked in, active, at the same position, the player's move. */
 function isStillCurrent(game: Game, token: string, color: Color): boolean {
   return (
-    findGame(game.gameId) === game &&
+    gameManager.findGame(game.gameId) === game &&
     game.status === 'active' &&
     game.turn === color &&
     botMoveToken(game) === token
@@ -102,7 +102,7 @@ const notAvailable = (message: string, retryable: boolean) =>
 
 /** Search the player's best move now; counts as one of their hints once it is returned. */
 export async function requestHint(gameId: string, playerId: string): Promise<HintAnswer> {
-  const { game, color } = verifyHintAllowed(gameId, playerId);
+  const { game, color } = gameManager.verifyHintAllowed(gameId, playerId);
   if (pendingHints.has(gameId)) {
     throw notAvailable('A hint is already being worked out', true);
   }
@@ -127,7 +127,7 @@ export async function requestHint(gameId: string, playerId: string): Promise<Hin
     }
     pendingHints.delete(gameId);
 
-    recordHint(game);
+    gameManager.recordHint(game);
     counts.served += 1;
     const hintsLeft = Math.max(0, HINTS_PER_GAME - game.hintsUsed);
     logger.info('hint served', {

@@ -18,7 +18,7 @@ import {
 } from '../../repositories/insights.repository.js';
 import type { InsightSnapshotRow } from '../../db/schema/index.js';
 import { playerIdsInGames, countPlayersInGames } from '../../websocket/ws-server.js';
-import { getLiveGameStats } from '../games.service.js';
+import { gameManager } from '../game-manager.js';
 import {
   readPlayerActivity,
   readTraffic,
@@ -82,7 +82,7 @@ export interface InsightsSummary {
 
 /** The live numbers shared by the summary and the snapshots. */
 export function readLiveNumbers(now = Date.now()) {
-  const live = getLiveGameStats();
+  const live = gameManager.getLiveGameStats();
   const sockets = countPlayersInGames();
   const online = new Set([...recentlySeenPlayerIds(now), ...playerIdsInGames()]).size;
   return { live, sockets, online };

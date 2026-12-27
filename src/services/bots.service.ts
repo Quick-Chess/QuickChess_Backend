@@ -6,7 +6,7 @@
  * its name and Elo range in its handshake, so the first call starts a process if none is
  * running (Engine.warmUp); server.ts does that at startup too.
  *
- * The game itself is created by games.service.ts (createBotGame, which checks the per-player
+ * The game itself is created by the game manager (gameManager.createBotGame, which checks the per-player
  * limit and the server's capacity) and played by bot-player.service.ts.
  */
 import { env } from '../config/env.js';
@@ -28,7 +28,7 @@ import { DEFAULT_TIME_CONTROL, type Game, type Player, type TimeControl } from '
 import { ServiceUnavailableError } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
 import type { CreateBotGameInput } from '../validators/bots.validators.js';
-import { createBotGame } from './games.service.js';
+import { gameManager } from './game-manager.js';
 
 const logger = rootLogger.child({ service: 'bots' });
 
@@ -166,5 +166,12 @@ export function startBotGame(player: Player, input: CreateBotGameInput, info: En
   const strength = resolveBotStrength(request, strengthLimitsOf(info));
   const characterId =
     strength.level !== null ? (characterOfLevel(strength.level)?.id ?? null) : CUSTOM_CHARACTER_ID;
-  return createBotGame(player, input.color, strength, info.name, characterId, input.visibility);
+  return gameManager.createBotGame(
+    player,
+    input.color,
+    strength,
+    info.name,
+    characterId,
+    input.visibility,
+  );
 }

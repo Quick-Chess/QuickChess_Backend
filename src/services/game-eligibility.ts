@@ -1,6 +1,6 @@
 /**
  * Who may take a seat (GitHub issue #175): one game per player, waiting for an opponent or being
- * played, against a person or the computer. Pure rules: the caller (games.service.ts) passes the
+ * played, against a person or the computer. Pure rules: the caller (game-manager.ts) passes the
  * player's current game (findCurrentGameOf, deadlines already checked) and applies the answer in
  * the same synchronous step, so two requests at once can't both pass.
  *

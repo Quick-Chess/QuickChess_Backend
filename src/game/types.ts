@@ -236,6 +236,14 @@ export interface Game {
   startedAt: Date | null;
   /** When the game finished; null until then. */
   endedAt: Date | null;
+  /**
+   * The game's one timer, set by the game manager for whichever deadline comes first (see
+   * scheduleGameTimer in game-manager.ts); null when it has none. Kept only in memory, like
+   * `position`: never sent to browsers or saved.
+   */
+  timer: NodeJS.Timeout | null;
+  /** When the last takeback was (milliseconds since 1970); null = none yet. Memory only. */
+  lastTakebackAt: number | null;
 }
 
 /**

@@ -9,7 +9,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
-import { clearGames } from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import {
   attachWebSocketServer,
   type WebSocketServerHandle,
@@ -28,7 +28,7 @@ let baseUrl: string;
 const clients: WebSocket[] = [];
 
 beforeEach(async () => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   server = createServer(createApp());
   wsServer = attachWebSocketServer(server);

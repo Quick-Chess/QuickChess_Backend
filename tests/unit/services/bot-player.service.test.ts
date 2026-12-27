@@ -35,15 +35,7 @@ import {
   toUci,
   type BotEngineFailure,
 } from '../../../src/services/bot-player.service.js';
-import {
-  clearGames,
-  createBotGame,
-  getCurrentGameOf,
-  getGameView,
-  makeMove,
-  resign,
-  syncPresence,
-} from '../../../src/services/games.service.js';
+import { gameManager, getGameView } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
 jest.setTimeout(15_000);
@@ -76,7 +68,7 @@ function useEngine(replacement: Engine): void {
 }
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearBotSearches();
   clearSavedGames();
   engine = new FakeEngine();
@@ -89,14 +81,14 @@ beforeEach(() => {
 afterEach(() => {
   stopBotPlayer();
   stopFailures();
-  clearGames();
+  gameManager.clear();
   setEngine(undefined);
 });
 
 describe('the bot plays its side', () => {
   it('as White it moves first, with the level’s limits, from the start position', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'black', LEVEL_1, null);
     expect(game.white).toEqual({ playerId: BOT_PLAYER_ID, name: 'Stockfish · Level 1' });
     expect(game.status).toBe('active');
 
@@ -118,12 +110,12 @@ describe('the bot plays its side', () => {
 
   it('as Black it replies to the player’s move, no sooner than 400 ms after it', async () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, 'Fake engine');
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, 'Fake engine');
     await pause(50);
     expect(game.moves).toHaveLength(0); // the player is White: the bot waits
 
     const movedAt = Date.now();
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await eventually(() => game.moves.length === 2);
     expect(Date.now() - movedAt).toBeGreaterThanOrEqual(390); // timers may fire a little early
     expect(game.moves[1]).toMatchObject({ color: 'black' });
@@ -134,11 +126,11 @@ describe('the bot plays its side', () => {
     engine = new FakeEngine(fakeLineScript(['e2e4', 'e4f5', 'f5g6', 'g6h7', 'h7g8q']));
     useEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'black', LEVEL_1, null);
     const replies = ['f7f5', 'g7g6', 'g8f6', 'f6g8'];
     for (const [index, reply] of replies.entries()) {
       await eventually(() => game.moves.length === index * 2 + 1);
-      makeMove(game.gameId, player.playerId, toMoveRequest(reply));
+      gameManager.makeMove(game.gameId, player.playerId, toMoveRequest(reply));
     }
     await eventually(() => game.moves.length === 9);
     expect(game.moves[8]).toMatchObject({ from: 'h7', to: 'g8', promotion: 'q', san: 'hxg8=Q' });
@@ -148,11 +140,11 @@ describe('the bot plays its side', () => {
     engine = new FakeEngine(fakeLineScript(['e7e5', 'd8h4']));
     useEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
 
-    makeMove(game.gameId, player.playerId, { from: 'f2', to: 'f3' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'f2', to: 'f3' });
     await eventually(() => game.moves.length === 2);
-    makeMove(game.gameId, player.playerId, { from: 'g2', to: 'g4' });
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'g2', to: 'g4' });
     await eventually(() => game.status === 'finished');
 
     expect(game.result).toEqual({ winner: 'black', reason: 'checkmate' });
@@ -206,10 +198,10 @@ describe('answers that no longer fit are never applied', () => {
     engine = new FakeEngine({ delayMs: 200 });
     useEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'black', LEVEL_1, null);
     await eventually(() => engine.requests.length === 1);
 
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     expect(engine.requests[0]?.signal?.aborted).toBe(true);
     await pause(700);
     expect(game.moves).toHaveLength(0);
@@ -221,7 +213,7 @@ describe('answers that no longer fit are never applied', () => {
   it('a takeback (new move token) cancels the search; only the new position’s answer is played', async () => {
     engine = new FakeEngine({ delayMs: 150 });
     useEngine(engine);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => engine.requests.length === 1);
 
     game.takebacks += 1; // what a takeback does (#94), as far as the token is concerned
@@ -235,7 +227,7 @@ describe('answers that no longer fit are never applied', () => {
   });
 
   it('the answer is checked again right before it is played, even without an update', async () => {
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => engine.requests.length === 1); // answered at once; now the 400 ms pace
     game.takebacks += 1; // changed without telling anyone
     await pause(600);
@@ -247,7 +239,7 @@ describe('answers that no longer fit are never applied', () => {
   it('at most one search per game, however many updates arrive', async () => {
     engine = new FakeEngine({ delayMs: 100 });
     useEngine(engine);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     emitGameUpdated(game);
     emitGameUpdated(game);
     emitGameUpdated(game);
@@ -259,7 +251,7 @@ describe('answers that no longer fit are never applied', () => {
   it('stopping the loop (shutdown) aborts searches under way', async () => {
     engine = new FakeEngine({ delayMs: 200 });
     useEngine(engine);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => engine.requests.length === 1);
     stopBotPlayer();
     expect(engine.requests[0]?.signal?.aborted).toBe(true);
@@ -284,7 +276,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
       stop: async () => {},
     };
     useEngine(illegal);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => game.status === 'finished');
     expect(failures).toEqual([
       {
@@ -312,7 +304,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
       warmUp: () => engine.warmUp(),
       stop: async () => {},
     });
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => game.status === 'finished');
     expect(failures[0]).toEqual({ gameId: game.gameId, code: 'ENGINE_FAILED', message: 'boom' });
     expect(game.result).toEqual(aborted);
@@ -323,8 +315,8 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
     engine = new FakeEngine({ delayMs: 50 });
     useEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     // The bot's time runs out while it thinks (its game timer was set for the old time).
     game.clock.blackMs = 10;
     await eventually(() => game.status === 'finished');
@@ -336,7 +328,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
 
   it('one crash: the retry plays the move, and the game goes on', async () => {
     engine.failNext('crash');
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
     await eventually(() => game.moves.length === 1);
     expect(failures).toEqual([
       expect.objectContaining({ gameId: game.gameId, code: 'ENGINE_FAILED' }),
@@ -348,10 +340,10 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
   it('the retry is per move: a crash on a later move gets its own retry', async () => {
     const player = newPlayer();
     engine.failNext('crash');
-    const game = createBotGame(player, 'black', LEVEL_1, null);
+    const game = gameManager.createBotGame(player, 'black', LEVEL_1, null);
     await eventually(() => game.moves.length === 1);
     engine.failNext('crash'); // before the move: the move starts the bot's search
-    makeMove(game.gameId, player.playerId, toMoveRequest('e7e5'));
+    gameManager.makeMove(game.gameId, player.playerId, toMoveRequest('e7e5'));
     await eventually(() => game.moves.length === 3);
     expect(failures).toHaveLength(2);
     expect(game.status).toBe('active');
@@ -371,8 +363,8 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
     };
     useEngine(failTwice);
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    gameManager.makeMove(game.gameId, player.playerId, { from: 'e2', to: 'e4' });
     await eventually(() => game.status === 'finished');
     expect(game.result).toEqual(aborted);
     expect(crashing.requests).toHaveLength(2);
@@ -388,11 +380,11 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
 describe('the bot seat', () => {
   it('is always present: no disconnect countdown for it', () => {
     const player = newPlayer();
-    const game = createBotGame(player, 'white', LEVEL_1, null);
-    expect(syncPresence(game, { white: true, black: false })).toBe(false);
+    const game = gameManager.createBotGame(player, 'white', LEVEL_1, null);
+    expect(gameManager.updatePresence(game, { white: true, black: false })).toBe(false);
     expect(game.disconnectDeadline).toEqual({ white: null, black: null });
     // The player still gets theirs.
-    expect(syncPresence(game, { white: false, black: false })).toBe(true);
+    expect(gameManager.updatePresence(game, { white: false, black: false })).toBe(true);
     expect(game.disconnectDeadline.white).not.toBeNull();
     expect(game.disconnectDeadline.black).toBeNull();
   });
@@ -400,7 +392,7 @@ describe('the bot seat', () => {
   it('browsers see the bot’s side, name and strength, never its player id or engine details', () => {
     const player = newPlayer();
     const strength = resolveBotStrength({ elo: 1800, thinkMs: 500 }, LIMITS);
-    const game: Game = createBotGame(player, 'white', strength, 'Stockfish 17');
+    const game: Game = gameManager.createBotGame(player, 'white', strength, 'Stockfish 17');
     const view = getGameView(game);
     expect(view.bot).toEqual({
       color: 'black',
@@ -416,7 +408,7 @@ describe('the bot seat', () => {
     expect(sent).not.toContain('Stockfish 17');
     expect(sent).not.toContain('thinkMs');
 
-    expect(getCurrentGameOf(player.playerId)).toMatchObject({
+    expect(gameManager.getCurrentGameSummary(player.playerId)).toMatchObject({
       opponent: { name: 'Stockfish · 1800' },
       bot: view.bot,
       takebacks: 0,
@@ -424,9 +416,8 @@ describe('the bot seat', () => {
   });
 
   it('a game between two people has no bot', async () => {
-    const { createGame, joinGame } = await import('../../../src/services/games.service.js');
-    const game = createGame(newPlayer(), 'white');
-    joinGame(game.gameId, newPlayer());
+    const game = gameManager.createGame(newPlayer(), 'white');
+    gameManager.joinAsPlayer(game.gameId, newPlayer());
     expect(getGameView(game)).toMatchObject({ bot: null, takebacks: 0 });
     await pause(50);
     expect(engine.requests).toHaveLength(0);
@@ -461,7 +452,7 @@ describe('characters play with their style (GitHub issue #141)', () => {
   it('a styled character (Pip, level 1) asks for 4 lines and plays its style’s pick, the same for the same game', async () => {
     engine = new FakeEngine({ lines: () => OPENING_LINES });
     useEngine(engine);
-    const game = createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip');
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip');
     expect(game.white?.name).toBe('Pip · Level 1');
 
     await eventually(() => game.moves.length === 1);
@@ -490,10 +481,10 @@ describe('characters play with their style (GitHub issue #141)', () => {
     useEngine(engine);
     const firstMoves = new Set<string>();
     for (let i = 0; i < 20; i++) {
-      const game = createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip');
+      const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null, 'pip');
       await eventually(() => game.moves.length === 1);
       firstMoves.add(toUci(game.moves[0]!));
-      resign(game.gameId, game.black!.playerId);
+      gameManager.resign(game.gameId, game.black!.playerId);
     }
     expect(firstMoves.size).toBeGreaterThan(1);
     for (const move of firstMoves) expect(['a2a3', 'b1c3', 'g1f3']).toContain(move);
@@ -505,9 +496,9 @@ describe('characters play with their style (GitHub issue #141)', () => {
     const level7 = resolveBotStrength({ level: 7 }, LIMITS);
     const custom = resolveBotStrength({ elo: 1800 }, LIMITS);
     const games = [
-      createBotGame(newPlayer(), 'black', level7, null, 'orion'),
-      createBotGame(newPlayer(), 'black', custom, null, 'custom'),
-      createBotGame(newPlayer(), 'black', LEVEL_1, null),
+      gameManager.createBotGame(newPlayer(), 'black', level7, null, 'orion'),
+      gameManager.createBotGame(newPlayer(), 'black', custom, null, 'custom'),
+      gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null),
     ];
     await eventually(() => games.every((game) => game.moves.length === 1));
     for (const game of games) expect(toUci(game.moves[0]!)).toBe('a2a3');
@@ -518,9 +509,9 @@ describe('characters play with their style (GitHub issue #141)', () => {
     engine = new FakeEngine(fakeLineScript(['f2f3', 'g2g4']));
     useEngine(engine);
     const player = newPlayer();
-    const game = createBotGame(player, 'black', LEVEL_1, null, 'pip');
+    const game = gameManager.createBotGame(player, 'black', LEVEL_1, null, 'pip');
     await eventually(() => game.moves.length === 1);
-    resign(game.gameId, player.playerId);
+    gameManager.resign(game.gameId, player.playerId);
     await waitForGameSaves();
 
     expect(savedGames().at(-1)!.game).toMatchObject({

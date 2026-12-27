@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from '@jest/globals';
 import { createApp } from '../../../src/app.js';
-import { router } from '../../../src/routes/index.js';
+import { apiRouter } from '../../../src/routes/index.js';
 import { request } from '../../support/request.js';
 
 /** The only routes that answer without a session. */
@@ -46,7 +46,7 @@ function listRoutes(stack: Layer[], prefix = ''): string[] {
   });
 }
 
-const routes = listRoutes((router as unknown as { stack: Layer[] }).stack);
+const routes = listRoutes((apiRouter as unknown as { stack: Layer[] }).stack);
 
 /** A path a request can be sent to: parameters get well-formed values. */
 function toUrl(path: string): string {

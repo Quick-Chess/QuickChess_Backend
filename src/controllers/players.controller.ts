@@ -13,7 +13,7 @@ import { profileUsernameSchema, publicGamesQuerySchema } from '../validators/pla
  * players any of their games, with youPlayed: true. No analysis.
  * 404 GAME_NOT_FOUND: no such saved game, or a private one you didn't play. 400: a malformed id.
  */
-export const getPublicGame: RequestHandler = async (req, res) => {
+export const getPublicGameHandler: RequestHandler = async (req, res) => {
   const { id } = gameIdSchema.parse(req.params);
   res.json(await publicGamesService.getPublicGame(getPlayer(res).playerId, id));
 };
@@ -22,7 +22,7 @@ export const getPublicGame: RequestHandler = async (req, res) => {
  * GET /players/:username → 200 { username, joinedAt, stats: { human, bot } }.
  * 404 PLAYER_NOT_FOUND: unknown or banned. Any case finds the player.
  */
-export const getPlayerProfile: RequestHandler = async (req, res) => {
+export const getPlayerProfileHandler: RequestHandler = async (req, res) => {
   const { username } = profileUsernameSchema.parse(req.params);
   res.json(await publicGamesService.getPlayerProfile(username));
 };
@@ -31,7 +31,7 @@ export const getPlayerProfile: RequestHandler = async (req, res) => {
  * GET /players/:username/public-games?cursor=&limit= → 200 { games, nextCursor }, newest first.
  * 404 PLAYER_NOT_FOUND as above; 400 VALIDATION_ERROR for a bad limit or cursor.
  */
-export const listPlayerPublicGames: RequestHandler = async (req, res) => {
+export const listPlayerPublicGamesHandler: RequestHandler = async (req, res) => {
   const { username } = profileUsernameSchema.parse(req.params);
   const { limit, cursor } = publicGamesQuerySchema.parse(req.query);
   res.json(

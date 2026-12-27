@@ -13,7 +13,7 @@ import { createApp } from '../../../src/app.js';
 import { env } from '../../../src/config/env.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
 import { clearBotMonitoring, startBotMonitoring } from '../../../src/services/bot-monitoring.js';
-import { clearGames, createBotGame } from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { finishedGame } from '../../support/db-rows.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
 import {
@@ -32,7 +32,7 @@ const PASSWORD = 'password123';
 
 beforeEach(() => {
   clearUsers();
-  clearGames();
+  gameManager.clear();
   clearSavedGames();
 });
 afterEach(() => {
@@ -238,7 +238,7 @@ describe('GET /admin/live', () => {
     const stopMonitoring = startBotMonitoring();
     try {
       const player = await createTestPlayer('alice');
-      const game = createBotGame(
+      const game = gameManager.createBotGame(
         player,
         'white',
         resolveBotStrength(

@@ -67,7 +67,7 @@ import {
   onGameUpdated,
   onSeatTaken,
 } from '../services/game-events.js';
-import * as gamesService from '../services/games.service.js';
+import { gameManager, getColorOf, getGameView } from '../services/game-manager.js';
 import { requestHint } from '../services/bot-hints.service.js';
 import {
   NOT_SIGNED_IN,
@@ -572,7 +572,7 @@ export function attachWebSocketServer(
     playerId: string,
   ): { game: Game; role: 'player' | 'spectator' } | undefined {
     try {
-      return gamesService.verifyConnectAllowed(connection.gameId, playerId);
+      return gameManager.getSocketRole(connection.gameId, playerId);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       if (error.code === 'GAME_PRIVATE') {
@@ -616,23 +616,23 @@ export function attachWebSocketServer(
     switch (message.type) {
       case 'move': {
         const { from, to, promotion } = message;
-        gamesService.makeMove(gameId, playerId, { from, to, ...(promotion && { promotion }) });
+        gameManager.makeMove(gameId, playerId, { from, to, ...(promotion && { promotion }) });
         return;
       }
       case 'resign':
-        gamesService.resign(gameId, playerId);
+        gameManager.resign(gameId, playerId);
         return;
       case 'offer_draw':
-        gamesService.offerDraw(gameId, playerId);
+        gameManager.offerDraw(gameId, playerId);
         return;
       case 'accept_draw':
-        gamesService.acceptDraw(gameId, playerId);
+        gameManager.acceptDraw(gameId, playerId);
         return;
       case 'decline_draw':
-        gamesService.declineDraw(gameId, playerId);
+        gameManager.declineDraw(gameId, playerId);
         return;
       case 'takeback':
-        gamesService.takeback(gameId, playerId);
+        gameManager.takeback(gameId, playerId);
         return;
       case 'request_hint':
         return; // asynchronous: answerHint
@@ -687,7 +687,7 @@ export function attachWebSocketServer(
     for (const connection of rooms.connectionsIn(game.gameId)) {
       const playerId = connection.player?.playerId;
       if (connection.role !== 'spectator' || !playerId) continue;
-      if (!gamesService.getColorOf(game, playerId)) continue;
+      if (!getColorOf(game, playerId)) continue;
       connection.role = 'player';
       promoted.add(playerId);
       logger.info('spectator took the seat', getConnectionLogFields(connection));
@@ -719,7 +719,7 @@ export function attachWebSocketServer(
 
   /** Update the game's reconnect deadlines (no message sent; see syncPresenceAndTell). */
   function syncPresenceOf(game: Game): boolean {
-    return gamesService.syncPresence(game, getPresentPlayers(game));
+    return gameManager.updatePresence(game, getPresentPlayers(game));
   }
 
   /**
@@ -727,7 +727,7 @@ export function attachWebSocketServer(
    * changed, send everyone the new state ("Black disconnected, 0:59 to come back" or cleared).
    */
   function syncPresenceAndTell(gameId: string): boolean {
-    const game = gamesService.findGame(gameId);
+    const game = gameManager.findGame(gameId);
     // No game: it left memory (e.g. it just ended).
     if (!game || !syncPresenceOf(game)) return false;
     emitGameUpdated(game);
@@ -745,7 +745,7 @@ export function attachWebSocketServer(
   /** Whether the other player has a connection in the room (spectators don't count, #201). */
   function isOpponentPresent(gameId: string, playerId: string): boolean {
     // The bot never connects, and is always there (#60).
-    if (gamesService.findGame(gameId)?.bot) return true;
+    if (gameManager.findGame(gameId)?.bot) return true;
     return rooms
       .connectionsIn(gameId)
       .some((c) => c.role === 'player' && c.player?.playerId !== playerId);
@@ -797,18 +797,17 @@ export function attachWebSocketServer(
     if (connection.role === 'spectator') {
       send(connection, {
         type: 'game_state',
-        game: gamesService.getGameView(game),
+        game: getGameView(game),
         role: 'spectator',
         yourColor: null,
       });
       return;
     }
-    const yourColor =
-      connection.player && gamesService.getColorOf(game, connection.player.playerId);
+    const yourColor = connection.player && getColorOf(game, connection.player.playerId);
     if (yourColor) {
       send(connection, {
         type: 'game_state',
-        game: gamesService.getGameView(game),
+        game: getGameView(game),
         role: 'player',
         yourColor,
       });

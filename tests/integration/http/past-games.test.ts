@@ -11,18 +11,12 @@ import { createApp } from '../../../src/app.js';
 import type { Player } from '../../../src/game/types.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer } from '../../support/players.js';
-import {
-  clearGames,
-  createGame,
-  joinGame,
-  makeMove,
-  resign,
-} from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 
 const app = createApp();
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   clearSavedGames();
 });
@@ -35,10 +29,10 @@ async function newAccount(username: string): Promise<{ player: Player; cookie: s
 
 /** White plays e4, then `loser` resigns. Returns the game id. */
 function finishedGame(white: Player, black: Player, loser: Player): string {
-  const { gameId } = createGame(white, 'white');
-  joinGame(gameId, black);
-  makeMove(gameId, white.playerId, { from: 'e2', to: 'e4' });
-  resign(gameId, loser.playerId);
+  const { gameId } = gameManager.createGame(white, 'white');
+  gameManager.joinAsPlayer(gameId, black);
+  gameManager.makeMove(gameId, white.playerId, { from: 'e2', to: 'e4' });
+  gameManager.resign(gameId, loser.playerId);
   return gameId;
 }
 
@@ -176,7 +170,7 @@ describe('GET /me/game (the current game only)', () => {
 
     expect((await get('/me/game', alice.cookie)).text).toBe('null');
 
-    const { gameId: waiting } = createGame(alice.player, 'black');
+    const { gameId: waiting } = gameManager.createGame(alice.player, 'black');
     const res = await get('/me/game', alice.cookie);
 
     expect(res.body).toEqual(expect.objectContaining({ gameId: waiting, status: 'waiting' }));

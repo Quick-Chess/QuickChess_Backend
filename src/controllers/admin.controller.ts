@@ -9,7 +9,7 @@ import * as adminUsersService from '../services/admin-users.service.js';
 import { readBotLiveStats } from '../services/bot-monitoring.js';
 import { getPendingBotSearches } from '../services/bot-player.service.js';
 import { getBotStats } from '../services/bot-stats.service.js';
-import { getLiveGameStats } from '../services/games.service.js';
+import { gameManager } from '../services/game-manager.js';
 import { countPlayersInGames } from '../websocket/ws-server.js';
 import { countAllSpectators } from '../services/spectator-counts.js';
 import * as logsDashboardService from '../services/logs-dashboard.service.js';
@@ -26,26 +26,26 @@ import {
  * GET /admin/session → 200 { username, role }: the dashboard asks which screen to show. The
  * answer comes from requireAdmin: 401 (sign-in form), 403 NOT_AN_ADMIN (not an admin), or this.
  */
-export const getSession: RequestHandler = (_req, res) => {
+export const getSessionHandler: RequestHandler = (_req, res) => {
   res.json(getAdmin(res));
 };
 
 /** GET /admin/logs?range&level&service&search&before&limit → 200 { entries, hasMore }, newest first */
-export const listLogs: RequestHandler = async (req, res) => {
+export const listLogsHandler: RequestHandler = async (req, res) => {
   const { before, limit, ...filters } = logListSchema.parse(req.query);
   res.json(await logsDashboardService.listLogs(filters, { before, limit }));
 };
 
 /** GET /admin/logs/summary?range&level&service&search → 200: the numbers and charts */
-export const getLogsSummary: RequestHandler = async (req, res) => {
+export const getLogsSummaryHandler: RequestHandler = async (req, res) => {
   res.json(await logsDashboardService.getLogsSummary(logFiltersSchema.parse(req.query)));
 };
 
 /** GET /admin/live → 200: games and players right now, from this server's memory */
-export const getLiveStats: RequestHandler = (_req, res) => {
+export const getLiveStatsHandler: RequestHandler = (_req, res) => {
   res.json({
     serverStartedAt: new Date(Date.now() - process.uptime() * 1000),
-    games: getLiveGameStats(),
+    games: gameManager.getLiveGameStats(),
     playersInGames: countPlayersInGames(),
     /** People watching public games now (#201), each counted once per game. */
     spectators: countAllSpectators(),
@@ -54,7 +54,7 @@ export const getLiveStats: RequestHandler = (_req, res) => {
 };
 
 /** GET /admin/bots?range=7d|30d&utcOffset → 200: saved bot games by opponent and per day (#95) */
-export const getBotGameStats: RequestHandler = async (req, res) => {
+export const getBotGameStatsHandler: RequestHandler = async (req, res) => {
   const { range, utcOffset } = botStatsSchema.parse(req.query);
   res.json(await getBotStats(range, utcOffset));
 };
@@ -62,12 +62,12 @@ export const getBotGameStats: RequestHandler = async (req, res) => {
 // ── Users (GitHub issue #133) ────────────────────────────────────────────────
 
 /** GET /admin/users?search&page&pageSize → 200 { users, total, page, pageSize }, newest first */
-export const listUsers: RequestHandler = async (req, res) => {
+export const listUsersHandler: RequestHandler = async (req, res) => {
   res.json(await adminUsersService.listUsers(req.headers, userListSchema.parse(req.query)));
 };
 
 /** POST /admin/users/:username/ban { reason, days? } → 200 { user }: banned, signed out */
-export const banUser: RequestHandler = async (req, res) => {
+export const banUserHandler: RequestHandler = async (req, res) => {
   const { username } = usernameParamSchema.parse(req.params);
   const user = await adminUsersService.banUser(
     req.headers,
@@ -78,13 +78,13 @@ export const banUser: RequestHandler = async (req, res) => {
 };
 
 /** POST /admin/users/:username/unban → 200 { user } */
-export const unbanUser: RequestHandler = async (req, res) => {
+export const unbanUserHandler: RequestHandler = async (req, res) => {
   const { username } = usernameParamSchema.parse(req.params);
   res.json({ user: await adminUsersService.unbanUser(req.headers, username) });
 };
 
 /** POST /admin/users/:username/end-sessions → 204: signed out everywhere */
-export const endUserSessions: RequestHandler = async (req, res) => {
+export const endUserSessionsHandler: RequestHandler = async (req, res) => {
   const { username } = usernameParamSchema.parse(req.params);
   await adminUsersService.endUserSessions(req.headers, username);
   res.status(204).end();

@@ -2,22 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Chess } from 'chess.js';
 import {
+  GameManager,
+  gameManager,
   WAITING_GAME_TTL_MS,
-  acceptDraw,
-  cancelWaitingGame,
-  clearGames,
-  createGame,
-  declineDraw,
-  getCurrentGameOf,
-  getGame,
-  joinGame,
-  makeMove,
-  offerDraw,
-  removeStaleWaitingGames,
-  resign,
-  syncPresence,
   getGameView,
-} from '../../../src/services/games.service.js';
+} from '../../../src/services/game-manager.js';
 import { onGameRemoved, onGameUpdated } from '../../../src/services/game-events.js';
 import { CREATOR_AWAY_TIMEOUT_MS, type Player } from '../../../src/game/types.js';
 
@@ -28,15 +17,15 @@ const newPlayer = (): Player => {
 };
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
 });
 
 /** An active game: white = alice, black = bob. */
 function activeGame(): { gameId: string; alice: Player; bob: Player } {
   const alice = newPlayer();
   const bob = newPlayer();
-  const { gameId } = createGame(alice, 'white');
-  joinGame(gameId, bob);
+  const { gameId } = gameManager.createGame(alice, 'white');
+  gameManager.joinAsPlayer(gameId, bob);
   return { gameId, alice, bob };
 }
 
@@ -44,7 +33,7 @@ describe('makeMove', () => {
   it('a legal move updates the position, the move list and the turn', () => {
     const { gameId, alice } = activeGame();
 
-    const game = makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
 
     expect(game.turn).toBe('black');
     // White's first move costs no time: the clock after it is still the full 10 minutes.
@@ -57,9 +46,9 @@ describe('makeMove', () => {
   it('players alternate', () => {
     const { gameId, alice, bob } = activeGame();
 
-    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
-    makeMove(gameId, bob.playerId, { from: 'e7', to: 'e5' });
-    const game = makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(gameId, bob.playerId, { from: 'e7', to: 'e5' });
+    const game = gameManager.makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
 
     expect(game.moves.map((m) => m.san)).toEqual(['e4', 'e5', 'Nf3']);
     expect(game.turn).toBe('black');
@@ -70,7 +59,7 @@ describe('makeMove', () => {
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.fen));
 
-    makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' });
     stop();
 
     expect(updates).toHaveLength(1);
@@ -78,51 +67,51 @@ describe('makeMove', () => {
 
   it('unknown game â†’ GAME_NOT_FOUND', () => {
     const alice = newPlayer();
-    expect(() => makeMove('ABCDEFGH', alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
-    );
+    expect(() =>
+      gameManager.makeMove('ABCDEFGH', alice.playerId, { from: 'e2', to: 'e4' }),
+    ).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
   });
 
   it('not a player → 404 GAME_NOT_FOUND, as for no such game (#188)', () => {
     const { gameId } = activeGame();
     const mallory = newPlayer();
-    expect(() => makeMove(gameId, mallory.playerId, { from: 'e2', to: 'e4' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, mallory.playerId, { from: 'e2', to: 'e4' })).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
   });
 
   it('game still waiting â†’ GAME_NOT_ACTIVE', () => {
     const alice = newPlayer();
-    const { gameId } = createGame(alice, 'white');
-    expect(() => makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
+    const { gameId } = gameManager.createGame(alice, 'white');
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_ACTIVE', statusCode: 409 }),
     );
   });
 
   it("opponent's turn â†’ NOT_YOUR_TURN, nothing changes", () => {
     const { gameId, bob } = activeGame();
-    expect(() => makeMove(gameId, bob.playerId, { from: 'e7', to: 'e5' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, bob.playerId, { from: 'e7', to: 'e5' })).toThrow(
       expect.objectContaining({ code: 'NOT_YOUR_TURN', statusCode: 409 }),
     );
-    expect(getGame(gameId).moves).toEqual([]);
+    expect(gameManager.getGame(gameId).moves).toEqual([]);
   });
 
   it('illegal move â†’ ILLEGAL_MOVE, nothing changes', () => {
     const { gameId, alice } = activeGame();
-    expect(() => makeMove(gameId, alice.playerId, { from: 'e2', to: 'e5' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e5' })).toThrow(
       expect.objectContaining({ code: 'ILLEGAL_MOVE', statusCode: 400 }),
     );
-    expect(getGame(gameId)).toMatchObject({ turn: 'white', moves: [] });
+    expect(gameManager.getGame(gameId)).toMatchObject({ turn: 'white', moves: [] });
   });
 
   it('an illegal move mid-game leaves the board as it was: the right move still plays', () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['e2e4', 'e7e5']);
 
-    expect(() => makeMove(gameId, alice.playerId, { from: 'e4', to: 'e6' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e4', to: 'e6' })).toThrow(
       expect.objectContaining({ code: 'ILLEGAL_MOVE' }),
     );
-    const game = makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
+    const game = gameManager.makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
 
     expect(game.moves.map((m) => m.san)).toEqual(['e4', 'e5', 'Nf3']);
     expect(game.fen).toBe('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2');
@@ -132,25 +121,25 @@ describe('makeMove', () => {
     const first = activeGame();
     const second = activeGame();
 
-    makeMove(first.gameId, first.alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(first.gameId, first.alice.playerId, { from: 'e2', to: 'e4' });
     // On a shared board e2 would now be empty.
-    makeMove(second.gameId, second.alice.playerId, { from: 'e2', to: 'e4' });
-    makeMove(first.gameId, first.bob.playerId, { from: 'e7', to: 'e5' });
+    gameManager.makeMove(second.gameId, second.alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(first.gameId, first.bob.playerId, { from: 'e7', to: 'e5' });
 
-    expect(getGame(first.gameId).moves.map((m) => m.san)).toEqual(['e4', 'e5']);
-    expect(getGame(second.gameId).moves.map((m) => m.san)).toEqual(['e4']);
+    expect(gameManager.getGame(first.gameId).moves.map((m) => m.san)).toEqual(['e4', 'e5']);
+    expect(gameManager.getGame(second.gameId).moves.map((m) => m.san)).toEqual(['e4']);
   });
 
   it('checking a move does not grow with game length: an illegal move after 300 plies takes under 10 ms', () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, buildLongGame(300));
-    const mover = getGame(gameId).turn === 'white' ? alice : bob;
+    const mover = gameManager.getGame(gameId).turn === 'white' ? alice : bob;
     const illegal = { from: 'a1', to: 'h8' }; // never legal: no piece moves like that
 
     const runs = 50;
     const start = performance.now();
     for (let i = 0; i < runs; i++) {
-      expect(() => makeMove(gameId, mover.playerId, illegal)).toThrow(
+      expect(() => gameManager.makeMove(gameId, mover.playerId, illegal)).toThrow(
         expect.objectContaining({ code: 'ILLEGAL_MOVE' }),
       );
     }
@@ -160,7 +149,7 @@ describe('makeMove', () => {
     // 10 ms: far below the old 30 ms, with room for a busy machine (the suite runs in parallel,
     // and the database tests run Postgres inside the test processes).
     expect(msPerMove).toBeLessThan(10);
-    expect(getGame(gameId)).toMatchObject({ status: 'active', moves: { length: 300 } });
+    expect(gameManager.getGame(gameId)).toMatchObject({ status: 'active', moves: { length: 300 } });
   });
 });
 
@@ -218,8 +207,8 @@ describe('clocks', () => {
   /** Active game where both first moves were played: white's clock is running. */
   function gameAfterFirstMoves() {
     const g = activeGame();
-    makeMove(g.gameId, g.alice.playerId, { from: 'e2', to: 'e4' });
-    makeMove(g.gameId, g.bob.playerId, { from: 'e7', to: 'e5' });
+    gameManager.makeMove(g.gameId, g.alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(g.gameId, g.bob.playerId, { from: 'e7', to: 'e5' });
     return g;
   }
 
@@ -237,8 +226,14 @@ describe('clocks', () => {
     ];
     for (const [white, black] of moves) {
       jest.advanceTimersByTime(170_000);
-      makeMove(g.gameId, g.alice.playerId, { from: white.slice(0, 2), to: white.slice(2) });
-      makeMove(g.gameId, g.bob.playerId, { from: black.slice(0, 2), to: black.slice(2) });
+      gameManager.makeMove(g.gameId, g.alice.playerId, {
+        from: white.slice(0, 2),
+        to: white.slice(2),
+      });
+      gameManager.makeMove(g.gameId, g.bob.playerId, {
+        from: black.slice(0, 2),
+        to: black.slice(2),
+      });
     }
     return g;
   }
@@ -249,7 +244,7 @@ describe('clocks', () => {
     // (less than the 60 s opening-move limit, which would end the game)
     jest.advanceTimersByTime(30_000);
 
-    expect(getGameView(getGame(gameId)).clock).toEqual({
+    expect(getGameView(gameManager.getGame(gameId)).clock).toEqual({
       whiteMs: TEN_MIN,
       blackMs: TEN_MIN,
       running: null,
@@ -260,18 +255,18 @@ describe('clocks', () => {
     const { gameId, alice, bob } = activeGame();
 
     jest.advanceTimersByTime(30_000);
-    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
     jest.advanceTimersByTime(7_000);
 
-    expect(getGameView(getGame(gameId)).clock).toEqual({
+    expect(getGameView(gameManager.getGame(gameId)).clock).toEqual({
       whiteMs: TEN_MIN,
       blackMs: TEN_MIN - 7_000,
       running: 'black',
     });
 
     // Black's first move costs Black the time taken and starts White's clock.
-    makeMove(gameId, bob.playerId, { from: 'e7', to: 'e5' });
-    expect(getGameView(getGame(gameId)).clock).toEqual({
+    gameManager.makeMove(gameId, bob.playerId, { from: 'e7', to: 'e5' });
+    expect(getGameView(gameManager.getGame(gameId)).clock).toEqual({
       whiteMs: TEN_MIN,
       blackMs: TEN_MIN - 7_000,
       running: 'white',
@@ -280,10 +275,10 @@ describe('clocks', () => {
 
   it("after White's opening move Black has no 60 s limit; Black's clock runs at once", () => {
     const { gameId, alice } = activeGame();
-    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
 
     jest.advanceTimersByTime(90_000);
-    expect(getGameView(getGame(gameId))).toMatchObject({
+    expect(getGameView(gameManager.getGame(gameId))).toMatchObject({
       status: 'active',
       firstMoveMsLeft: null,
       clock: { blackMs: TEN_MIN - 90_000, running: 'black' },
@@ -294,22 +289,22 @@ describe('clocks', () => {
     const { gameId, alice, bob } = gameAfterFirstMoves();
 
     jest.advanceTimersByTime(5_000);
-    makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
     jest.advanceTimersByTime(3_000);
 
-    expect(getGameView(getGame(gameId)).clock).toEqual({
+    expect(getGameView(gameManager.getGame(gameId)).clock).toEqual({
       whiteMs: TEN_MIN - 5_000,
       blackMs: TEN_MIN - 3_000,
       running: 'black',
     });
 
-    makeMove(gameId, bob.playerId, { from: 'b8', to: 'c6' });
-    expect(getGameView(getGame(gameId)).clock.running).toBe('white');
+    gameManager.makeMove(gameId, bob.playerId, { from: 'b8', to: 'c6' });
+    expect(getGameView(gameManager.getGame(gameId)).clock.running).toBe('white');
   });
 
   it('running out of time â†’ the opponent wins on time, and both players are told', () => {
     const { gameId, bob } = gameWithLowWhiteClock();
-    const live = getGame(gameId); // read now: a finished game leaves memory (#177)
+    const live = gameManager.getGame(gameId); // read now: a finished game leaves memory (#177)
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.status));
 
@@ -326,7 +321,7 @@ describe('clocks', () => {
     expect(updates).toEqual(['finished']);
 
     // No more moves: the game has left memory (#177).
-    expect(() => makeMove(gameId, bob.playerId, { from: 'g8', to: 'e7' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, bob.playerId, { from: 'g8', to: 'e7' })).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
   });
@@ -336,18 +331,18 @@ describe('clocks', () => {
 
     jest.advanceTimersByTime(LOW_WHITE_MS - 1);
 
-    expect(getGame(gameId).status).toBe('active');
-    expect(getGameView(getGame(gameId)).clock.whiteMs).toBe(1);
+    expect(gameManager.getGame(gameId).status).toBe('active');
+    expect(getGameView(gameManager.getGame(gameId)).clock.whiteMs).toBe(1);
   });
 
   it('a move that arrives after time ran out (before the timer ran) is refused: GAME_OVER', () => {
     const { gameId, alice } = gameWithLowWhiteClock();
-    const game = getGame(gameId);
+    const game = gameManager.getGame(gameId);
 
     // Move the clock past the flag without running timers, as if the timer were late.
     jest.setSystemTime(Date.now() + LOW_WHITE_MS + 500);
 
-    expect(() => makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' })).toThrow(
       expect.objectContaining({ code: 'GAME_OVER' }),
     );
     expect(game.result).toEqual({ winner: 'black', reason: 'timeout' });
@@ -357,11 +352,14 @@ describe('clocks', () => {
     const { gameId, alice } = gameWithLowWhiteClock();
 
     jest.advanceTimersByTime(LOW_WHITE_MS - 1_000);
-    makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' }); // white: 1 s left, now stopped
+    gameManager.makeMove(gameId, alice.playerId, { from: 'd2', to: 'd4' }); // white: 1 s left, now stopped
     jest.advanceTimersByTime(5_000);
 
-    expect(getGame(gameId).status).toBe('active');
-    expect(getGameView(getGame(gameId)).clock).toMatchObject({ whiteMs: 1_000, running: 'black' });
+    expect(gameManager.getGame(gameId).status).toBe('active');
+    expect(getGameView(gameManager.getGame(gameId)).clock).toMatchObject({
+      whiteMs: 1_000,
+      running: 'black',
+    });
   });
 });
 
@@ -369,14 +367,14 @@ describe('clocks', () => {
 function play(gameId: string, alice: Player, bob: Player, list: string[]): void {
   list.forEach((m, i) => {
     const player = i % 2 === 0 ? alice : bob;
-    makeMove(gameId, player.playerId, { from: m.slice(0, 2), to: m.slice(2, 4) });
+    gameManager.makeMove(gameId, player.playerId, { from: m.slice(0, 2), to: m.slice(2, 4) });
   });
 }
 
 describe('game endings by moves', () => {
   it('checkmate finishes the game: the mover wins, clocks stop, deadline cleared', () => {
     const { gameId, alice, bob } = activeGame();
-    const live = getGame(gameId);
+    const live = gameManager.getGame(gameId);
 
     play(gameId, alice, bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4']);
 
@@ -393,7 +391,7 @@ describe('game endings by moves', () => {
 
   it('threefold repetition finishes the game as a draw', () => {
     const { gameId, alice, bob } = activeGame();
-    const game = getGame(gameId);
+    const game = gameManager.getGame(gameId);
 
     play(gameId, alice, bob, ['g1f3', 'g8f6', 'f3g1', 'f6g8', 'g1f3', 'g8f6', 'f3g1', 'f6g8']);
 
@@ -407,7 +405,7 @@ describe('game endings by moves', () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4']);
 
-    expect(() => makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
   });
@@ -420,7 +418,7 @@ describe('resign', () => {
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.status));
 
-    const game = resign(gameId, bob.playerId);
+    const game = gameManager.resign(gameId, bob.playerId);
     stop();
 
     expect(game).toMatchObject({
@@ -433,7 +431,7 @@ describe('resign', () => {
   it("works on the opponent's turn and before any move", () => {
     const { gameId, alice } = activeGame();
 
-    expect(resign(gameId, alice.playerId).result).toEqual({
+    expect(gameManager.resign(gameId, alice.playerId).result).toEqual({
       winner: 'black',
       reason: 'resignation',
     });
@@ -442,19 +440,19 @@ describe('resign', () => {
   it('refused when not a player, before the game starts, or after it ended', () => {
     const { gameId, alice, bob } = activeGame();
     const mallory = newPlayer();
-    expect(() => resign(gameId, mallory.playerId)).toThrow(
+    expect(() => gameManager.resign(gameId, mallory.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
 
     const carol = newPlayer(); // one game per player (#175): a waiting game of someone else's
-    const waiting = createGame(carol, 'white');
-    expect(() => resign(waiting.gameId, carol.playerId)).toThrow(
+    const waiting = gameManager.createGame(carol, 'white');
+    expect(() => gameManager.resign(waiting.gameId, carol.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_ACTIVE' }),
     );
 
-    resign(gameId, alice.playerId);
+    gameManager.resign(gameId, alice.playerId);
     // After the end the game has left memory (#177).
-    expect(() => resign(gameId, bob.playerId)).toThrow(
+    expect(() => gameManager.resign(gameId, bob.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
   });
@@ -471,27 +469,27 @@ describe('draw offers', () => {
   it('before the first move → DRAW_TOO_EARLY, no offer is made', () => {
     const { gameId, alice, bob } = activeGame();
 
-    expect(() => offerDraw(gameId, alice.playerId)).toThrow(
+    expect(() => gameManager.offerDraw(gameId, alice.playerId)).toThrow(
       expect.objectContaining({ code: 'DRAW_TOO_EARLY', statusCode: 409 }),
     );
-    expect(() => offerDraw(gameId, bob.playerId)).toThrow(
+    expect(() => gameManager.offerDraw(gameId, bob.playerId)).toThrow(
       expect.objectContaining({ code: 'DRAW_TOO_EARLY' }),
     );
-    expect(getGame(gameId).drawOffer).toBeNull();
+    expect(gameManager.getGame(gameId).drawOffer).toBeNull();
   });
 
   it("after White's first move either side may offer", () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['e2e4']);
 
-    expect(offerDraw(gameId, bob.playerId).drawOffer).toBe('black');
+    expect(gameManager.offerDraw(gameId, bob.playerId).drawOffer).toBe('black');
   });
 
   it('offer → drawOffer is set; accept → draw_agreed', () => {
     const { gameId, alice, bob } = openedGame();
 
-    expect(offerDraw(gameId, alice.playerId).drawOffer).toBe('white');
-    const game = acceptDraw(gameId, bob.playerId);
+    expect(gameManager.offerDraw(gameId, alice.playerId).drawOffer).toBe('white');
+    const game = gameManager.acceptDraw(gameId, bob.playerId);
 
     expect(game).toMatchObject({
       status: 'finished',
@@ -502,65 +500,65 @@ describe('draw offers', () => {
 
   it('decline → offer cleared, game goes on', () => {
     const { gameId, alice, bob } = openedGame();
-    offerDraw(gameId, alice.playerId);
+    gameManager.offerDraw(gameId, alice.playerId);
 
-    const game = declineDraw(gameId, bob.playerId);
+    const game = gameManager.declineDraw(gameId, bob.playerId);
 
     expect(game).toMatchObject({ status: 'active', drawOffer: null });
   });
 
   it('offering twice → DRAW_ALREADY_OFFERED', () => {
     const { gameId, alice } = openedGame();
-    offerDraw(gameId, alice.playerId);
+    gameManager.offerDraw(gameId, alice.playerId);
 
-    expect(() => offerDraw(gameId, alice.playerId)).toThrow(
+    expect(() => gameManager.offerDraw(gameId, alice.playerId)).toThrow(
       expect.objectContaining({ code: 'DRAW_ALREADY_OFFERED', statusCode: 409 }),
     );
   });
 
   it('offering back when the opponent already offered = accepting', () => {
     const { gameId, alice, bob } = openedGame();
-    offerDraw(gameId, alice.playerId);
+    gameManager.offerDraw(gameId, alice.playerId);
 
-    const game = offerDraw(gameId, bob.playerId);
+    const game = gameManager.offerDraw(gameId, bob.playerId);
 
     expect(game.result).toEqual({ winner: null, reason: 'draw_agreed' });
   });
 
   it('accept/decline without an offer from the opponent → NO_DRAW_OFFER', () => {
     const { gameId, alice } = openedGame();
-    expect(() => acceptDraw(gameId, alice.playerId)).toThrow(
+    expect(() => gameManager.acceptDraw(gameId, alice.playerId)).toThrow(
       expect.objectContaining({ code: 'NO_DRAW_OFFER' }),
     );
-    expect(() => declineDraw(gameId, alice.playerId)).toThrow(
+    expect(() => gameManager.declineDraw(gameId, alice.playerId)).toThrow(
       expect.objectContaining({ code: 'NO_DRAW_OFFER' }),
     );
 
     // Your own offer can't be accepted by you.
-    offerDraw(gameId, alice.playerId);
-    expect(() => acceptDraw(gameId, alice.playerId)).toThrow(
+    gameManager.offerDraw(gameId, alice.playerId);
+    expect(() => gameManager.acceptDraw(gameId, alice.playerId)).toThrow(
       expect.objectContaining({ code: 'NO_DRAW_OFFER' }),
     );
   });
 
   it('the opponent moving instead of answering declines the offer', () => {
     const { gameId, alice, bob } = openedGame();
-    makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' });
 
-    offerDraw(gameId, alice.playerId); // white offers on black's turn
-    makeMove(gameId, bob.playerId, { from: 'b8', to: 'c6' }); // black ignores it
+    gameManager.offerDraw(gameId, alice.playerId); // white offers on black's turn
+    gameManager.makeMove(gameId, bob.playerId, { from: 'b8', to: 'c6' }); // black ignores it
 
-    expect(getGame(gameId).drawOffer).toBeNull();
+    expect(gameManager.getGame(gameId).drawOffer).toBeNull();
   });
 
   it("the offerer's own move withdraws the offer", () => {
     const { gameId, alice, bob } = openedGame();
 
-    offerDraw(gameId, alice.playerId); // white offers on their own turn
-    makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' }); // then moves
+    gameManager.offerDraw(gameId, alice.playerId); // white offers on their own turn
+    gameManager.makeMove(gameId, alice.playerId, { from: 'g1', to: 'f3' }); // then moves
 
-    expect(getGame(gameId).drawOffer).toBeNull();
-    expect(() => acceptDraw(gameId, bob.playerId)).toThrow(
+    expect(gameManager.getGame(gameId).drawOffer).toBeNull();
+    expect(() => gameManager.acceptDraw(gameId, bob.playerId)).toThrow(
       expect.objectContaining({ code: 'NO_DRAW_OFFER' }),
     );
   });
@@ -570,8 +568,8 @@ describe('draw offers', () => {
     const offers: (string | null)[] = [];
     const stop = onGameUpdated((game) => offers.push(game.drawOffer));
 
-    offerDraw(gameId, alice.playerId);
-    declineDraw(gameId, bob.playerId);
+    gameManager.offerDraw(gameId, alice.playerId);
+    gameManager.declineDraw(gameId, bob.playerId);
     stop();
 
     expect(offers).toEqual(['white', null]);
@@ -591,12 +589,12 @@ describe("White's opening move (60 seconds)", () => {
 
     jest.advanceTimersByTime(20_000);
 
-    expect(getGameView(getGame(gameId)).firstMoveMsLeft).toBe(40_000);
+    expect(getGameView(gameManager.getGame(gameId)).firstMoveMsLeft).toBe(40_000);
   });
 
   it('White not moving in 60 s â†’ White loses, players told', () => {
     const { gameId } = activeGame();
-    const live = getGame(gameId);
+    const live = gameManager.getGame(gameId);
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.result?.reason ?? ''));
 
@@ -615,29 +613,29 @@ describe("White's opening move (60 seconds)", () => {
     const { gameId, alice } = activeGame();
 
     jest.advanceTimersByTime(50_000);
-    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
-    expect(getGameView(getGame(gameId)).firstMoveMsLeft).toBeNull();
+    gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    expect(getGameView(gameManager.getGame(gameId)).firstMoveMsLeft).toBeNull();
 
     jest.advanceTimersByTime(120_000);
-    expect(getGame(gameId).status).toBe('active');
+    expect(gameManager.getGame(gameId).status).toBe('active');
   });
 
   it('after both first moves there is no first-move deadline (the activity check takes over)', () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['e2e4', 'e7e5']);
 
-    expect(getGameView(getGame(gameId)).firstMoveMsLeft).toBeNull();
+    expect(getGameView(gameManager.getGame(gameId)).firstMoveMsLeft).toBeNull();
     jest.advanceTimersByTime(120_000);
-    expect(getGame(gameId).status).toBe('active');
+    expect(gameManager.getGame(gameId).status).toBe('active');
   });
 
   it('an action arriving after the deadline (before the timer ran) is refused: GAME_OVER', () => {
     const { gameId, alice } = activeGame();
-    const game = getGame(gameId);
+    const game = gameManager.getGame(gameId);
 
     jest.setSystemTime(Date.now() + 60_500); // time passes, the timer has not run yet
 
-    expect(() => makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
       expect.objectContaining({ code: 'GAME_OVER' }),
     );
     expect(game.result).toEqual({ winner: 'black', reason: 'no_first_move' });
@@ -646,7 +644,7 @@ describe("White's opening move (60 seconds)", () => {
   it('a game that ended early leaves no deadline timer behind (only the removal on the next tick)', () => {
     const { gameId, alice } = activeGame();
 
-    const game = resign(gameId, alice.playerId);
+    const game = gameManager.resign(gameId, alice.playerId);
 
     expect(game.result?.reason).toBe('resignation');
     expect(jest.getTimerCount()).toBe(1); // the game-removed event (see "a finished game leaves memory")
@@ -665,14 +663,14 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
 
   /** Ends the game one way; returns what the call returned (the finished game). */
   const endings: [string, (g: ReturnType<typeof activeGame>) => void][] = [
-    ['resignation', (g) => resign(g.gameId, g.alice.playerId)],
+    ['resignation', (g) => gameManager.resign(g.gameId, g.alice.playerId)],
     ['checkmate', (g) => play(g.gameId, g.alice, g.bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4'])],
     [
       'draw agreed',
       (g) => {
         play(g.gameId, g.alice, g.bob, ['e2e4', 'e7e5', 'g1f3', 'b8c6']);
-        offerDraw(g.gameId, g.alice.playerId);
-        acceptDraw(g.gameId, g.bob.playerId);
+        gameManager.offerDraw(g.gameId, g.alice.playerId);
+        gameManager.acceptDraw(g.gameId, g.bob.playerId);
       },
     ],
     [
@@ -686,7 +684,7 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
       'a player away for a minute',
       (g) => {
         play(g.gameId, g.alice, g.bob, ['e2e4']);
-        syncPresence(getGame(g.gameId), { white: true, black: false });
+        gameManager.updatePresence(gameManager.getGame(g.gameId), { white: true, black: false });
         jest.advanceTimersByTime(60_000);
       },
     ],
@@ -703,7 +701,9 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
       const stopRemovals = onGameRemoved((id) => events.push(`removed ${id === g.gameId}`));
 
       end(g);
-      expect(() => getGame(g.gameId)).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
+      expect(() => gameManager.getGame(g.gameId)).toThrow(
+        expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
+      );
 
       jest.advanceTimersByTime(1); // the removal comes on the next tick (a 0 ms timer: about 1 ms)
       stopUpdates();
@@ -715,24 +715,24 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
 
   it('a finished game is not listed, counted or joinable: the slot is free at once', () => {
     const g = activeGame();
-    resign(g.gameId, g.alice.playerId);
+    gameManager.resign(g.gameId, g.alice.playerId);
 
-    expect(getCurrentGameOf(g.alice.playerId)).toBeNull();
-    expect(() => joinGame(g.gameId, g.bob)).toThrow(
+    expect(gameManager.getCurrentGameSummary(g.alice.playerId)).toBeNull();
+    expect(() => gameManager.joinAsPlayer(g.gameId, g.bob)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
-    expect(() => resign(g.gameId, g.bob.playerId)).toThrow(
+    expect(() => gameManager.resign(g.gameId, g.bob.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
   });
 
   it('clearGames cancels a pending game-removed event', () => {
     const g = activeGame();
-    resign(g.gameId, g.alice.playerId);
+    gameManager.resign(g.gameId, g.alice.playerId);
     const removed: string[] = [];
     const stop = onGameRemoved((id) => removed.push(id));
 
-    clearGames();
+    gameManager.clear();
     jest.advanceTimersByTime(1);
     stop();
 
@@ -744,7 +744,7 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
 /** Whether the game is still in server memory. */
 function hasGame(gameId: string): boolean {
   try {
-    getGame(gameId);
+    gameManager.getGame(gameId);
     return true;
   } catch {
     return false;
@@ -761,7 +761,7 @@ describe('a connected player who stops moving', () => {
 
   it('is not ended early: only their clock running out ends the game (on time)', () => {
     const { gameId, alice } = activeGame();
-    const game = makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    const game = gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
 
     const TEN_MIN = 600_000;
     jest.advanceTimersByTime(TEN_MIN - 1); // Black thinks almost all of their 10 minutes
@@ -787,22 +787,22 @@ describe('disconnects (syncPresence, 1 minute to come back)', () => {
   function gameAfterOpening() {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['e2e4', 'e7e5']);
-    return getGame(gameId);
+    return gameManager.getGame(gameId);
   }
 
   it('a player who goes away gets 60 s; reporting the same presence again changes nothing', () => {
     const game = gameAfterOpening();
 
-    expect(syncPresence(game, both)).toBe(false);
-    expect(syncPresence(game, blackGone)).toBe(true);
+    expect(gameManager.updatePresence(game, both)).toBe(false);
+    expect(gameManager.updatePresence(game, blackGone)).toBe(true);
     expect(getGameView(game).disconnectMsLeft).toEqual({ white: null, black: 60_000 });
-    expect(syncPresence(game, blackGone)).toBe(false);
+    expect(gameManager.updatePresence(game, blackGone)).toBe(false);
   });
 
   it("not back within 60 s â†’ that player loses (disconnected), even on the opponent's turn", () => {
     const game = gameAfterOpening(); // White to move
     jest.advanceTimersByTime(10_000);
-    syncPresence(game, blackGone);
+    gameManager.updatePresence(game, blackGone);
     const updates: string[] = [];
     const stop = onGameUpdated((g) => updates.push(g.result?.reason ?? ''));
 
@@ -819,10 +819,10 @@ describe('disconnects (syncPresence, 1 minute to come back)', () => {
 
   it('coming back in time cancels the countdown', () => {
     const game = gameAfterOpening();
-    syncPresence(game, blackGone);
+    gameManager.updatePresence(game, blackGone);
     jest.advanceTimersByTime(30_000);
 
-    expect(syncPresence(game, both)).toBe(true);
+    expect(gameManager.updatePresence(game, both)).toBe(true);
     expect(getGameView(game).disconnectMsLeft).toEqual({ white: null, black: null });
 
     jest.advanceTimersByTime(40_000); // past the old deadline
@@ -831,24 +831,24 @@ describe('disconnects (syncPresence, 1 minute to come back)', () => {
 
   it('a deadline that already passed ends the game on the next sync', () => {
     const game = gameAfterOpening();
-    syncPresence(game, blackGone);
+    gameManager.updatePresence(game, blackGone);
 
     jest.setSystemTime(Date.now() + 60_500); // the timer has not run yet
 
-    expect(syncPresence(game, both)).toBe(true);
+    expect(gameManager.updatePresence(game, both)).toBe(true);
     expect(game.result).toEqual({ winner: 'white', reason: 'disconnected' });
   });
 
   it('only for active games', () => {
     const alice = newPlayer();
-    const waiting = createGame(alice, 'white');
+    const waiting = gameManager.createGame(alice, 'white');
 
-    expect(syncPresence(waiting, { white: false, black: false })).toBe(false);
+    expect(gameManager.updatePresence(waiting, { white: false, black: false })).toBe(false);
     expect(getGameView(waiting).disconnectMsLeft).toEqual({ white: null, black: null });
   });
 });
 
-describe('getCurrentGameOf (GET /me/game, one game at most, #175)', () => {
+describe('getCurrentGameSummary (GET /me/game, one game at most, #175)', () => {
   beforeEach(() => {
     jest.useFakeTimers();
   });
@@ -858,10 +858,10 @@ describe('getCurrentGameOf (GET /me/game, one game at most, #175)', () => {
 
   it('a waiting game: your color, nobody yet', () => {
     const alice = newPlayer();
-    const { gameId, createdAt } = createGame(alice, 'black');
-    createGame(newPlayer(), 'white'); // someone else's
+    const { gameId, createdAt } = gameManager.createGame(alice, 'black');
+    gameManager.createGame(newPlayer(), 'white'); // someone else's
 
-    expect(getCurrentGameOf(alice.playerId)).toEqual({
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toEqual({
       gameId,
       status: 'waiting',
       yourColor: 'black',
@@ -875,29 +875,29 @@ describe('getCurrentGameOf (GET /me/game, one game at most, #175)', () => {
 
   it('a game being played, for each player: their color and the opponent (a name, no id)', () => {
     const { gameId, alice, bob } = activeGame();
-    makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
+    gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' });
 
-    expect(getCurrentGameOf(alice.playerId)).toMatchObject({
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toMatchObject({
       gameId,
       status: 'active',
       yourColor: 'white',
       opponent: { name: bob.name },
       movesPlayed: 1,
     });
-    expect(getCurrentGameOf(bob.playerId)?.opponent).toEqual({ name: alice.name });
+    expect(gameManager.getCurrentGameSummary(bob.playerId)?.opponent).toEqual({ name: alice.name });
   });
 
   it('no game → null', () => {
-    createGame(newPlayer(), 'white');
-    expect(getCurrentGameOf(newPlayer().playerId)).toBeNull();
+    gameManager.createGame(newPlayer(), 'white');
+    expect(gameManager.getCurrentGameSummary(newPlayer().playerId)).toBeNull();
   });
 
   it('a game whose deadline passed is finished first, so it is left out', () => {
     const { gameId, alice } = activeGame();
-    const game = getGame(gameId);
+    const game = gameManager.getGame(gameId);
     jest.setSystemTime(Date.now() + 60_500); // White missed the opening move; no timer ran
 
-    expect(getCurrentGameOf(alice.playerId)).toBeNull();
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toBeNull();
     expect(game.result).toEqual({ winner: 'black', reason: 'no_first_move' });
   });
 });
@@ -915,62 +915,62 @@ describe('a waiting game whose creator is away (1 minute, then removed)', () => 
 
   it('a creator who never connects: the game is removed 1 minute after creation', () => {
     const alice = newPlayer();
-    const { gameId } = createGame(alice, 'white');
+    const { gameId } = gameManager.createGame(alice, 'white');
 
     jest.advanceTimersByTime(CREATOR_AWAY_TIMEOUT_MS - 1);
-    expect(getGame(gameId).status).toBe('waiting');
+    expect(gameManager.getGame(gameId).status).toBe('waiting');
 
     jest.advanceTimersByTime(1);
-    expect(() => getGame(gameId)).toThrow(notFound);
-    expect(() => joinGame(gameId, newPlayer())).toThrow(notFound);
+    expect(() => gameManager.getGame(gameId)).toThrow(notFound);
+    expect(() => gameManager.joinAsPlayer(gameId, newPlayer())).toThrow(notFound);
   });
 
   it('while the creator is connected the game stays, however long', () => {
     const alice = newPlayer();
-    const game = createGame(alice, 'black');
+    const game = gameManager.createGame(alice, 'black');
 
-    expect(syncPresence(game, { white: false, black: true })).toBe(false); // nothing to send
+    expect(gameManager.updatePresence(game, { white: false, black: true })).toBe(false); // nothing to send
     jest.advanceTimersByTime(10 * CREATOR_AWAY_TIMEOUT_MS);
 
-    expect(getGame(game.gameId).status).toBe('waiting');
+    expect(gameManager.getGame(game.gameId).status).toBe('waiting');
   });
 
   it('the creator leaving starts the minute; coming back in time cancels it', () => {
     const alice = newPlayer();
-    const game = createGame(alice, 'white');
+    const game = gameManager.createGame(alice, 'white');
     const here = { white: true, black: false };
-    syncPresence(game, here);
+    gameManager.updatePresence(game, here);
 
     jest.advanceTimersByTime(5 * 60_000);
-    syncPresence(game, nobody);
+    gameManager.updatePresence(game, nobody);
     jest.advanceTimersByTime(30_000);
-    syncPresence(game, here);
+    gameManager.updatePresence(game, here);
     jest.advanceTimersByTime(2 * CREATOR_AWAY_TIMEOUT_MS);
-    expect(getGame(game.gameId).status).toBe('waiting');
+    expect(gameManager.getGame(game.gameId).status).toBe('waiting');
 
-    syncPresence(game, nobody);
+    gameManager.updatePresence(game, nobody);
     jest.advanceTimersByTime(CREATOR_AWAY_TIMEOUT_MS);
-    expect(() => getGame(game.gameId)).toThrow(notFound);
+    expect(() => gameManager.getGame(game.gameId)).toThrow(notFound);
   });
 
   it('reporting "away" again does not restart the minute', () => {
     const alice = newPlayer();
-    const game = createGame(alice, 'white');
+    const game = gameManager.createGame(alice, 'white');
 
     jest.advanceTimersByTime(40_000);
-    syncPresence(game, nobody);
+    gameManager.updatePresence(game, nobody);
     jest.advanceTimersByTime(20_000);
 
-    expect(() => getGame(game.gameId)).toThrow(notFound);
+    expect(() => gameManager.getGame(game.gameId)).toThrow(notFound);
   });
 
   it('a minute that has passed counts even before the timer runs', () => {
     const alice = newPlayer();
-    const { gameId } = createGame(alice, 'white');
+    const { gameId } = gameManager.createGame(alice, 'white');
     jest.setSystemTime(Date.now() + CREATOR_AWAY_TIMEOUT_MS); // no timer has run
 
-    expect(getCurrentGameOf(alice.playerId)).toBeNull();
-    expect(() => getGame(gameId)).toThrow(notFound);
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toBeNull();
+    expect(() => gameManager.getGame(gameId)).toThrow(notFound);
   });
 
   it('once someone joins, the rule is over: the game is active past the minute', () => {
@@ -979,69 +979,71 @@ describe('a waiting game whose creator is away (1 minute, then removed)', () => 
 
     jest.advanceTimersByTime(2 * CREATOR_AWAY_TIMEOUT_MS);
 
-    expect(getGame(gameId).status).toBe('active');
+    expect(gameManager.getGame(gameId).status).toBe('active');
   });
 });
 
 describe('cancelWaitingGame', () => {
   it('the creator cancels before anyone joined → the game is gone', () => {
     const alice = newPlayer();
-    const { gameId } = createGame(alice, 'white');
+    const { gameId } = gameManager.createGame(alice, 'white');
 
-    cancelWaitingGame(gameId, alice.playerId);
+    gameManager.cancelWaitingGame(gameId, alice.playerId);
 
-    expect(() => getGame(gameId)).toThrow(expect.objectContaining({ code: 'GAME_NOT_FOUND' }));
-    expect(() => joinGame(gameId, newPlayer())).toThrow(
+    expect(() => gameManager.getGame(gameId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
-    expect(getCurrentGameOf(alice.playerId)).toBeNull();
+    expect(() => gameManager.joinAsPlayer(gameId, newPlayer())).toThrow(
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
+    );
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toBeNull();
   });
 
   it('someone already joined → 409 GAME_NOT_WAITING, the game goes on', () => {
     const { gameId, alice, bob } = activeGame();
 
     for (const player of [alice, bob]) {
-      expect(() => cancelWaitingGame(gameId, player.playerId)).toThrow(
+      expect(() => gameManager.cancelWaitingGame(gameId, player.playerId)).toThrow(
         expect.objectContaining({ code: 'GAME_NOT_WAITING', statusCode: 409 }),
       );
     }
-    expect(getGame(gameId).status).toBe('active');
+    expect(gameManager.getGame(gameId).status).toBe('active');
   });
 
   it('not the creator, or an unknown game → 404 GAME_NOT_FOUND (#188)', () => {
-    const { gameId } = createGame(newPlayer(), 'black');
+    const { gameId } = gameManager.createGame(newPlayer(), 'black');
 
-    expect(() => cancelWaitingGame(gameId, newPlayer().playerId)).toThrow(
+    expect(() => gameManager.cancelWaitingGame(gameId, newPlayer().playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
-    expect(() => cancelWaitingGame('ABCDEFGH', newPlayer().playerId)).toThrow(
+    expect(() => gameManager.cancelWaitingGame('ABCDEFGH', newPlayer().playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
-    expect(getGame(gameId).status).toBe('waiting');
+    expect(gameManager.getGame(gameId).status).toBe('waiting');
   });
 });
 
 describe('removeStaleWaitingGames', () => {
   it('removes games nobody joined in time, keeps the rest', () => {
     const [alice, bob, carol] = [newPlayer(), newPlayer(), newPlayer()];
-    const waiting = createGame(alice, 'white');
-    const active = createGame(carol, 'white'); // one game per player (#175)
-    joinGame(active.gameId, bob);
+    const waiting = gameManager.createGame(alice, 'white');
+    const active = gameManager.createGame(carol, 'white'); // one game per player (#175)
+    gameManager.joinAsPlayer(active.gameId, bob);
 
     const later = Date.now() + WAITING_GAME_TTL_MS + 1;
-    const removed = removeStaleWaitingGames(later);
+    const removed = gameManager.removeStaleWaitingGames(later);
 
     expect(removed).toBe(1);
-    expect(() => getGame(waiting.gameId)).toThrow('Game not found');
-    expect(getGame(active.gameId).status).toBe('active');
+    expect(() => gameManager.getGame(waiting.gameId)).toThrow('Game not found');
+    expect(gameManager.getGame(active.gameId).status).toBe('active');
   });
 
   it('keeps waiting games that are still young', () => {
     const alice = newPlayer();
-    const game = createGame(alice, 'black');
+    const game = gameManager.createGame(alice, 'black');
 
-    expect(removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS - 1000)).toBe(0);
-    expect(getGame(game.gameId).status).toBe('waiting');
+    expect(gameManager.removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS - 1000)).toBe(0);
+    expect(gameManager.getGame(game.gameId).status).toBe('waiting');
   });
 });
 
@@ -1069,15 +1071,15 @@ describe('the game-removed event', () => {
 
   it('a cancelled waiting game', () => {
     const alice = newPlayer();
-    const { gameId } = createGame(alice, 'white');
+    const { gameId } = gameManager.createGame(alice, 'white');
 
-    cancelWaitingGame(gameId, alice.playerId);
+    gameManager.cancelWaitingGame(gameId, alice.playerId);
 
     expect(events).toEqual([`removed ${gameId}`]);
   });
 
   it('a waiting game whose creator was away for the minute', () => {
-    const { gameId } = createGame(newPlayer(), 'white');
+    const { gameId } = gameManager.createGame(newPlayer(), 'white');
 
     jest.advanceTimersByTime(CREATOR_AWAY_TIMEOUT_MS);
 
@@ -1085,22 +1087,22 @@ describe('the game-removed event', () => {
   });
 
   it('the 4-hour cleanup: only the games it removes', () => {
-    const stale = createGame(newPlayer(), 'white');
-    syncPresence(stale, { white: true, black: false }); // creator still there: only the cleanup removes it
+    const stale = gameManager.createGame(newPlayer(), 'white');
+    gameManager.updatePresence(stale, { white: true, black: false }); // creator still there: only the cleanup removes it
     const { gameId: activeId } = activeGame();
     events = [];
 
-    removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS + 1);
+    gameManager.removeStaleWaitingGames(Date.now() + WAITING_GAME_TTL_MS + 1);
 
     expect(events).toEqual([`removed ${stale.gameId}`]);
-    expect(getGame(activeId).status).toBe('active');
+    expect(gameManager.getGame(activeId).status).toBe('active');
   });
 
   it('a game that ends: after its last update (the result), on the next tick (#177)', () => {
     const { gameId, alice } = activeGame();
     events = [];
 
-    resign(gameId, alice.playerId);
+    gameManager.resign(gameId, alice.playerId);
     expect(events).toEqual([`updated ${gameId} finished`]);
 
     jest.advanceTimersByTime(1);
@@ -1113,5 +1115,54 @@ describe('the game-removed event', () => {
     jest.advanceTimersByTime(1);
 
     expect(events.filter((event) => event.startsWith('removed'))).toEqual([]);
+  });
+});
+
+describe('GameManager (GitHub issue #217)', () => {
+  it('each instance owns its own games: nothing is shared between instances', () => {
+    const other = new GameManager();
+    const alice = newPlayer();
+    const game = other.createGame(alice, 'white');
+
+    expect(other.findGame(game.gameId)).toBe(game);
+    expect(gameManager.findGame(game.gameId)).toBeUndefined();
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toBeNull();
+    expect(other.getLiveGameStats()).toMatchObject({ waiting: 1, active: 0 });
+    expect(gameManager.getLiveGameStats()).toMatchObject({ waiting: 0, active: 0 });
+
+    other.clear();
+    expect(other.findGame(game.gameId)).toBeUndefined();
+  });
+
+  it('a method keeps working when called through the instance after clear()', () => {
+    const { gameId, alice } = activeGame();
+    gameManager.clear();
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
+      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
+    );
+    const again = activeGame();
+    expect(
+      gameManager.makeMove(again.gameId, again.alice.playerId, { from: 'e2', to: 'e4' }).moves,
+    ).toHaveLength(1);
+  });
+
+  it('a game holds its own timer (no separate map), cleared when the game ends', () => {
+    const { gameId, alice } = activeGame();
+    const game = gameManager.findGame(gameId)!;
+    expect(game.timer).not.toBeNull(); // the first-move deadline
+    expect(game.lastTakebackAt).toBeNull();
+
+    gameManager.resign(gameId, alice.playerId);
+    expect(game.timer).toBeNull();
+  });
+
+  it('clear() stops the timer of every game in memory', () => {
+    const waiting = gameManager.createGame(newPlayer(), 'white');
+    const { gameId } = activeGame();
+    const games = [gameManager.findGame(waiting.gameId)!, gameManager.findGame(gameId)!];
+    expect(games.map((game) => game.timer)).not.toContain(null);
+
+    gameManager.clear();
+    expect(games.map((game) => game.timer)).toEqual([null, null]);
   });
 });

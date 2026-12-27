@@ -13,7 +13,7 @@ import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
-import { clearGames, createBotGame } from '../../../src/services/games.service.js';
+import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSpectatorCounts, getSpectatorCount } from '../../../src/services/spectator-counts.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
@@ -59,7 +59,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  clearGames();
+  gameManager.clear();
   clearUsers();
   clearSpectatorCounts();
   setLogListener(undefined);
@@ -474,7 +474,12 @@ describe('one game per player (#175): no watching while you have a game', () => 
       { level: 1 },
       { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
     );
-    createBotGame({ playerId: carol.playerId, name: carol.name }, 'white', strength, null);
+    gameManager.createBotGame(
+      { playerId: carol.playerId, name: carol.name },
+      'white',
+      strength,
+      null,
+    );
 
     expect((await watching.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
   });
