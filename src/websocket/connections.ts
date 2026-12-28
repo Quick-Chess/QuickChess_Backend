@@ -8,7 +8,7 @@
  * user has at most one connection per game: opening the game again (another device or tab) takes
  * it over, and the older connection is closed.
  */
-import type { RawData, WebSocket } from 'ws';
+import type { WebSocket } from 'ws';
 import type { Player } from '../game/types.js';
 import type { MessageRateLimiter } from './message-rate-limiter.js';
 
@@ -36,21 +36,10 @@ export interface Connection {
   role?: ConnectionRole;
   /** A visitor's offer (#222): 'join' (an empty seat; `canWatch` too if public) or 'watch'. */
   offer?: 'join' | 'watch';
-  /**
-   * Messages that arrived while the session was still being checked, handled in order once
-   * 'authenticated' is sent and dropped if the connection is refused (ws-server.ts). Empty after.
-   */
-  heldMessages: HeldMessage[];
   /** Heartbeat: set to false before each ping, back to true when the pong arrives. */
   isAlive: boolean;
   /** How many messages this connection may still send (GitHub issue #1). */
   rateLimiter: MessageRateLimiter;
-}
-
-/** A message as `ws` delivered it, kept until the connection is accepted. */
-export interface HeldMessage {
-  data: RawData;
-  isBinary: boolean;
 }
 
 /** Every open connection, by its socket: the WebSocket layer's only map (GitHub issue #220). */

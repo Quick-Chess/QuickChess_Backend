@@ -92,7 +92,7 @@ better-auth's own log lines go to the `auth` service; their extra arguments are 
 top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.
 
 WebSocket errors use the same codes where they mean the same thing (`GAME_NOT_FOUND`,
-`INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `NOT_AUTHENTICATED`, `RATE_LIMITED`,
+`INTERNAL_ERROR`), plus `INVALID_MESSAGE`, `RATE_LIMITED`,
 `GAME_NOT_ACTIVE`, `GAME_OVER`, `NOT_YOUR_TURN`, `ILLEGAL_MOVE`, `DRAW_TOO_EARLY`,
 `DRAW_ALREADY_OFFERED` and `NO_DRAW_OFFER` (the rematch codes went with the rematch, #177;
 `GAME_OVER` is only for an action that arrives just after a deadline passed, before the game's

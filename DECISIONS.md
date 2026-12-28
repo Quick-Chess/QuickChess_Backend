@@ -3269,3 +3269,30 @@ missed; that is a monitoring number, so it's accepted.
 - the 24-hour numbers from the saved games, surviving a restart (`gameManager.clear()` plus
   `clearBotMonitoring()`), and the 24-hour window;
 - the admin route without `abortedByCause`.
+
+## Step 113 — Messages before 'authenticated' are ignored (GitHub issue #240)
+
+**Why:** since #163 the server held up to 10 messages that arrived while the session was being
+checked and ran them after `authenticated`, because the page sent a move right after a reload
+(an 11th got `NOT_AUTHENTICATED`). The frontend now sends nothing before `authenticated`: it shows
+"Connecting to the game…" instead of the board until then, and its socket client refuses to send
+(Quick-Chess/QuickChess_Frontend#1 / #141). Decided with the maintainer: no message should arrive
+before `authenticated`, and one that still does is ignored.
+
+**What changed:**
+
+- `handleMessage`: a connection without a player yet ignores the message, with no answer and no
+  log line (a client could flood it). It still counts against the rate limit, which runs first.
+- Gone: `MAX_HELD_MESSAGES`, `Connection.heldMessages` / `HeldMessage`, the replay after
+  `authenticated`, and the `NOT_AUTHENTICATED` error code.
+- `authenticated` stays the first message on every accepted connection; a refused one is only
+  closed.
+
+**Order:** merge after the frontend fix. A page without it may send a move in that moment, which
+is now lost.
+
+**Tests:** `tests/integration/websocket/ws-edge.test.ts` "before authenticated": a move sent
+meanwhile is never made and the connection gets `authenticated`, `game_state` (no move),
+`presence`, `opponent_presence` and no error; 11 early messages: none runs, no error; after
+`authenticated` a move runs as usual; a failed or refused check runs nothing. Fault-checked:
+answering an early message with an error fails 4 tests.

@@ -77,7 +77,6 @@ function openConnectionOf(player: TestPlayer, role: 'player' | 'spectator', game
     ip: undefined,
     player: { playerId: player.playerId, name: player.name },
     role,
-    heldMessages: [],
     isAlive: true,
     rateLimiter: {} as MessageRateLimiter,
   };
