@@ -6,12 +6,22 @@
  *
  * MAX_SPECTATORS_PER_GAME is 3 in the tests (tests/setup-env.ts).
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 import { createApp } from '../../../src/app.js';
+import { ConflictError } from '../../../src/lib/errors/index.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
 import { gameManager } from '../../../src/services/game-manager.js';
@@ -542,6 +552,68 @@ describe('one game per player (#175): no watching while you have a game', () => 
 
     expect(client.isClosed()).toBe(false);
     expect(spectatorsOf(gameId)).toBe(1);
+  });
+});
+
+describe('answers to the offer that come too late, or from a player (#222)', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** The refusal a game of their own gives (#175), as if it began while the answer was on its way. */
+  const playingElsewhere = () =>
+    new ConflictError('You already have a game: finish or cancel it first', {
+      code: 'GAME_IN_PROGRESS',
+      details: { gameId: 'ZZZZ2345', status: 'waiting' },
+    });
+
+  it("a player's 'watch' → error ALREADY_A_PLAYER; still the player, connection open", async () => {
+    const { gameId, white, black } = await playedGame();
+
+    white.send({ type: 'watch' });
+
+    expect(await white.waitFor((m) => m.type === 'error')).toMatchObject({
+      code: 'ALREADY_A_PLAYER',
+    });
+    expect(white.isClosed()).toBe(false);
+    expect(spectatorsOf(gameId)).toBe(0);
+    // Still White: the move is played.
+    white.send({ type: 'move', from: 'e2', to: 'e4' });
+    await black.waitFor(stateWith((game) => game.moves.length === 1));
+  });
+
+  it("'join' from a visitor whose own game began meanwhile (another tab) → closed with 4431; the seat stays empty", async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, { visibility: 'private' });
+    const visitor = await connect(gameId, await createTestPlayer());
+    await visitor.waitFor(isOffer);
+    jest.spyOn(gameManager, 'joinAsPlayer').mockImplementationOnce(() => {
+      throw playingElsewhere();
+    });
+
+    visitor.send({ type: 'join' });
+
+    expect(await visitor.closed).toEqual({
+      code: CLOSE_CODES.PLAYING_ANOTHER_GAME,
+      reason: 'You are playing another game',
+    });
+    expect(gameManager.findGame(gameId)).toMatchObject({ status: 'waiting' });
+  });
+
+  it("'watch' from a visitor whose own game began meanwhile → closed with 4431; not counted", async () => {
+    const { gameId, white } = await playedGame();
+    const visitor = await connect(gameId, await createTestPlayer());
+    await visitor.waitFor(isOffer);
+    jest.spyOn(gameManager, 'requireWatchable').mockImplementationOnce(() => {
+      throw playingElsewhere();
+    });
+
+    visitor.send({ type: 'watch' });
+
+    expect((await visitor.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
+    expect(visitor.received.filter(isState)).toEqual([]);
+    expect(spectatorsOf(gameId)).toBe(0);
+    expect(white.received.some(isCount(1))).toBe(false);
   });
 });
 
