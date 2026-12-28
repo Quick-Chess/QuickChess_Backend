@@ -205,14 +205,15 @@ describe('GET /public-games/:id', () => {
       await newAccount('bob'),
       await newAccount('carol'),
     ];
+    // dave's account was deleted: the database cleared its id, the side keeps the username (#232).
     const gameId = await save(
-      gameRow(alice.seat, { id: null, name: 'Deleted player' }, { visibility: 'public' }),
+      gameRow(alice.seat, { id: null, name: 'dave' }, { visibility: 'public' }),
     );
     const withBob = await played(alice.player, bob.player, 'public');
     ban('bob');
 
     expect((await get(`/public-games/${gameId}`, carol.cookie)).body.black).toEqual({
-      name: 'Deleted player',
+      name: 'dave',
       profile: null,
     });
     const res = await get(`/public-games/${withBob}`, carol.cookie);
