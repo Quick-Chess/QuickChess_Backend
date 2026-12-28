@@ -182,7 +182,10 @@ The website and the **Android app** use the cookies below (see
 - **Players in a game** are `{ name }` (the username). Account ids are never sent to browsers:
   the server tells a page which side it plays with `yourColor`.
 - **Errors:** no session (no cookie, an expired or deleted session, or a bad signature) →
-  `401 MISSING_TOKEN`: sign in again.
+  `401 MISSING_TOKEN`: sign in again. Most requests may trust the 5-minute cookie cache
+  (`qc.session_data`); starting a game (`POST /games`, `POST /games/bot`) reads the session from
+  the database, so a deleted account or an ended session can't start one with a copied cookie
+  (GitHub issue #215).
 - **Calls from another domain** (frontend at `chess.example.com`, API at
   `chess-api.example.com`): list the frontend in `CORS_ORIGINS`; the browser must call with
   `credentials: 'include'`. `*` is not accepted.

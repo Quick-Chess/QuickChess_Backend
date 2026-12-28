@@ -3296,3 +3296,32 @@ meanwhile is never made and the connection gets `authenticated`, `game_state` (n
 `presence`, `opponent_presence` and no error; 11 early messages: none runs, no error; after
 `authenticated` a move runs as usual; a failed or refused check runs nothing. Fault-checked:
 answering an early message with an error fails 4 tests.
+
+## Step 114 — Starting a game reads the session from the database (GitHub issue #215)
+
+**Why:** better-auth keeps a session in a signed cookie for 5 minutes (`SESSION.cookieCache`),
+so most requests don't read the database. Deleting an account clears that browser's cookies, but
+a copy of them elsewhere could still start a game for up to 5 minutes after the account was
+gone. That game couldn't be played (the WebSocket reads the database) and wasn't saved against
+the computer, but it sat in memory for an account that no longer existed. #233 already closed
+the other gap #215 named (a game started while the deletion runs: checked again last).
+
+**What changed:**
+
+- `requireCurrentPlayer` (`middlewares/require-player.ts`): `requirePlayer` with
+  `readPlayerSession(…, { uncached: true })`, as `requireAdmin` does. The games router uses it
+  for every POST (`POST /games`, `POST /games/bot`); its other routes keep the cookie cache. A
+  deleted account, or a session that has ended, gets `401 MISSING_TOKEN` at once.
+- Taking a seat is the WebSocket `join` message, and the socket reads the database already, so
+  nothing else that puts a player in a game uses the cache.
+
+**Cost:** one session read per game started. Games are started rarely next to the other
+requests, so the cookie cache still saves most reads.
+
+**Considered:** a short-lived in-memory set of deleted user ids. Rejected: one more in-memory
+variable, lost at a restart, and it wouldn't cover a session ended by signing out or a ban.
+
+**Tests:** `tests/integration/http/delete-account.test.ts`: a copied cookie with the cache
+cookie still reads `GET /me` after the deletion but gets `401 MISSING_TOKEN` from `POST /games`
+and `POST /games/bot`, with nothing in memory; a live account with the cache cookie still starts
+a game. Fault-checked: with `requirePlayer` on the POST routes the first test fails (201).
