@@ -384,6 +384,33 @@ describe('watching a waiting public game (#243: spectators never take the seat)'
     expect(gameManager.findGame(gameId)).toMatchObject({ status: 'waiting', white: null });
   });
 
+  // #247: the server can't tell a link visitor from the Spectate list's, so it offers both the
+  // seat and watching; the app offers a link visitor only the seat ("Join this game?").
+  it('one offer for every visitor (canWatch: true); join seats them, watch makes a spectator', async () => {
+    const alice = await createTestPlayer();
+    const gameId = await createGame(alice, { color: 'black', visibility: 'public' });
+    const creator = await connect(gameId, alice);
+    await creator.waitFor(isState);
+    const [fromList, fromLink] = [await createTestPlayer(), await createTestPlayer()];
+
+    const listClient = await connect(gameId, fromList);
+    const linkClient = await connect(gameId, fromLink);
+    expect(await listClient.waitFor(isOffer)).toEqual({ type: 'seat_available', canWatch: true });
+    expect(await linkClient.waitFor(isOffer)).toEqual({ type: 'seat_available', canWatch: true });
+    listClient.send({ type: 'watch' });
+    await listClient.waitFor(isState);
+    linkClient.send({ type: 'join' });
+
+    expect(await linkClient.waitFor(stateWith((game) => game.status === 'active'))).toMatchObject({
+      role: 'player',
+      yourColor: 'white',
+    });
+    expect(await listClient.waitFor(stateWith((game) => game.status === 'active'))).toMatchObject({
+      role: 'spectator',
+      yourColor: null,
+    });
+  });
+
   it('someone else joins by the link: the game starts and the spectator watches it', async () => {
     const alice = await createTestPlayer();
     const gameId = await createGame(alice, { color: 'black', visibility: 'public' });

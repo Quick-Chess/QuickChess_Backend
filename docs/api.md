@@ -72,7 +72,8 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
   `hintsUsed` (#142). `/me/past-games/:id` also has `hintPlies`: the plies (moves played before
   it) at which each hint was shown, for the replay.
 - **Both carry `visibility`** (`public` or `private`, #210): as the game was created (#201), saved
-  since #202; older games are `private`. For the app's badge; nothing changes it.
+  since #202; older games are `private`. For the app's badge; nothing changes it. The app words
+  it **Spectators On** (`public`: watchable live and a public replay) or **Off** (#247).
 - **A finished game leaves memory the moment it ends** (GitHub issue #177): the players get its
   last `game_state` (the result), then their connections close with `4000`. From then on the
   game id gives `404 GAME_NOT_FOUND` on `/games/:id` and on join; the game is read only from
@@ -203,14 +204,14 @@ is `private` unless its creator asks for `public` (`POST /games`, `POST /games/b
 changes. Every game view carries `visibility` and `spectators` (how many watch it now, each
 signed-in user once). `GET /games/:id`, always with a session:
 
-| Who is asking                        | Game                        | Answer                                                                                                                                                                                         |
-| ------------------------------------ | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| a player                             | waiting or being played     | `200 { ...game, role: "player", yourColor }`                                                                                                                                                   |
-| anyone else                          | waiting (private or public) | `200` a preview: `{ role: "visitor", gameId, status, visibility, creator, creatorColor, timeControl, canJoin: true, canWatch }`; never moves or clocks. `canWatch` is `true` for a public game |
-| anyone else                          | public, being played        | `200 { ...game, role: "spectator", yourColor: null }`                                                                                                                                          |
-| anyone else with a game of their own | any                         | `409 GAME_IN_PROGRESS`, `details: { gameId, status }` of theirs (one game per player, #175, #207): checked before the rows below                                                               |
-| anyone else                          | private, being played       | `403 GAME_PRIVATE` ("This game is private"). This says a game exists with that id: the maintainer's choice, over #188's 404                                                                    |
-| anyone                               | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                           |
+| Who is asking                        | Game                        | Answer                                                                                                                                                                                                                                                                                           |
+| ------------------------------------ | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| a player                             | waiting or being played     | `200 { ...game, role: "player", yourColor }`                                                                                                                                                                                                                                                     |
+| anyone else                          | waiting (private or public) | `200` a preview: `{ role: "visitor", gameId, status, visibility, creator, creatorColor, timeControl, canJoin: true, canWatch }`; never moves or clocks. `canWatch` is `true` for a public game (the Spectate list watches through it; the app offers a link or code visitor only the seat, #247) |
+| anyone else                          | public, being played        | `200 { ...game, role: "spectator", yourColor: null }`                                                                                                                                                                                                                                            |
+| anyone else with a game of their own | any                         | `409 GAME_IN_PROGRESS`, `details: { gameId, status }` of theirs (one game per player, #175, #207): checked before the rows below                                                                                                                                                                 |
+| anyone else                          | private, being played       | `403 GAME_PRIVATE` ("This game is private"). This says a game exists with that id: the maintainer's choice, over #188's 404                                                                                                                                                                      |
+| anyone                               | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                                                                                                                             |
 
 Admins get no special access. A visitor who chose to watch connects to the game WebSocket as a
 spectator ([websocket.md](websocket.md#spectators)); a spectator can't take the empty seat
