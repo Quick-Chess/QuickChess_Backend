@@ -4,7 +4,6 @@ import {
   cancelGameHandler,
   createGameHandler,
   getLiveGameHandler,
-  joinGameHandler,
 } from '../controllers/games.controller.js';
 import { requirePlayer } from '../middlewares/require-player.js';
 
@@ -22,5 +21,5 @@ gamesRouter.post('/', createGameHandler); // create a game, get its shareable id
 // one bot game at a time per player and MAX_BOT_GAMES protect the engine.
 gamesRouter.post('/bot', createBotGameHandler);
 gamesRouter.get('/:id', getLiveGameHandler); // your live game (its players only; anyone else: 404)
-gamesRouter.post('/:id/join', joinGameHandler); // take the empty seat (anyone signed in with the link)
+// Taking the empty seat is a WebSocket message, 'join' (#222): there is no POST /games/:id/join.
 gamesRouter.delete('/:id', cancelGameHandler); // the creator cancels before anyone joined

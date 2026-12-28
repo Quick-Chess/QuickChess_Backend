@@ -1254,3 +1254,67 @@ describe('spectators on the game (GitHub issue #220)', () => {
     expect(gameManager.countAllSpectators()).toBe(3);
   });
 });
+
+describe('who someone is on the WebSocket (getSocketAccess, requireWatchable; GitHub issue #222)', () => {
+  it('a player: their seat, in any status', () => {
+    const { gameId, alice } = activeGame();
+    expect(gameManager.getSocketAccess(gameId, alice.playerId)).toMatchObject({ role: 'player' });
+  });
+
+  it('anyone else, a waiting game: offered the seat; watching too when it is public', () => {
+    const [alice, bob] = [newPlayer(), newPlayer()];
+    const privateGame = gameManager.createGame(alice, 'white');
+    expect(gameManager.getSocketAccess(privateGame.gameId, bob.playerId)).toMatchObject({
+      role: 'visitor',
+      offer: 'join',
+      canWatch: false,
+    });
+    gameManager.cancelWaitingGame(privateGame.gameId, alice.playerId);
+
+    const publicGame = gameManager.createGame(alice, 'white', 'public');
+    expect(gameManager.getSocketAccess(publicGame.gameId, bob.playerId)).toMatchObject({
+      role: 'visitor',
+      offer: 'join',
+      canWatch: true,
+    });
+    // Nobody is seated by being offered.
+    expect(publicGame.black).toBeNull();
+  });
+
+  it('anyone else, a game being played: offered watching (public), refused (private)', () => {
+    const [alice, bob, carol] = [newPlayer(), newPlayer(), newPlayer()];
+    const publicGame = gameManager.createGame(alice, 'white', 'public');
+    gameManager.joinAsPlayer(publicGame.gameId, bob);
+    expect(gameManager.getSocketAccess(publicGame.gameId, carol.playerId)).toMatchObject({
+      role: 'visitor',
+      offer: 'watch',
+    });
+
+    const { gameId: privateId } = activeGame();
+    expect(() => gameManager.getSocketAccess(privateId, carol.playerId)).toThrow(
+      expect.objectContaining({ code: 'GAME_PRIVATE' }),
+    );
+  });
+
+  it('someone with a game of their own: GAME_IN_PROGRESS, offered nothing', () => {
+    const [alice, carol] = [newPlayer(), newPlayer()];
+    const { gameId } = gameManager.createGame(alice, 'white', 'public');
+    gameManager.createGame(carol, 'white');
+    expect(() => gameManager.getSocketAccess(gameId, carol.playerId)).toThrow(
+      expect.objectContaining({ code: 'GAME_IN_PROGRESS' }),
+    );
+    expect(() => gameManager.requireWatchable(gameId, carol.playerId)).toThrow(
+      expect.objectContaining({ code: 'GAME_IN_PROGRESS' }),
+    );
+  });
+
+  it('requireWatchable: a public game only', () => {
+    const [alice, bob] = [newPlayer(), newPlayer()];
+    const publicGame = gameManager.createGame(alice, 'white', 'public');
+    expect(gameManager.requireWatchable(publicGame.gameId, bob.playerId)).toBe(publicGame);
+    const { gameId: privateId } = activeGame();
+    expect(() => gameManager.requireWatchable(privateId, bob.playerId)).toThrow(
+      expect.objectContaining({ code: 'GAME_PRIVATE' }),
+    );
+  });
+});

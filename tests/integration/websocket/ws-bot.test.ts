@@ -338,6 +338,8 @@ describe('hints over the WebSocket (#142)', () => {
     await client.waitFor((m) => m.type === 'game_state');
     const carol = await createTestPlayer();
     const spectator = await connect(gameId, carol.cookie);
+    await spectator.waitFor((m) => m.type === 'seat_taken'); // the offer (#222)
+    spectator.send({ type: 'watch' });
     expect(await spectator.waitFor((m) => m.type === 'game_state')).toMatchObject({
       role: 'spectator',
       yourColor: null,

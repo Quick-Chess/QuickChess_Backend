@@ -204,6 +204,12 @@ function abortedResult(cause: AbortCause): GameResult {
   return { winner: null, reason: 'aborted', abortedBecause: cause };
 }
 
+/** Who a user is on a game's WebSocket (getSocketAccess). */
+export type SocketAccess =
+  | { game: Game; role: 'player' }
+  | { game: Game; role: 'visitor'; offer: 'join'; canWatch: boolean }
+  | { game: Game; role: 'visitor'; offer: 'watch' };
+
 export class GameManager {
   /** The only map of live games (GitHub issue #217): waiting and active games, by id. */
   private readonly games = new Map<string, Game>();
@@ -328,17 +334,36 @@ export class GameManager {
   }
 
   /**
-   * Who this signed-in user may be on the game's WebSocket (#201): a player, or a spectator of a
-   * public game (waiting or being played). Throws 404 GAME_NOT_FOUND (no such game),
-   * 409 GAME_IN_PROGRESS (anyone but its players who has a game of their own, #175) or
-   * 403 GAME_PRIVATE (a private game, to anyone but its players).
+   * Who this signed-in user is on the game's WebSocket (GitHub issues #201, #222): one of its
+   * players, or a visitor, offered
+   *   'join'   a waiting game: its empty seat (canWatch: a public one may be watched instead)
+   *   'watch'  a public game being played (or finished, while it is saved)
+   * Nobody is seated or watching just by connecting: the visitor answers (joinAsPlayer,
+   * requireWatchable). Throws 404 GAME_NOT_FOUND (no such game), 409 GAME_IN_PROGRESS (anyone but
+   * its players who has a game of their own, #175) or 403 GAME_PRIVATE (a private game already
+   * being played, to anyone but its players).
    */
-  getSocketRole(gameId: string, playerId: string): { game: Game; role: 'player' | 'spectator' } {
+  getSocketAccess(gameId: string, playerId: string): SocketAccess {
     const game = this.getGame(gameId);
     if (getColorOf(game, playerId)) return { game, role: 'player' };
     watchGameEligibility(this.findCurrentGameOf(playerId));
-    if (game.visibility === 'public') return { game, role: 'spectator' };
+    if (game.status === 'waiting') {
+      return { game, role: 'visitor', offer: 'join', canWatch: game.visibility === 'public' };
+    }
+    if (game.visibility === 'public') return { game, role: 'visitor', offer: 'watch' };
     throw privateGameError();
+  }
+
+  /**
+   * May this user watch the game (GitHub issue #222)? Public only (403 GAME_PRIVATE), and not
+   * while they have a game of their own (409 GAME_IN_PROGRESS, #175). The spectator limit is the
+   * WebSocket layer's (it counts connections).
+   */
+  requireWatchable(gameId: string, playerId: string): Game {
+    const game = this.getGame(gameId);
+    if (game.visibility !== 'public') throw privateGameError();
+    watchGameEligibility(this.findCurrentGameOf(playerId));
+    return game;
   }
 
   /**

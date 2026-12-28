@@ -15,6 +15,7 @@ import { createApp } from '../../../src/app.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
 import { gameManager } from '../../../src/services/game-manager.js';
+import { takeSeat } from '../../support/join.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {
   attachWebSocketServer,
@@ -121,15 +122,18 @@ async function createGame(
   return res.body.gameId as string;
 }
 
-function join(player: TestPlayer, gameId: string) {
-  return request(server).post(`/games/${gameId}/join`).set('Cookie', player.cookie);
+/** Seat a player who isn't connected to this game (setup; 'join' itself is tested below, #222). */
+function join(player: TestPlayer, gameId: string): void {
+  takeSeat(gameId, player);
 }
+
+const isOffer = (m: Message) => m.type === 'seat_available' || m.type === 'seat_taken';
 
 /** A public (or private) game being played: Alice White, Bob Black, both connected. */
 async function playedGame(visibility: 'public' | 'private' = 'public') {
   const [alice, bob] = [await createTestPlayer(), await createTestPlayer()];
   const gameId = await createGame(alice, { color: 'white', visibility });
-  await join(bob, gameId).expect(200);
+  join(bob, gameId);
   const white = await connect(gameId, alice);
   const black = await connect(gameId, bob);
   await white.waitFor(isState);
@@ -137,28 +141,42 @@ async function playedGame(visibility: 'public' | 'private' = 'public') {
   return { gameId, alice, bob, white, black };
 }
 
-/** Connect as a spectator and wait for the first state. */
+/**
+ * Connect, answer the offer with 'watch' (#222), and wait for the first state. Someone already
+ * watching (another tab) gets no offer: their new connection takes the watching over (#220).
+ */
 async function watch(gameId: string, player?: TestPlayer): Promise<Client> {
   const client = await connect(gameId, player ?? (await createTestPlayer()));
+  const first = await client.waitFor((m) => isOffer(m) || isState(m));
+  if (isOffer(first)) client.send({ type: 'watch' });
   await client.waitFor(isState);
   return client;
 }
 
 describe('who may watch', () => {
-  it('a private game, waiting or being played → closed with 4403 "This game is private"; nothing sent', async () => {
-    const alice = await createTestPlayer();
-    const waiting = await createGame(alice, { visibility: 'private' });
-    const { gameId: played } = await playedGame('private');
-    const mallory = await createTestPlayer();
+  it('a private game being played → closed with 4403 "This game is private"; nothing sent', async () => {
+    const { gameId } = await playedGame('private');
+    const client = await connect(gameId, await createTestPlayer());
 
-    for (const gameId of [waiting, played]) {
-      const client = await connect(gameId, mallory);
-      expect(await client.closed).toEqual({
-        code: CLOSE_CODES.GAME_PRIVATE,
-        reason: 'This game is private',
-      });
-      expect(client.received.filter((m) => m.type !== 'authenticated')).toEqual([]);
-    }
+    expect(await client.closed).toEqual({
+      code: CLOSE_CODES.GAME_PRIVATE,
+      reason: 'This game is private',
+    });
+    expect(client.received.filter((m) => m.type !== 'authenticated')).toEqual([]);
+  });
+
+  it('a private game waiting: offered the seat only (#222); watching it → error GAME_PRIVATE', async () => {
+    const gameId = await createGame(await createTestPlayer(), { visibility: 'private' });
+    const client = await connect(gameId, await createTestPlayer());
+
+    expect(await client.waitFor(isOffer)).toEqual({ type: 'seat_available', canWatch: false });
+    client.send({ type: 'watch' });
+
+    expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
+      code: 'GAME_PRIVATE',
+    });
+    expect(client.isClosed()).toBe(false);
+    expect(client.received.filter(isState)).toEqual([]);
   });
 
   it('no such game → 4404, as before', async () => {
@@ -176,6 +194,10 @@ describe('who may watch', () => {
       type: 'authenticated',
       player: { name: carol.name },
     });
+    // Offered to watch (#222): nothing of the game, and not counted, until they say yes.
+    expect(await client.waitFor(isOffer)).toEqual({ type: 'seat_taken' });
+    expect(spectatorsOf(gameId)).toBe(0);
+    client.send({ type: 'watch' });
     const state = await client.waitFor(isState);
     expect(state).toMatchObject({
       type: 'game_state',
@@ -292,7 +314,7 @@ describe('what spectators and players get', () => {
 });
 
 describe('the limit (MAX_SPECTATORS_PER_GAME, 3 in tests)', () => {
-  it('the 4th person → closed with 4430; a watcher opening it again still connects (takeover)', async () => {
+  it('the 4th person to watch → closed with 4430; a watcher opening it again still connects (takeover)', async () => {
     const { gameId } = await playedGame();
     const watchers = [await createTestPlayer(), await createTestPlayer(), await createTestPlayer()];
     for (const watcher of watchers) await watch(gameId, watcher);
@@ -300,6 +322,8 @@ describe('the limit (MAX_SPECTATORS_PER_GAME, 3 in tests)', () => {
     setLogListener((entry) => logs.push(entry.details));
 
     const fourth = await connect(gameId, await createTestPlayer());
+    await fourth.waitFor(isOffer); // offered; refused when they answer (#222)
+    fourth.send({ type: 'watch' });
     expect(await fourth.closed).toEqual({
       code: CLOSE_CODES.SPECTATORS_FULL,
       reason: 'Too many spectators',
@@ -341,7 +365,7 @@ describe('watching a waiting public game, then taking the seat (one connection)'
     });
     await creator.waitFor(isCount(1));
 
-    await join(carol, gameId).expect(200);
+    client.send({ type: 'join' }); // on the same connection (#222)
 
     const asPlayer = await client.waitFor(
       (m) => m.type === 'game_state' && m.role === 'player' && m.yourColor === 'white',
@@ -365,20 +389,22 @@ describe('watching a waiting public game, then taking the seat (one connection)'
     expect(moved.game).toMatchObject({ disconnectMsLeft: { white: null, black: null } });
   });
 
-  it('another spectator who comes second to the seat keeps watching (409 GAME_FULL)', async () => {
+  it('another spectator who comes second to the seat keeps watching (error GAME_FULL)', async () => {
     const alice = await createTestPlayer();
     const gameId = await createGame(alice, { visibility: 'public' });
     const [carol, dave] = [await createTestPlayer(), await createTestPlayer()];
-    await watch(gameId, carol);
+    const carolClient = await watch(gameId, carol);
     const daveClient = await watch(gameId, dave);
 
-    await join(carol, gameId).expect(200);
-    const refused = await join(dave, gameId);
+    carolClient.send({ type: 'join' });
+    daveClient.send({ type: 'join' });
 
-    expect(refused.status).toBe(409);
-    expect(refused.body.error.code).toBe('GAME_FULL');
+    expect(await daveClient.waitFor((m) => m.type === 'error')).toMatchObject({
+      code: 'GAME_FULL',
+    });
     const state = await daveClient.waitFor(stateWith((game) => game.status === 'active'));
     expect(state).toMatchObject({ role: 'spectator', yourColor: null });
+    expect(daveClient.isClosed()).toBe(false);
   });
 
   it('the creator cancels the waiting game → spectators are closed with 4000', async () => {
@@ -468,7 +494,7 @@ describe('one game per player (#175): no watching while you have a game', () => 
     const watching = await watch(gameId, carol);
     const other = await createGame(await createTestPlayer(), {});
 
-    await join(carol, other).expect(200);
+    join(carol, other);
 
     expect((await watching.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
   });
@@ -499,7 +525,7 @@ describe('one game per player (#175): no watching while you have a game', () => 
     const carol = await createTestPlayer();
     const watching = await watch(gameId, carol);
 
-    await join(carol, gameId).expect(200);
+    watching.send({ type: 'join' });
 
     const state = await watching.waitFor(stateWith((game) => game.status === 'active'));
     expect(state).toMatchObject({ role: 'player' });

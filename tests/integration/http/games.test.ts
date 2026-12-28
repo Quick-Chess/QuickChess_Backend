@@ -1,6 +1,7 @@
 /**
- * Games: create (POST /games), read (GET /games/:id, its players only: #188), join
- * (POST /games/:id/join), cancel (DELETE /games/:id).
+ * Games: create (POST /games), read (GET /games/:id, its players only: #188), cancel
+ * (DELETE /games/:id). Joining is the WebSocket message 'join' since #222 (no POST /games/:id/join);
+ * here it goes through the same GameManager method (tests/support/join.ts).
  */
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { request } from '../../support/request.js';
@@ -12,6 +13,7 @@ import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { createSessionFor } from '../../support/test-auth.js';
+import { tryTakeSeat } from '../../support/join.js';
 
 const app = createApp();
 
@@ -22,8 +24,12 @@ function createGame(player: TestPlayer, body?: object) {
   return body ? req.send(body) : req;
 }
 
-function joinGame(player: TestPlayer, gameId: string) {
-  return request(app).post(`/games/${gameId}/join`).set('Cookie', player.cookie);
+/** Take the seat as the WebSocket's 'join' does, then the player's read: { status, body }. */
+async function joinGame(player: TestPlayer, gameId: string) {
+  const joined = tryTakeSeat(gameId, player);
+  if (joined.status !== 200) return joined;
+  const read = await request(app).get(`/games/${gameId}`).set('Cookie', player.cookie);
+  return { status: read.status, body: read.body };
 }
 
 beforeEach(() => {
@@ -177,7 +183,7 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
   it('White and Black once it is played → 200, each with their own colour', async () => {
     const [alice, bob] = [await newPlayer(), await newPlayer()];
     const created = await createGame(alice, { color: 'white' });
-    await joinGame(bob, created.body.gameId).expect(200);
+    await joinGame(bob, created.body.gameId);
 
     const white = await read(alice, created.body.gameId);
     const black = await read(bob, created.body.gameId);
@@ -210,7 +216,7 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
   it('anyone else, a private game being played → 403 GAME_PRIVATE; an unknown id → 404 (#201)', async () => {
     const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
     const played = await createGame(alice);
-    await joinGame(bob, played.body.gameId).expect(200);
+    await joinGame(bob, played.body.gameId);
 
     const res = await read(carol, played.body.gameId);
     expect(res.status).toBe(403);
@@ -230,7 +236,7 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
     ];
     const publicWaiting = await createGame(alice, { visibility: 'public' });
     const publicPlayed = await createGame(bob, { visibility: 'public' });
-    await joinGame(dave, publicPlayed.body.gameId).expect(200);
+    await joinGame(dave, publicPlayed.body.gameId);
     const carolsGame = await createGame(carol);
 
     for (const gameId of [publicWaiting.body.gameId, publicPlayed.body.gameId]) {
@@ -265,7 +271,7 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
   it('an admin who is not in a private game → 403 too (no special access)', async () => {
     const [alice, bob] = [await newPlayer(), await newPlayer()];
     const created = await createGame(alice);
-    await joinGame(bob, created.body.gameId).expect(200);
+    await joinGame(bob, created.body.gameId);
 
     const res = await read(await createTestAdmin(), created.body.gameId);
 
@@ -281,7 +287,7 @@ describe('GET /games/:id (players; a preview or a spectator view for anyone else
       .set('Cookie', alice.cookie)
       .expect(204);
     const finished = await createGame(alice, { color: 'white' });
-    await joinGame(bob, finished.body.gameId).expect(200);
+    await joinGame(bob, finished.body.gameId);
     gameManager.resign(finished.body.gameId, bob.playerId);
 
     expect((await read(alice, cancelled.body.gameId)).status).toBe(404);
@@ -348,7 +354,7 @@ describe('public and private games (#201)', () => {
   it('a public game being played → the spectator view: the whole game, role spectator, no colour', async () => {
     const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
     const played = await createGame(alice, { color: 'white', visibility: 'public' });
-    await joinGame(bob, played.body.gameId).expect(200);
+    await joinGame(bob, played.body.gameId);
 
     const res = await read(carol, played.body.gameId);
 
@@ -372,7 +378,7 @@ describe('public and private games (#201)', () => {
   it('its players keep their own view of a public game (role player, their colour)', async () => {
     const [alice, bob] = [await newPlayer(), await newPlayer()];
     const played = await createGame(alice, { color: 'black', visibility: 'public' });
-    await joinGame(bob, played.body.gameId).expect(200);
+    await joinGame(bob, played.body.gameId);
 
     expect((await read(alice, played.body.gameId)).body).toMatchObject({
       role: 'player',
@@ -447,7 +453,7 @@ describe('DELETE /games/:id (cancel before anyone joined)', () => {
   });
 });
 
-describe('POST /games/:id/join', () => {
+describe('joining (the WebSocket message join, #222; POST /games/:id/join is gone)', () => {
   it('seats the second player in the empty seat and starts the game', async () => {
     const alice = await newPlayer();
     const bob = await newPlayer();
@@ -514,13 +520,19 @@ describe('POST /games/:id/join', () => {
     expect(res.body.error.code).toBe('GAME_NOT_FOUND');
   });
 
-  it('requires a login', async () => {
-    const alice = await newPlayer();
-    const created = await createGame(alice);
+  it('POST /games/:id/join no longer exists: 404, and the seat stays empty', async () => {
+    const [alice, bob] = [await newPlayer(), await newPlayer()];
+    const created = await createGame(alice, { color: 'white' });
 
-    const res = await request(app).post(`/games/${created.body.gameId}/join`);
+    const res = await request(app)
+      .post(`/games/${created.body.gameId}/join`)
+      .set('Cookie', bob.cookie);
 
-    expect(res.status).toBe(401);
+    expect(res.status).toBe(404);
+    expect(gameManager.findGame(created.body.gameId)).toMatchObject({
+      status: 'waiting',
+      black: null,
+    });
   });
 });
 
@@ -539,7 +551,7 @@ describe('one game per player (#175): 409 GAME_IN_PROGRESS with your game', () =
     expect(again.status).toBe(409);
     expect(again.body.error).toMatchObject(inProgress(gameId, 'waiting'));
 
-    await joinGame(bob, gameId).expect(200);
+    await joinGame(bob, gameId);
     for (const player of [alice, bob]) {
       const res = await createGame(player);
       expect(res.status).toBe(409);
@@ -547,7 +559,7 @@ describe('one game per player (#175): 409 GAME_IN_PROGRESS with your game', () =
     }
   });
 
-  it('POST /games/:id/join while your own game waits: refused, and both games stay as they were', async () => {
+  it('joining while your own game waits: refused, and both games stay as they were', async () => {
     const [alice, bob] = [await newPlayer(), await newPlayer()];
     const alices = (await createGame(alice).expect(201)).body.gameId as string;
     const bobs = (await createGame(bob).expect(201)).body.gameId as string;
@@ -563,11 +575,11 @@ describe('one game per player (#175): 409 GAME_IN_PROGRESS with your game', () =
   it('free again once the game is over: create and join work', async () => {
     const [alice, bob, carol] = [await newPlayer(), await newPlayer(), await newPlayer()];
     const { gameId } = (await createGame(alice).expect(201)).body;
-    await joinGame(bob, gameId).expect(200);
+    await joinGame(bob, gameId);
     gameManager.resign(gameId as string, alice.playerId);
 
     const next = await createGame(alice).expect(201);
-    await joinGame(bob, next.body.gameId).expect(200);
+    await joinGame(bob, next.body.gameId);
     await createGame(carol).expect(201);
   });
 });

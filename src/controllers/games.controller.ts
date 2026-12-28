@@ -27,20 +27,6 @@ export const createGameHandler: RequestHandler = (req, res) => {
 };
 
 /**
- * POST /games/:id/join (logged in) → 200 { ...game, yourColor }.
- * Already a player in it → the same game, unchanged.
- * 404 GAME_NOT_FOUND, 409 GAME_IN_PROGRESS (you have another game, #175), 409 GAME_FULL (both
- * seats taken by others).
- */
-export const joinGameHandler: RequestHandler = (req, res) => {
-  const { id: gameId } = gameIdSchema.parse(req.params);
-  const player = getPlayer(res);
-
-  const game = gameManager.joinAsPlayer(gameId, player);
-  res.json(getGameViewForPlayer(game, player.playerId));
-};
-
-/**
  * DELETE /games/:id (the creator only) → 204: cancel a game nobody has joined.
  * 404 GAME_NOT_FOUND (no such game, or not yours), 409 GAME_NOT_WAITING (someone already joined).
  */

@@ -12,6 +12,9 @@ import type { RawData, WebSocket } from 'ws';
 import type { Player } from '../game/types.js';
 import type { MessageRateLimiter } from './message-rate-limiter.js';
 
+/** Who a connection is in its game. */
+export type ConnectionRole = 'player' | 'spectator' | 'visitor';
+
 /** One open connection. */
 export interface Connection {
   /** A short random id that tells connections apart in the logs (`conn`). */
@@ -24,11 +27,15 @@ export interface Connection {
   /** Set once the session and the game have been checked ('authenticated' was sent). */
   player?: Player;
   /**
-   * Set with `player` (GitHub issue #201): one of the game's players, or a spectator of a public
-   * game. A spectator who takes the empty seat becomes a player on this same connection. A
-   * connection without a role is still being checked: it receives no game updates.
+   * Set with `player`: one of the game's players (#86), a spectator of a public game (#201), or a
+   * visitor (#222): someone who isn't in the game yet and was offered to join it (`seat_available`)
+   * or to watch it (`seat_taken`), and gets no game updates until they do. A visitor or spectator
+   * who takes the empty seat becomes a player on this same connection. A connection without a
+   * role is still being checked: it receives nothing yet.
    */
-  role?: 'player' | 'spectator';
+  role?: ConnectionRole;
+  /** A visitor's offer (#222): 'join' (an empty seat; `canWatch` too if public) or 'watch'. */
+  offer?: 'join' | 'watch';
   /**
    * Messages that arrived while the session was still being checked, handled in order once
    * 'authenticated' is sent and dropped if the connection is refused (ws-server.ts). Empty after.
@@ -50,8 +57,8 @@ export interface HeldMessage {
 export const connectionsBySocket = new Map<WebSocket, Connection>();
 
 /**
- * The connections of a game that were accepted (they have a role): its players' and spectators'.
- * Connections still being checked receive nothing yet.
+ * The connections of a game that were accepted (they have a role): its players', spectators' and
+ * visitors'. Connections still being checked receive nothing yet.
  */
 export function connectionsIn(gameId: string): Connection[] {
   const found: Connection[] = [];
@@ -61,12 +68,16 @@ export function connectionsIn(gameId: string): Connection[] {
   return found;
 }
 
+/**
+ * The connections that hear the game (its players and spectators), not visitors still deciding
+ * (#222): they see nothing of the game until they join or watch.
+ */
+export function audienceOf(gameId: string): Connection[] {
+  return connectionsIn(gameId).filter((c) => c.role !== 'visitor');
+}
+
 /** Does this user have an accepted connection to this game, in this role? */
-export function hasConnection(
-  gameId: string,
-  playerId: string,
-  role: 'player' | 'spectator',
-): boolean {
+export function hasConnection(gameId: string, playerId: string, role: ConnectionRole): boolean {
   return connectionsIn(gameId).some((c) => c.role === role && c.player?.playerId === playerId);
 }
 
@@ -76,7 +87,7 @@ export function hasConnection(
  */
 export function findConnectionOf(
   playerId: string,
-): { gameId: string; role: 'player' | 'spectator' } | undefined {
+): { gameId: string; role: ConnectionRole } | undefined {
   for (const { gameId, role, player } of connectionsBySocket.values()) {
     if (role && player?.playerId === playerId) return { gameId, role };
   }

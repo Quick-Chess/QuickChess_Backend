@@ -25,7 +25,6 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `GET /players/:username`                             | a user              | `200 { username, joinedAt, stats: { human, bot } }`; `404 PLAYER_NOT_FOUND`                                              |
 | `GET /players/:username/public-games?cursor=&limit=` | a user              | `200 { games, nextCursor }`, newest first; `404 PLAYER_NOT_FOUND`                                                        |
 | `GET /games/:id`                                     | a user              | `200` by role ([below](#public-and-private-games)); `403`, `404`                                                         |
-| `POST /games/:id/join`                               | a user              | `200 { ...game, role, yourColor }`                                                                                       |
 | `DELETE /games/:id`                                  | the game's creator  | `204` — cancel before anyone joined                                                                                      |
 
 - **Public routes** are only those with `—` above, plus `/api/auth/*`. Every other route answers
@@ -208,8 +207,9 @@ signed-in user once). `GET /games/:id`, always with a session:
 | anyone                               | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                           |
 
 Admins get no special access. A visitor who chose to watch connects to the game WebSocket as a
-spectator ([websocket.md](websocket.md#spectators)); they may still take the empty seat
-(`POST /games/:id/join`) and then play on that same connection. Analysis stays the players'
+spectator ([websocket.md](websocket.md#spectators)); they may still take the empty seat (the
+WebSocket message `join`, #222) and then play on that same connection. Joining is only over the
+WebSocket: there is no `POST /games/:id/join` ([websocket.md](websocket.md#joining-and-watching)). Analysis stays the players'
 own (`/me/past-games`); watching gives no engine help.
 
 - `POST /games` body: `{ "color": "white" | "black" | "random", "visibility": "public" | "private" }`

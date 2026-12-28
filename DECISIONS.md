@@ -3159,3 +3159,53 @@ While the game is saved it stays in memory, finished: every action gets `409 GAM
 - WebSocket, with the save held open: a new connection gets the result; actions get `GAME_OVER`; then `game_saved` and `4000`.
 - A failing save over WebSocket: `saved: false`.
 - Spectators get no save status.
+
+## Step 109 — Join and watch over the WebSocket; no POST /games/:id/join (GitHub issue #222; #217 part 4 of 4)
+
+**What:** opening a game's link seats nobody. Someone who isn't one of its players connects as a **visitor** (`role: 'visitor'` on the connection) and gets an offer:
+
+- `seat_available { canWatch }` for a waiting game;
+- `seat_taken` for a public game being played.
+
+They answer:
+
+- `join`: `gameManager.joinAsPlayer`; the game starts and the connection becomes a player's;
+- `watch`: `requireWatchable`; the connection becomes a spectator's.
+
+`POST /games/:id/join` is removed: `404`. `GET /games/:id` stays: the page reads the preview from it.
+
+**Decided by the maintainer (28 Dec 2026):**
+
+| Question                               | Decision                                                                                  |
+| -------------------------------------- | ----------------------------------------------------------------------------------------- |
+| A waiting public game                  | The offer includes watching (`canWatch: true`): the page keeps both buttons, as before    |
+| Two people join a private game at once | The second gets `error` `GAME_FULL` ("Someone just took the seat"), then the close `4403` |
+| The lobby's Join form                  | It only opens the game page; the page asks again (the Join popup)                         |
+
+**Details:**
+
+- While deciding, a visitor gets nothing of the game and isn't counted: broadcasts go to `audienceOf(gameId)` (players and spectators).
+- When someone else takes the seat:
+  - a public game's visitors get `seat_taken`;
+  - a private game's are closed as above.
+- Someone already watching who opens the game again takes over as a spectator, with no offer (#220: no count change).
+- A visitor who starts a game of their own is closed with `4431`, like a spectator.
+- A cancelled game closes its visitors with `4000`.
+
+**Tests:**
+
+- WebSocket:
+  - the offer;
+  - nothing before the answer;
+  - `join` starts the game;
+  - an action before joining is refused;
+  - the private and public seat races;
+  - `4431` after creating a game;
+  - `4000` on cancel;
+  - watching after `seat_taken`;
+  - the spectator limit at `watch`;
+  - `GAME_PRIVATE` for `watch` on a private game.
+- HTTP: `POST /games/:id/join` is `404`.
+- Unit: `getSocketAccess`, `requireWatchable`.
+- Tests that only need a started game seat the second player with `gameManager.joinAsPlayer` (`tests/support/join.ts`).
+- **Fault check:** without the changed offer after a taken seat, the two race tests fail.

@@ -7,10 +7,11 @@ Live updates use a WebSocket on the same port. **One connection = your seat in o
 JSON object with a `type`.
 
 1. Connect to `/ws/games/<gameId>`. The browser sends the session cookie with the connection
-   request. The server checks the session, that the game exists, and your role in it (a player,
-   or a spectator of a public game: [Spectators](#spectators)), then sends
-   `{ "type": "authenticated", "player" }`, the current `game_state` and, to a player,
-   `opponent_presence`, with no message from you. Otherwise it closes the connection: `4401` (no
+   request. The server checks the session, that the game exists, and your role in it, then sends
+   `{ "type": "authenticated", "player" }` and, to one of the game's players, the current
+   `game_state`, `presence` and `opponent_presence`, with no message from you. Anyone else
+   gets an offer instead, and nothing of the game until they answer it:
+   [Joining and watching](#joining-and-watching) (GitHub issue #222). Otherwise it closes the connection: `4401` (no
    session, or it expired or ended: sign in again), `4404` (no such game), `4403` (a private game
    that isn't yours, GitHub issue #201), `4431` (you have a game of your own and this isn't it:
    one game per player, #207) or `4430` (a public game with as many spectators as it takes). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
@@ -273,24 +274,48 @@ below them.
 - **Per IP:** not yet. The real client IP is known since GitHub issue #6 (`TRUST_PROXY_HOPS`,
   `lib/client-ip.ts`; it is in every WebSocket log line), so a per-IP limit can be added later.
 
+## Joining and watching
+
+GitHub issue #222. **The second player joins over this connection**: there is no
+`POST /games/:id/join` any more. Opening a game's link seats nobody: someone who isn't one of its
+players is a **visitor** and gets an offer, then answers it.
+
+| The game                                | The offer                                         | The answer                                                                                                                                |
+| --------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| waiting, private                        | `{ "type": "seat_available", "canWatch": false }` | `{ "type": "join" }`: the seat; the game starts and everyone gets its `game_state` (this connection with `role: "player"` and its colour) |
+| waiting, public                         | `{ "type": "seat_available", "canWatch": true }`  | `join`, or `{ "type": "watch" }`: a spectator ([below](#spectators))                                                                      |
+| being played (or just finished), public | `{ "type": "seat_taken" }`                        | `watch`                                                                                                                                   |
+| being played, private                   | none: closed with `4403`                          |                                                                                                                                           |
+
+- **While deciding** a visitor gets nothing of the game (no state, presence or count) and isn't
+  counted. A game action answers `error` `NOT_A_PLAYER`; the offer stands.
+- **Someone else takes the seat first** (two press Join at once, or one joins while the other
+  looks): a public game's visitor gets `seat_taken` and may watch; a private game's gets
+  `error` `GAME_FULL` ("Someone just took the seat"), then the close `4403`. A `join` that
+  arrives after that answers `error` `GAME_FULL`.
+- **Refused:** `watch` on a private game answers `error` `GAME_PRIVATE` (the connection stays);
+  a public game with as many spectators as it takes closes it with `4430`. A visitor who starts
+  a game of their own meanwhile is closed with `4431`.
+- **The creator cancels** while a visitor decides: the visitor is closed with `4000`.
+
 ## Spectators
 
 GitHub issue #201. A **public** game (`visibility: "public"`, chosen at creation) may be watched
 live by anyone signed in, on the **same connection** as players use: `/ws/games/<gameId>`. There
 is one connection per user per game, with one role.
 
-- **What a spectator gets:** `authenticated`, then `game_state` with `role: "spectator"` and
+- **What a spectator gets:** after their `watch` (#222; a takeover of their own watching needs none), `game_state` with `role: "spectator"` and
   `yourColor: null`, then every change, like the players: moves, clocks, draw offers,
   takebacks, the result, and `presence` (both players, #220). A player's absence is also
   `game.disconnectMsLeft`; spectators get no `opponent_presence` (they have no opponent). **Never a hint answer**: `hint` goes only to the player's connection
   that asked.
 - **What a spectator can't do:** any action (`move`, `resign`, draw offers, `takeback`,
   `request_hint`) answers `error` `NOT_A_PLAYER`; the connection stays open.
-- **Taking the seat:** while a public game waits, a spectator may take the empty seat with
-  `POST /games/:id/join`. Their open connection becomes a player's at once, with no reconnect:
-  `opponent_presence` comes first, then a `game_state` with `role: "player"` and their colour, and
-  their actions are accepted. Two at once: one plays, the other gets `409 GAME_FULL` and keeps
-  watching.
+- **Taking the seat:** while a public game waits, a spectator may take the empty seat by sending
+  `{ "type": "join" }` (#222). Their open connection becomes a player's at once, with no
+  reconnect: `opponent_presence` comes first, then a `game_state` with `role: "player"` and their
+  colour, and their actions are accepted. Two at once: one plays, the other gets `error`
+  `GAME_FULL` and keeps watching.
 - **The count:** `game.spectators` in every state, and `{ type: "spectators", count }` to
   everyone in the game each time it changes (#220: no pacing; at most MAX_SPECTATORS_PER_GAME
   arrivals). Players see the number, never who. The server keeps who on the game itself
@@ -352,8 +377,9 @@ console.log('game id:', game.gameId);
 ```
 
 Then, in a **private window or another browser** (the cookie is shared by all tabs of one
-browser), join that game id with another account (sign in the same way, then `POST /games/<id>/join`):
-the first window logs a new `game_state` with `status: "active"`. Then play from the first
+browser), sign in with another account the same way, open a WebSocket to that game id and send
+`{ "type": "join" }` after its `seat_available`: the first window logs a new `game_state` with
+`status: "active"`. Then play from the first
 window (it is white):
 
 ```js
