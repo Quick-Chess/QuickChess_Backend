@@ -3350,7 +3350,7 @@ shared by link, a **Play** button that pairs two people who want a game now.
 - In memory, like every live game: correct with one server instance (as today).
 
 **Tests:** `tests/unit/services/play.test.ts` (pairing, order, the one-game rule, the limit, expiry,
-leaving, hidden search) and `tests/integration/websocket/ws-play.test.ts` (HTTP answers, 409, 401,
-429, the matched state on the searcher's page, `4001`, removal on close, `4404` / `404` to others,
+leaving, hidden search, a bot game or a search blocks the rest, the live numbers, account deletion sees the search) and `tests/integration/websocket/ws-play.test.ts` (HTTP answers, 409, 401,
+429, the matched state on the searcher's page, `4001`, removal on close, a second tab takes over and the search goes on, a reload ends it, `4404` / `404` to others,
 watching once matched). Fault-checked: switching off the leave rule, the hiding, the expiry reason or
 the search timer each fails a test.

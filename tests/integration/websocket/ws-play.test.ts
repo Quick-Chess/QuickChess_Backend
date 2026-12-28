@@ -194,6 +194,36 @@ describe('the search, over the WebSocket', () => {
     expect(next.body.gameId).not.toBe(gameId);
   });
 
+  it('the searcher opens it in another tab: that tab takes over (4410), the search goes on', async () => {
+    const [alice, bob] = [await createTestPlayer(), await createTestPlayer()];
+    const { gameId } = (await play(alice)).body as { gameId: string };
+    const first = await connect(gameId, alice);
+    await first.waitFor(stateWithStatus('waiting'));
+
+    const second = await connect(gameId, alice);
+    await second.waitFor(stateWithStatus('waiting'));
+
+    expect((await first.closed).code).toBe(CLOSE_CODES.GAME_OPENED_ELSEWHERE);
+    expect(gameManager.findGame(gameId)?.status).toBe('waiting'); // never counted as gone
+    expect((await play(bob)).body).toMatchObject({ gameId, status: 'active' });
+    await second.waitFor(stateWithStatus('active'));
+  });
+
+  it('a reload of the searching page (close, then connect again) ends the search: 4404 after', async () => {
+    const alice = await createTestPlayer();
+    const { gameId } = (await play(alice)).body as { gameId: string };
+    const page = await connect(gameId, alice);
+    await page.waitFor(stateWithStatus('waiting'));
+
+    page.close();
+    await page.closed;
+    await eventually(() => gameManager.findGame(gameId) === undefined);
+    const again = await connect(gameId, alice);
+
+    expect((await again.closed).code).toBe(CLOSE_CODES.GAME_NOT_FOUND);
+    expect((await play(alice)).body).toMatchObject({ status: 'waiting' }); // free to search again
+  });
+
   it('anyone else connecting to a search by its id → closed 4404; GET → 404', async () => {
     const { gameId } = (await play(await createTestPlayer())).body as { gameId: string };
     const carol = await createTestPlayer();

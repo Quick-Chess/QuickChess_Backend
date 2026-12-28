@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { env } from '../../../src/config/env.js';
 import { CREATOR_AWAY_TIMEOUT_MS, type Game, type Player } from '../../../src/game/types.js';
 import { onGameRemoved, type GameRemovedReason } from '../../../src/services/game-events.js';
+import { resolveBotStrength } from '../../../src/engine/index.js';
 import { gameManager, getGameView } from '../../../src/services/game-manager.js';
 
 const newPlayer = (): Player => {
@@ -115,6 +116,51 @@ describe('Play: pairing', () => {
     expect(() => gameManager.play(alice)).toThrow(
       expect.objectContaining({ statusCode: 409, code: 'GAME_IN_PROGRESS' }),
     );
+  });
+
+  it('a player in a game against the computer → 409 GAME_IN_PROGRESS (one game at a time)', () => {
+    const alice = newPlayer();
+    gameManager.createBotGame(
+      alice,
+      'white',
+      resolveBotStrength(
+        { level: 1 },
+        { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+      ),
+      null,
+    );
+
+    expect(() => gameManager.play(alice)).toThrow(
+      expect.objectContaining({ statusCode: 409, code: 'GAME_IN_PROGRESS' }),
+    );
+  });
+
+  it('the searcher can’t also create or join another game while searching (409)', () => {
+    const alice = newPlayer();
+    gameManager.play(alice);
+    const invite = gameManager.createGame(newPlayer(), 'white');
+
+    expect(() => gameManager.createGame(alice, 'white')).toThrow(
+      expect.objectContaining({ code: 'GAME_IN_PROGRESS' }),
+    );
+    expect(() => gameManager.joinAsPlayer(invite.gameId, alice)).toThrow(
+      expect.objectContaining({ code: 'GAME_IN_PROGRESS' }),
+    );
+  });
+
+  it('the matched player was the only other searcher: the game counts as started once', () => {
+    const before = gameManager.getLiveGameStats();
+    gameManager.play(newPlayer());
+    expect(gameManager.getLiveGameStats()).toMatchObject({ waiting: before.waiting + 1 });
+
+    gameManager.play(newPlayer());
+
+    expect(gameManager.getLiveGameStats()).toMatchObject({
+      waiting: before.waiting,
+      active: before.active + 1,
+      publicGames: before.publicGames + 1,
+      startedSinceServerStart: before.startedSinceServerStart + 1,
+    });
   });
 
   it('a private game waiting for its friend is never matched by Play', () => {
@@ -243,6 +289,16 @@ describe('Play: a search is only its player’s until matched', () => {
       gameId: search.gameId,
       status: 'waiting',
       matchmaking: true,
+    });
+  });
+
+  it('account deletion sees the search (#232): it is refused while searching', () => {
+    const alice = newPlayer();
+    const search = gameManager.play(alice);
+
+    expect(gameManager.findGameInMemoryOf(alice.playerId)).toEqual({
+      gameId: search.gameId,
+      status: 'waiting',
     });
   });
 
