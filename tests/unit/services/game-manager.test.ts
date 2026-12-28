@@ -885,6 +885,28 @@ describe('disconnects (syncPresence, 1 minute to come back)', () => {
     expect(game.result).toEqual({ winner: 'white', reason: 'disconnected' });
   });
 
+  // Both deadlines passed before anything ran (e.g. the server was busy): the earlier one decides.
+  it('away, then the clock runs out, both passed at once → the one that passed first decides (disconnected)', () => {
+    const game = gameAfterOpening(); // White's 10 minutes run from here
+    gameManager.updatePresence(game, blackGone); // Black must be back within 60 s
+
+    jest.setSystemTime(Date.now() + 11 * 60_000); // past both; no timer has run
+
+    expect(gameManager.updatePresence(game, both)).toBe(true);
+    expect(game.result).toEqual({ winner: 'white', reason: 'disconnected' });
+  });
+
+  it('the clock runs out, then the away deadline, both passed at once → the clock decides (timeout)', () => {
+    const game = gameAfterOpening(); // White's 10 minutes run from here
+    jest.setSystemTime(Date.now() + 9 * 60_000 + 30_000);
+    gameManager.updatePresence(game, blackGone); // Black's deadline: 10 min 30 s in
+
+    jest.setSystemTime(Date.now() + 60_000); // 10 min 30 s: past both; no timer has run
+
+    expect(gameManager.updatePresence(game, both)).toBe(true);
+    expect(game.result).toEqual({ winner: 'black', reason: 'timeout' });
+  });
+
   it('only for active games', () => {
     const alice = newPlayer();
     const waiting = gameManager.createGame(alice, 'white');

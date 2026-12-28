@@ -97,7 +97,7 @@ export interface GamePreview {
   creator: PlayerView;
   creatorColor: Color;
   timeControl: TimeControl;
-  /** A seat is empty: POST /games/:id/join takes it. */
+  /** A seat is empty: the WebSocket message 'join' takes it (#222). */
   canJoin: true;
   /** Public: the visitor may watch instead (the WebSocket connects them as a spectator). */
   canWatch: boolean;
