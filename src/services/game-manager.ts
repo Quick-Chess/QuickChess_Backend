@@ -8,6 +8,8 @@
  *   - waiting games: cancelled by the creator, or removed when the creator has been away for
  *     CREATOR_AWAY_TIMEOUT_MS; removeStaleWaitingGames() (server.ts, every few hours) is a
  *     safety net for any left over
+ *   - Play searches (GitHub issue #242): matched, or removed once PLAY_SEARCH_TIMEOUT_MS passes
+ *     (game-removed with 'search_expired') or as soon as the searcher's page disconnects
  *   - finished games: once saved (GitHub issues #177, #221; saveThenRemove): the result to
  *     everyone, one save to the database (game-records.service.ts), the save status to the
  *     players (game-saved), then out of memory, and its connections close with GAME_ENDED.
@@ -313,7 +315,10 @@ export class GameManager {
    */
   findGame(gameId: string): Game | undefined {
     const game = this.games.get(gameId);
-    if (!game || this.removeIfCreatorAway(game, Date.now())) return undefined;
+    const now = Date.now();
+    if (!game || this.removeIfCreatorAway(game, now) || this.removeIfSearchExpired(game, now)) {
+      return undefined;
+    }
     return game;
   }
 
@@ -322,6 +327,66 @@ export class GameManager {
     const game = this.findGame(gameId);
     if (!game) throw new NotFoundError('Game not found', { code: 'GAME_NOT_FOUND' });
     return game;
+  }
+
+  /**
+   * getGame, as this user may see it: a Play search (#242) is only its player's until it is
+   * matched. To anyone else it doesn't exist (404 GAME_NOT_FOUND): it can't be joined or
+   * watched by link or code. Once matched it is a public game like any other.
+   */
+  private getGameFor(gameId: string, playerId: string): Game {
+    const game = this.getGame(gameId);
+    if (game.searchDeadline !== null && !getColorOf(game, playerId)) {
+      throw new NotFoundError('Game not found', { code: 'GAME_NOT_FOUND' });
+    }
+    return game;
+  }
+
+  /**
+   * Play (GitHub issue #242): pair this player with whoever else is looking for a game.
+   *   - a search is waiting: this player takes its empty seat and the game starts for both
+   *   - none: a new search for this player (colour random, the default time control), public,
+   *     waiting for PLAY_SEARCH_TIMEOUT_MS
+   * First come, first served: the oldest search is matched first (the map keeps creation order).
+   * There is normally at most one search: the next Play matches it. The checks, in order: a real
+   * player; createGameEligibility (409 GAME_IN_PROGRESS, #175: also your own search); a new search
+   * needs a free slot (503 TOO_MANY_LIVE_GAMES), being matched doesn't.
+   */
+  play(player: Player): Game {
+    requireRealPlayer(player);
+    createGameEligibility(this.findCurrentGameOf(player.playerId));
+    const now = Date.now();
+    const search = this.findOldestSearch(now);
+    if (search) {
+      const color: Color = search.white ? 'black' : 'white';
+      search[color] = { ...player };
+      search.searchDeadline = null;
+      this.startGame(search, now);
+      logger.info('play matched', {
+        gameId: search.gameId,
+        waitedMs: now - search.createdAt.getTime(),
+      });
+      emitSeatTaken({ gameId: search.gameId, playerId: player.playerId });
+      emitGameUpdated(search);
+      return search;
+    }
+    this.requireLiveGameSlot();
+    const game = this.addWaitingGame(player, 'random', 'public', { matchmaking: true });
+    logger.info('play search started', {
+      gameId: game.gameId,
+      timeoutMs: env.PLAY_SEARCH_TIMEOUT_MS,
+    });
+    return game;
+  }
+
+  /** The oldest Play search still looking (#242); expired or abandoned ones are removed first. */
+  private findOldestSearch(now: number): Game | undefined {
+    for (const game of this.games.values()) {
+      if (game.status !== 'waiting' || game.searchDeadline === null) continue;
+      if (this.removeIfCreatorAway(game, now) || this.removeIfSearchExpired(game, now)) continue;
+      return game;
+    }
+    return undefined;
   }
 
   /**
@@ -336,7 +401,7 @@ export class GameManager {
    *                       #188's 404.
    */
   getAccess(gameId: string, playerId: string): GameAccess {
-    const game = this.getGame(gameId);
+    const game = this.getGameFor(gameId, playerId);
     const color = getColorOf(game, playerId);
     if (color) return { role: 'player', game, color };
     watchGameEligibility(this.findCurrentGameOf(playerId));
@@ -356,7 +421,7 @@ export class GameManager {
    * being played, to anyone but its players).
    */
   getSocketAccess(gameId: string, playerId: string): SocketAccess {
-    const game = this.getGame(gameId);
+    const game = this.getGameFor(gameId, playerId);
     if (getColorOf(game, playerId)) return { game, role: 'player' };
     watchGameEligibility(this.findCurrentGameOf(playerId));
     if (game.status === 'waiting') {
@@ -372,7 +437,7 @@ export class GameManager {
    * WebSocket layer's (it counts connections).
    */
   requireWatchable(gameId: string, playerId: string): Game {
-    const game = this.getGame(gameId);
+    const game = this.getGameFor(gameId, playerId);
     if (game.visibility !== 'public') throw privateGameError();
     watchGameEligibility(this.findCurrentGameOf(playerId));
     return game;
@@ -401,7 +466,7 @@ export class GameManager {
    * 409 GAME_FULL.
    */
   joinAsPlayer(gameId: string, player: Player): Game {
-    const game = this.getGame(gameId);
+    const game = this.getGameFor(gameId, player.playerId);
     requireRealPlayer(player);
     const eligibility = joinGameEligibility(
       game,
@@ -744,6 +809,7 @@ export class GameManager {
       movesPlayed: game.moves.length,
       bot: buildBotView(game.bot),
       takebacks: game.takebacks,
+      matchmaking: game.matchmaking,
       createdAt: game.createdAt,
     };
   }
@@ -875,7 +941,7 @@ export class GameManager {
     const now = Date.now();
     for (const game of this.games.values()) {
       if (!getColorOf(game, playerId)) continue;
-      if (this.removeIfCreatorAway(game, now)) continue;
+      if (this.removeIfCreatorAway(game, now) || this.removeIfSearchExpired(game, now)) continue;
       if (this.endGameIfTimeIsUp(game, now)) emitGameUpdated(game);
       if (game.status !== 'finished') return game;
     }
@@ -919,11 +985,12 @@ export class GameManager {
     return gameId;
   }
 
-  /** A new waiting game in memory, without the limit check. */
+  /** A new waiting game in memory, without the limit check. `matchmaking`: a Play search (#242). */
   private addWaitingGame(
     creator: Player,
     colorChoice: ColorChoice,
     visibility: GameVisibility,
+    { matchmaking = false }: { matchmaking?: boolean } = {},
   ): Game {
     const color: Color =
       colorChoice === 'random' ? (randomInt(2) === 0 ? 'white' : 'black') : colorChoice;
@@ -948,6 +1015,8 @@ export class GameManager {
       result: null,
       bot: null,
       visibility,
+      matchmaking,
+      searchDeadline: matchmaking ? Date.now() + env.PLAY_SEARCH_TIMEOUT_MS : null,
       takebacks: 0,
       hintsUsed: 0,
       hintPlies: [],
@@ -1015,6 +1084,20 @@ export class GameManager {
   }
 
   /**
+   * Remove a Play search (#242) that found nobody within PLAY_SEARCH_TIMEOUT_MS: its page is told
+   * "No opponent found" (game-removed with 'search_expired'). Returns true if it was removed.
+   */
+  private removeIfSearchExpired(game: Game, now: number): boolean {
+    const deadline = game.searchDeadline;
+    if (game.status !== 'waiting' || deadline === null || now < deadline) return false;
+    this.cancelGameTimer(game);
+    this.games.delete(game.gameId);
+    emitGameRemoved(game.gameId, 'search_expired');
+    logger.info('play search expired: no opponent found', { gameId: game.gameId });
+    return true;
+  }
+
+  /**
    * The checks every in-game action starts with. Returns the game and the player's color.
    *
    *   404 GAME_NOT_FOUND   no such game, or not one of its players (see verifyPlayerInGame)
@@ -1044,6 +1127,13 @@ export class GameManager {
 
   private syncCreatorPresence(game: Game, present: Record<Color, boolean>, now: number): void {
     const creatorPresent = game.white ? present.white : present.black;
+    // A Play search (#242) ends as soon as its page, once connected, goes away: nobody is
+    // matched with someone who isn't there. (Before the first connection, the usual minute.)
+    if (game.searchDeadline !== null && !creatorPresent && game.creatorAwayDeadline === null) {
+      this.removeWaitingGame(game);
+      logger.info('play search cancelled: the player left', { gameId: game.gameId });
+      return;
+    }
     if (creatorPresent && game.creatorAwayDeadline !== null) {
       game.creatorAwayDeadline = null;
       this.scheduleGameTimer(game);
@@ -1089,6 +1179,7 @@ export class GameManager {
     const delays: number[] = [];
     if (game.status === 'waiting') {
       if (game.creatorAwayDeadline !== null) delays.push(game.creatorAwayDeadline - now);
+      if (game.searchDeadline !== null) delays.push(game.searchDeadline - now);
     } else if (game.status === 'active') {
       if (game.firstMoveDeadline !== null) delays.push(game.firstMoveDeadline - now);
       for (const deadline of Object.values(game.disconnectDeadline)) {
@@ -1104,6 +1195,7 @@ export class GameManager {
         game.timer = null;
         const firedAt = Date.now();
         if (this.removeIfCreatorAway(game, firedAt)) return;
+        if (this.removeIfSearchExpired(game, firedAt)) return;
         if (this.endGameIfTimeIsUp(game, firedAt)) {
           emitGameUpdated(game);
         } else {

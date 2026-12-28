@@ -283,9 +283,13 @@ export function attachWebSocketServer(
   // ── A game left server memory: its connections have nothing left to do ────
   // The service emits this after the game's last update, so the pages see the final state
   // (e.g. the result) before the close.
-  const stopListeningToRemovals = onGameRemoved((gameId) => {
+  const stopListeningToRemovals = onGameRemoved((gameId, reason) => {
     for (const connection of connectionsIn(gameId)) {
-      connection.socket.close(CLOSE_CODES.GAME_ENDED, 'Game ended');
+      if (reason === 'search_expired') {
+        connection.socket.close(CLOSE_CODES.SEARCH_EXPIRED, 'No opponent found'); // Play, #242
+      } else {
+        connection.socket.close(CLOSE_CODES.GAME_ENDED, 'Game ended');
+      }
     }
   });
 

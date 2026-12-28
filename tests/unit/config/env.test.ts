@@ -64,6 +64,7 @@ describe('parseEnv', () => {
       BOT_GAMES_ENABLED: false,
       MAX_BOT_GAMES: 3,
       BOT_ABANDON_TIMEOUT_MS: 300_000,
+      PLAY_SEARCH_TIMEOUT_MS: 300_000,
       BOT_FAKE_LINE: [],
       databaseUrl: DATABASE_URL,
       databaseTarget: 'configured',

@@ -27,6 +27,18 @@ export const createGameHandler: RequestHandler = (req, res) => {
 };
 
 /**
+ * POST /games/play (logged in, GitHub issue #242) → 201 { ...game, role: 'player', yourColor }:
+ * matched with whoever was looking (the game is active), or a new search (`status: 'waiting'`,
+ * `searchMsLeft`). 409 GAME_IN_PROGRESS (you already have a game, your own search too, #175),
+ * 503 TOO_MANY_LIVE_GAMES (no slot for a new search).
+ */
+export const playHandler: RequestHandler = (_req, res) => {
+  const player = getPlayer(res);
+  const game = gameManager.play(player);
+  res.status(201).json(getGameViewForPlayer(game, player.playerId));
+};
+
+/**
  * DELETE /games/:id (the creator only) → 204: cancel a game nobody has joined.
  * 404 GAME_NOT_FOUND (no such game, or not yours), 409 GAME_NOT_WAITING (someone already joined).
  */

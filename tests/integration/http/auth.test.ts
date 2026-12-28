@@ -387,6 +387,7 @@ describe('GET /me/game (one game at most, #175)', () => {
       movesPlayed: 0,
       bot: null,
       takebacks: 0,
+      matchmaking: false,
       createdAt: expect.any(String),
     });
 
