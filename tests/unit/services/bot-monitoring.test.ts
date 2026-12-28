@@ -1,7 +1,8 @@
 /**
- * Bot monitoring (GitHub issue #95): the live numbers for GET /admin/live (`bots`), counted from
- * the game events and the bot's moves, and the bot move logs (one info line per move, a warning
- * on a long queue wait). With the FakeEngine; no database.
+ * Bot monitoring (GitHub issue #95): the live numbers for GET /admin/live (`bots`): the engine,
+ * the bot games of the last 24 hours (#234: the saved games plus the ones being
+ * played), and the bot move logs (one info line per move, a warning on a long queue wait). With the
+ * FakeEngine and the memory repositories.
  */
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -15,16 +16,17 @@ import {
 import type { Player } from '../../../src/game/types.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import {
-  clearBotMonitoring,
   GAMES_WINDOW_MS,
-  MOVES_WINDOW_MS,
   readBotLiveStats,
-  recordBotMove,
   SLOW_QUEUE_WAIT_MS,
-  startBotMonitoring,
 } from '../../../src/services/bot-monitoring.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
-import { gameManager } from '../../../src/services/game-manager.js';
+import { gameManager, waitForGameSaves } from '../../../src/services/game-manager.js';
+import {
+  clearSavedGames,
+  memoryGamesRepository,
+  savedGames,
+} from '../../support/memory-repositories.js';
 
 jest.setTimeout(15_000);
 
@@ -47,125 +49,126 @@ async function eventually(check: () => boolean, timeoutMs = 5_000): Promise<void
 }
 
 let engine: FakeEngine;
-let stopMonitoring: () => void;
 
 beforeEach(() => {
   gameManager.clear();
   clearBotSearches();
-  clearBotMonitoring();
+  clearSavedGames();
   engine = new FakeEngine();
   setEngine(engine);
-  stopMonitoring = startBotMonitoring();
 });
 
 afterEach(() => {
-  stopMonitoring();
   setLogListener(undefined);
   gameManager.clear();
-  clearBotMonitoring();
   setEngine(undefined);
 });
 
-describe('the bot moves of the last 5 minutes', () => {
-  it('none: zero moves, no average or p95', () => {
-    expect(readBotLiveStats(0).last5m).toEqual({
-      moves: 0,
-      queueWait: { averageMs: null, p95Ms: null },
-      search: { averageMs: null, p95Ms: null },
-    });
-  });
-
-  it('average and p95 of the queue wait and the search time', () => {
-    const now = 1_000_000;
-    for (let i = 1; i <= 20; i++) recordBotMove({ waitedMs: i * 10, searchMs: 100 }, now);
-
-    const { last5m } = readBotLiveStats(0, now);
-    expect(last5m.moves).toBe(20);
-    expect(last5m.queueWait.averageMs).toBe(105); // 10 … 200
-    expect(last5m.queueWait.p95Ms).toBeGreaterThanOrEqual(190);
-    expect(last5m.queueWait.p95Ms).toBeLessThanOrEqual(200);
-    expect(last5m.search).toEqual({ averageMs: 100, p95Ms: 100 });
-  });
-
-  it('moves older than 5 minutes are left out (and forgotten)', () => {
-    const now = 10_000_000;
-    recordBotMove({ waitedMs: 5_000, searchMs: 900 }, now - MOVES_WINDOW_MS - 1);
-    recordBotMove({ waitedMs: 20, searchMs: 300 }, now - 1_000);
-
-    const { last5m } = readBotLiveStats(0, now);
-    expect(last5m.moves).toBe(1);
-    expect(last5m.queueWait.averageMs).toBe(20);
-  });
-});
-
-describe('bot games started and aborted', () => {
-  it('each bot game is counted once when it starts, by level and character', () => {
+describe('bot games of the last 24 hours (#234: saved games + the ones being played)', () => {
+  it('a game being played is counted once, by level and character', async () => {
     const first = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null, 'pip');
     gameManager.makeMove(first.gameId, first.white!.playerId, { from: 'e2', to: 'e4' }); // more updates
     gameManager.createBotGame(newPlayer(), 'white', LEVEL_3, null, 'juno');
     gameManager.createBotGame(newPlayer(), 'white', CUSTOM, null);
 
-    const { last24h } = readBotLiveStats(0);
-    expect(last24h.started).toBe(3);
-    expect(last24h.startedByLevel).toEqual({ '1': 1, '3': 1, custom: 1 });
-    expect(last24h.startedByCharacter).toEqual({ pip: 1, juno: 1, none: 1 });
+    const { last24h } = await readBotLiveStats(0);
+    expect(last24h).toEqual({
+      started: 3,
+      startedByLevel: { '1': 1, '3': 1, custom: 1 },
+      startedByCharacter: { pip: 1, juno: 1, none: 1 },
+      aborted: 0,
+    });
   });
 
-  it('aborted games by cause; a game that ends normally is not an abort', () => {
-    const failed = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+  it('finished games are read from the saved games: aborted ones counted, a resignation is not an abort', async () => {
+    const failed = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null, 'pip');
     gameManager.abortBotGame(failed.gameId, 'engine_failure');
     const idle = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
     gameManager.abortBotGame(idle.gameId, 'no_first_move');
-    const resigned = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    const resigned = gameManager.createBotGame(newPlayer(), 'white', LEVEL_3, null);
     gameManager.resign(resigned.gameId, resigned.white!.playerId);
+    await waitForGameSaves();
+    expect(savedGames()).toHaveLength(3);
+    expect(gameManager.listBotGames()).toEqual([]); // nothing left in memory
 
-    const { last24h } = readBotLiveStats(0);
-    expect(last24h.started).toBe(3);
-    expect(last24h.aborted).toBe(2);
-    expect(last24h.abortedByCause).toEqual({ engine_failure: 1, no_first_move: 1 });
+    const { last24h } = await readBotLiveStats(0);
+    expect(last24h).toEqual({
+      started: 3,
+      startedByLevel: { '1': 2, '3': 1 },
+      startedByCharacter: { pip: 1, none: 2 },
+      aborted: 2,
+    });
   });
 
-  it('games between people are not counted', () => {
+  it('they survive a restart: nothing about them is kept in memory', async () => {
+    const game = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.abortBotGame(game.gameId, 'engine_failure');
+    await waitForGameSaves();
+    gameManager.clear();
+
+    expect((await readBotLiveStats(0)).last24h).toMatchObject({ started: 1, aborted: 1 });
+  });
+
+  it('games between people are not counted', async () => {
     const creator = newPlayer();
     const game = gameManager.createGame(creator, 'white');
     gameManager.joinAsPlayer(game.gameId, newPlayer());
 
-    expect(readBotLiveStats(0).last24h.started).toBe(0);
+    expect((await readBotLiveStats(0)).last24h.started).toBe(0);
   });
 
-  it('only the last 24 hours count', () => {
-    jest.useFakeTimers({ now: Date.parse('2026-12-25T00:00:00Z') });
+  it('an aborted game still being saved is counted once, from memory (#232 savedToDb)', async () => {
+    let finishSave!: () => void;
+    const insert = memoryGamesRepository.insertFinishedGame.bind(memoryGamesRepository);
+    jest.spyOn(memoryGamesRepository, 'insertFinishedGame').mockImplementationOnce(
+      (...args) =>
+        new Promise((resolve, reject) => {
+          finishSave = () => void insert(...args).then(resolve, reject);
+        }),
+    );
+    const game = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
+    gameManager.abortBotGame(game.gameId, 'engine_failure');
+    expect(game.savedToDb).toBe(false); // its save is held
+
+    expect((await readBotLiveStats(0)).last24h).toMatchObject({ started: 1, aborted: 1 });
+
+    finishSave();
+    await waitForGameSaves();
+    expect(savedGames()).toHaveLength(1);
+    expect((await readBotLiveStats(0)).last24h).toMatchObject({ started: 1, aborted: 1 });
+  });
+
+  it('only the last 24 hours count', async () => {
+    jest.useFakeTimers({
+      now: Date.parse('2026-12-25T00:00:00Z'),
+      doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'],
+    });
     try {
       gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
       const old = gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
       gameManager.abortBotGame(old.gameId, 'engine_failure');
+      await waitForGameSaves();
 
-      expect(readBotLiveStats(0).last24h).toMatchObject({ started: 2, aborted: 1 });
+      expect((await readBotLiveStats(0)).last24h).toMatchObject({ started: 2, aborted: 1 });
       const dayLater = Date.now() + GAMES_WINDOW_MS + 1;
-      expect(readBotLiveStats(0, dayLater).last24h).toMatchObject({
+      expect((await readBotLiveStats(0, dayLater)).last24h).toEqual({
         started: 0,
-        aborted: 0,
         startedByLevel: {},
+        startedByCharacter: {},
+        aborted: 0,
       });
     } finally {
       jest.useRealTimers();
     }
   });
-
-  it('after stopping, new games are not counted', () => {
-    stopMonitoring();
-    gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
-    expect(readBotLiveStats(0).last24h.started).toBe(0);
-    stopMonitoring = startBotMonitoring();
-  });
 });
 
 describe('the engine and the games now', () => {
-  it('the engine’s state, version and processes; bot games against the limit', () => {
+  it('the engine’s state, version and processes; bot games against the limit', async () => {
     gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
     gameManager.createBotGame(newPlayer(), 'white', LEVEL_1, null);
 
-    const stats = readBotLiveStats(1);
+    const stats = await readBotLiveStats(1);
     expect(stats.enabled).toBe(env.BOT_GAMES_ENABLED); // not switched in this file
     expect(stats.engine).toEqual({
       state: 'ready',
@@ -184,7 +187,10 @@ describe('the engine and the games now', () => {
 
   it('an engine that can’t run: unavailable, with the reason', async () => {
     await engine.stop();
-    expect(readBotLiveStats(0).engine).toMatchObject({ state: 'unavailable', reason: 'stopped' });
+    expect((await readBotLiveStats(0)).engine).toMatchObject({
+      state: 'unavailable',
+      reason: 'stopped',
+    });
   });
 });
 
@@ -225,8 +231,6 @@ describe('the bot move logs', () => {
     });
     const keys = Object.keys(line!.data);
     for (const key of ['fen', 'moves', 'pv', 'uciMove', 'lines']) expect(keys).not.toContain(key);
-    // And the move counts in the live numbers.
-    expect(readBotLiveStats(0).last5m.moves).toBe(1);
     expect(slow()).toEqual([]);
   });
 
@@ -247,7 +251,6 @@ describe('the bot move logs', () => {
       context: { gameId: game.gameId },
       data: { queueWaitMs: 1_500, queued: 0 },
     });
-    expect(readBotLiveStats(0).last5m.queueWait.averageMs).toBe(1_500);
   });
 
   it('exactly 1 s is not a warning', async () => {

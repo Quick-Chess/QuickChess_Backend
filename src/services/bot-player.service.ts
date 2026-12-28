@@ -12,19 +12,18 @@
  * Otherwise it is dropped (an info log): the player resigned, the game ended on time, or a
  * takeback (#94) changed the position meanwhile.
  *
- * At most one search per game runs at a time. A search is aborted when its game ends, leaves
- * memory, or the position changes under it.
+ * At most one search per game runs at a time: game.bot.moveSearch, kept on the game so it goes
+ * with it (#234). A search is aborted when its game ends or the position changes under it.
  *
  * The bot's clock (#61): it runs from the player's move until the bot's move is played, so the
  * queue wait, the search and the pace wait all count. In time trouble the pace wait shrinks (it
  * never takes more than time left / 30). If the bot runs out of time anyway (an overloaded
- * server), the player wins on time: a warn log says how long the search and the queue took.
+ * server), the player wins on time: a warn log says whether a search was still running.
  *
  * Engine failures (#61): a crash, a deadline overrun, a busy queue, an unavailable engine or an
  * illegal answer is retried once (the pool replaces a crashed or stuck process; the bot's clock
  * keeps running). A second failure on the same move ends the game 'aborted'
- * (gameManager.abortBotGame): no winner, not counted. Each failure is logged and reported
- * to the listeners of onBotEngineFailure.
+ * (gameManager.abortBotGame): no winner, not counted. Each failure is logged.
  *
  * No draw offers in bot games (GitHub issue #185): the game manager refuses them, so the bot
  * never answers one. It never offers a draw and never resigns; automatic draws still apply.
@@ -46,6 +45,7 @@ import { describeUciMoves } from '../game/chess-rules.js';
 import { getRemainingMs } from '../game/clock.js';
 import {
   STARTING_FEN,
+  type EngineSearch,
   type Game,
   type MoveRequest,
   type PlayedMove,
@@ -53,105 +53,65 @@ import {
 } from '../game/types.js';
 import { AppError } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { recordBotMove, SLOW_QUEUE_WAIT_MS } from './bot-monitoring.js';
-import { onGameRemoved, onGameUpdated } from './game-events.js';
+import { SLOW_QUEUE_WAIT_MS } from './bot-monitoring.js';
+import { onGameUpdated } from './game-events.js';
 import { gameManager } from './game-manager.js';
 
 const logger = rootLogger.child({ service: 'bot-player' });
 
-/** A search under way for one game. */
-interface PendingSearch {
-  token: string;
-  controller: AbortController;
-  startedAt: number;
-}
-
-const pending = new Map<string, PendingSearch>();
-/** Per game: the move token of the last engine failure (a second one on it aborts the game). */
-const failedAt = new Map<string, string>();
-/** Per game: the last search's queue wait and think time (the out-of-time log). */
-const lastSearch = new Map<string, { waitedMs: number; searchMs: number }>();
-/** Active bot games this loop has seen: their end is handled once. */
-const activeGames = new Set<string>();
-
 /** Why the bot could not play a move. */
-export interface BotEngineFailure {
+interface BotEngineFailure {
   gameId: string;
   /** The engine error's code (ENGINE_FAILED, ENGINE_BUSY, ENGINE_UNAVAILABLE…) or ILLEGAL_MOVE. */
   code: string;
   message: string;
 }
 
-type FailureListener = (game: Game, failure: BotEngineFailure) => void;
-const failureListeners = new Set<FailureListener>();
-
-/** Listen for engine failures in bot games (monitoring, tests). */
-export function onBotEngineFailure(listener: FailureListener): () => void {
-  failureListeners.add(listener);
-  return () => {
-    failureListeners.delete(listener);
-  };
-}
-
 /** At startup (server.ts): start playing bot games. Returns the function that stops it. */
 export function startBotPlayer(): () => void {
   const stopUpdates = onGameUpdated(handleGameUpdated);
-  const stopRemovals = onGameRemoved(forgetGame);
   return () => {
     stopUpdates();
-    stopRemovals();
     clearBotSearches();
   };
 }
 
-/** Searches running now (tests, and the admin's live numbers later). */
+/** Searches running now (tests, and the admin's live numbers). */
 export function getPendingBotSearches(): number {
-  return pending.size;
+  return gameManager.listBotGames().filter((game) => game.bot!.moveSearch).length;
 }
 
 function handleGameUpdated(game: Game): void {
-  if (!game.bot) return;
-  const { gameId } = game;
-  if (game.status === 'active') activeGames.add(gameId);
-  else if (activeGames.delete(gameId)) handleGameEnded(game);
+  const { bot } = game;
+  if (!bot) return;
+  // A finished game's state is announced once (#221), so its end is handled once.
+  if (game.status === 'finished') handleGameEnded(game);
 
-  const current = pending.get(gameId);
+  const current = bot.moveSearch;
   if (current && (game.status !== 'active' || current.token !== botMoveToken(game))) {
-    cancelSearch(gameId);
+    cancelSearch(game);
   }
-  if (isBotTurn(game) && !pending.has(gameId)) void playBotMove(game);
+  if (isBotTurn(game) && !bot.moveSearch) void playBotMove(game);
 }
 
-/** Once, when an active bot game ends: the out-of-time log, and the failure count is forgotten. */
+/** When a bot game ends, before its search is cancelled: the out-of-time log. */
 function handleGameEnded(game: Game): void {
   const bot = game.bot!;
-  failedAt.delete(game.gameId);
   const botMsLeft = bot.color === 'white' ? game.clock.whiteMs : game.clock.blackMs;
   if (game.result?.reason !== 'timeout' || botMsLeft > 0) return;
-  const search = pending.get(game.gameId);
   logger.warn('bot ran out of time', {
     gameId: game.gameId,
     moves: game.moves.length,
-    // A search still running when the clock hit zero, and the last answered one.
-    searchRunningMs: search ? Date.now() - search.startedAt : null,
-    lastQueueWaitMs: lastSearch.get(game.gameId)?.waitedMs ?? null,
-    lastSearchMs: lastSearch.get(game.gameId)?.searchMs ?? null,
+    // The engine was still thinking when the clock hit zero (the queue or the search too slow).
+    searchRunning: bot.moveSearch !== undefined,
   });
 }
 
-/** The game left memory (or the loop stops): drop everything kept for it. */
-function forgetGame(gameId: string): void {
-  cancelSearch(gameId);
-  failedAt.delete(gameId);
-  lastSearch.delete(gameId);
-  activeGames.delete(gameId);
-}
-
 /** Routine (every game that ends mid-search, every takeback): not logged. */
-function cancelSearch(gameId: string): void {
-  const search = pending.get(gameId);
+function cancelSearch(game: Game): void {
+  const search = game.bot?.moveSearch;
   if (!search) return;
-  pending.delete(gameId);
+  game.bot!.moveSearch = undefined;
   search.controller.abort();
 }
 
@@ -184,8 +144,8 @@ async function playBotMove(game: Game): Promise<void> {
   const { gameId } = game;
   const token = botMoveToken(game);
   const now = Date.now();
-  const search: PendingSearch = { token, controller: new AbortController(), startedAt: now };
-  pending.set(gameId, search);
+  const search: EngineSearch = { token, controller: new AbortController() };
+  bot.moveSearch = search;
   const { signal } = search.controller;
 
   // The bot's turn began when the player's move started its clock (or now, for its first move).
@@ -217,7 +177,6 @@ async function playBotMove(game: Game): Promise<void> {
       signal,
     });
     bot.engine ??= engine.status().info?.name ?? null;
-    lastSearch.set(gameId, { waitedMs: result.waitedMs, searchMs: result.searchMs });
     logSearch(game, result, engine.status().queued);
 
     // The human pace, but never more than time left / 30: in time trouble the bot just moves.
@@ -228,8 +187,8 @@ async function playBotMove(game: Game): Promise<void> {
     );
     if (waitMs > 0) await delay(waitMs, signal);
 
-    if (pending.get(gameId) !== search) return; // cancelled meanwhile
-    pending.delete(gameId);
+    if (bot.moveSearch !== search) return; // cancelled meanwhile
+    bot.moveSearch = undefined;
     if (!isStillCurrent(game, token)) {
       logger.info('bot move dropped: the game moved on', { gameId, token });
       return;
@@ -246,8 +205,8 @@ async function playBotMove(game: Game): Promise<void> {
       : result.uciMove;
     playOrReport(game, uciMove);
   } catch (error) {
-    const wasCurrent = pending.get(gameId) === search;
-    if (wasCurrent) pending.delete(gameId);
+    const wasCurrent = bot.moveSearch === search;
+    if (wasCurrent) bot.moveSearch = undefined;
     if (signal.aborted || error instanceof EngineAbortedError) return; // cancelled: nothing to do
     if (!wasCurrent || !isStillCurrent(game, token)) return; // the answer no longer matters
     const code = error instanceof EngineError ? error.code : 'ENGINE_FAILED';
@@ -281,7 +240,6 @@ function logSearch(game: Game, result: SearchResult, queued: number): void {
       queued,
     });
   }
-  recordBotMove(result);
 }
 
 /** The game's character, if it plays with a style (a style other than balanced, some tolerance). */
@@ -296,7 +254,7 @@ function styledCharacterOf(characterId: string | null): BotCharacter | undefined
 function playOrReport(game: Game, uciMove: string): void {
   try {
     gameManager.makeMove(game.gameId, BOT_PLAYER_ID, toMoveRequest(uciMove));
-    failedAt.delete(game.gameId);
+    game.bot!.failedMoveToken = undefined;
   } catch (error) {
     if (error instanceof AppError && error.code === 'ILLEGAL_MOVE') {
       handleFailure(game, {
@@ -316,17 +274,17 @@ function playOrReport(game: Game, uciMove: string): void {
 
 /** First failure on a move: search again. Second on the same move: the game is aborted. */
 function handleFailure(game: Game, failure: BotEngineFailure): void {
-  for (const listener of failureListeners) listener(game, failure);
+  const bot = game.bot!;
   const token = botMoveToken(game);
-  if (failedAt.get(game.gameId) === token) {
-    failedAt.delete(game.gameId);
+  if (bot.failedMoveToken === token) {
+    bot.failedMoveToken = undefined;
     logger.error('bot engine failed again: game aborted', { ...failure, token });
     gameManager.abortBotGame(game.gameId, 'engine_failure');
     return;
   }
-  failedAt.set(game.gameId, token);
+  bot.failedMoveToken = token;
   logger.warn('bot engine failure: retrying', { ...failure, token });
-  if (isStillCurrent(game, token) && !pending.has(game.gameId)) void playBotMove(game);
+  if (isStillCurrent(game, token) && !bot.moveSearch) void playBotMove(game);
 }
 
 /** A played move in UCI: e2e4, e7e8q. */
@@ -344,13 +302,7 @@ export function toMoveRequest(uciMove: string): MoveRequest {
   };
 }
 
-/** Forget every search and per-game record. For tests and shutdown. */
+/** Abort every move search. For tests and shutdown. */
 export function clearBotSearches(): void {
-  const gameIds = new Set([
-    ...pending.keys(),
-    ...failedAt.keys(),
-    ...lastSearch.keys(),
-    ...activeGames,
-  ]);
-  for (const gameId of gameIds) forgetGame(gameId);
+  for (const game of gameManager.listBotGames()) cancelSearch(game);
 }

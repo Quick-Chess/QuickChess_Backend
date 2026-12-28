@@ -106,7 +106,7 @@ codes.
 
 Hint logs (`service: bot-hints`, #142): `hint served` (info: `gameId`, `ply`, `hintsUsed`,
 `searchMs`, `waitedMs`), `hint dropped: the game moved on` (info) and `hint failed` (warn:
-`code`, `message`). `getHintCounts()` (requested, served, dropped, failed) is for monitoring (#95).
+`code`, `message`). No counters are kept: these logs are the record (#234).
 
 A session that ends never closes an open connection (GitHub issue #220). Opening a game again
 (another device or tab) takes it over: the older connection closes with `4410`
@@ -146,8 +146,8 @@ server goes on).
     (`error`), each with `gameId`, `code`, `message` and the move `token`: the engine crashed,
     overran, was busy or unavailable, or answered an illegal move. The first failure on a move is
     retried, the second aborts the game.
-  - `bot ran out of time` (`warn`: the player won on time; `searchRunningMs` of a search still
-    under way, `lastQueueWaitMs` and `lastSearchMs` of the last answered one). Many of these
+  - `bot ran out of time` (`warn`: the player won on time; `moves`, and `searchRunning`: whether
+    the engine was still thinking; the earlier moves' timings are in `bot move searched`). Many of these
     mean the engine pool is too small for the load.
   - `bot move searched` (`info`, one per bot move, #95): `gameId`, `botLevel` (null for a
     custom Elo), `elo`, `characterId`, `queueWaitMs`, `searchMs`, `depth`, `nodes` (null when the
@@ -162,7 +162,8 @@ server goes on).
     and `engine unavailable: too many restarts in a minute` (`error`).
   - An aborted bot game: `bot engine failed again: game aborted` (`error`, above) when the engine
     failed; `bot game aborted: no opening move` stays `info` (the player didn't move, not a fault).
-    Both are counted on `/admin/live` (`bots.last24h.abortedByCause`).
+    Both are counted on `/admin/live` (`bots.last24h.aborted`, from the saved games; these logs
+    say which cause, #234).
   - Service `bots` (#62): `bot games unavailable: the engine cannot run` (`warn`, with the
     reason); service `server`: `bot games are on but the engine did not start` (`error`, at
     startup).

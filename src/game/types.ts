@@ -125,6 +125,20 @@ export interface BotSettings {
   characterId: string | null;
   /** The engine's name and version (e.g. "Stockfish 17"), once known; saved with the game. */
   engine: string | null;
+  // The engine work for this game (#234): kept on the game, so it goes with the game. Memory only,
+  // never sent or saved.
+  /** The search for the bot's next move, while one runs (bot-player.service.ts). */
+  moveSearch?: EngineSearch;
+  /** The move token of the last engine failure: a second failure on it aborts the game (#61). */
+  failedMoveToken?: string;
+  /** The player's hint being searched, at most one (bot-hints.service.ts, #142). */
+  hintSearch?: EngineSearch;
+}
+
+/** An engine search under way for a game: for the move token it was asked at. */
+export interface EngineSearch {
+  token: string;
+  controller: AbortController;
 }
 
 /** The bot as browsers see it: its side, display name and strength. Never engine output. */

@@ -18,11 +18,9 @@ import { onGameRemoved } from '../../../src/services/game-events.js';
 import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import {
   clearBotSearches,
-  onBotEngineFailure,
   startBotPlayer,
   toMoveRequest,
   toUci,
-  type BotEngineFailure,
 } from '../../../src/services/bot-player.service.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
@@ -49,8 +47,14 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let engine: FakeEngine;
 let stopBotPlayer: () => void;
-let failures: BotEngineFailure[];
-let stopFailures: () => void;
+/** An engine failure as the bot logs it (#234: read from the logs; no failure listener). */
+interface LoggedFailure {
+  gameId: unknown;
+  code: unknown;
+  message: unknown;
+}
+const FAILURE_LOGS = ['bot engine failure: retrying', 'bot engine failed again: game aborted'];
+let failures: LoggedFailure[];
 
 beforeEach(() => {
   gameManager.clear();
@@ -59,13 +63,16 @@ beforeEach(() => {
   engine = new FakeEngine();
   setEngine(engine);
   failures = [];
-  stopFailures = onBotEngineFailure((_game, failure) => failures.push(failure));
+  setLogListener(({ details }) => {
+    if (!FAILURE_LOGS.includes(details.message)) return;
+    const { gameId } = details.context;
+    failures.push({ gameId, code: details.data.code, message: details.data.message });
+  });
   stopBotPlayer = startBotPlayer();
 });
 
 afterEach(() => {
   stopBotPlayer();
-  stopFailures();
   gameManager.clear();
   setEngine(undefined);
   setLogListener(undefined);
@@ -334,7 +341,7 @@ describe('time rules in bot games (fake timers)', () => {
     expect(engine.requests[0]?.signal?.aborted).toBe(true);
   });
 
-  it('a bot that runs out of time loses on time, with a warn log of its search and queue', async () => {
+  it('a bot that runs out of time loses on time, with a warn log of its running search', async () => {
     const logs: LogDetails[] = [];
     setLogListener((entry) => logs.push(entry.details));
     const player = newPlayer();
@@ -351,9 +358,10 @@ describe('time rules in bot games (fake timers)', () => {
       level: 'warn',
       service: 'bot-player',
       context: { gameId: game.gameId },
-      data: { moves: 3, lastQueueWaitMs: 0 },
+      data: { moves: 3, searchRunning: true },
     });
-    expect((warning?.data as { searchRunningMs: number }).searchRunningMs).toBeGreaterThan(590_000);
+    // #234: no search timings are kept on the game.
+    expect(Object.keys(warning!.data)).toEqual(['moves', 'searchRunning']);
   });
 
   it('an engine that takes its whole budget never runs out of time over 150 moves (10+0)', async () => {

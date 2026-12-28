@@ -295,6 +295,11 @@ export class GameManager {
     return game;
   }
 
+  /** The bot games in memory (#234: their engine searches are on game.bot). */
+  listBotGames(): Game[] {
+    return [...this.games.values()].filter((game) => game.bot);
+  }
+
   /** Bot games being played right now (MAX_BOT_GAMES). */
   countActiveBotGames(): number {
     let count = 0;
@@ -848,7 +853,12 @@ export class GameManager {
 
   /** Forget every game. For tests only. */
   clear(): void {
-    for (const game of this.games.values()) this.cancelGameTimer(game);
+    for (const game of this.games.values()) {
+      this.cancelGameTimer(game);
+      // Its engine work stops with it (#234).
+      game.bot?.moveSearch?.controller.abort();
+      game.bot?.hintSearch?.controller.abort();
+    }
     this.games.clear();
     this.totalGamesStarted = 0;
     this.totalGamesFinished = 0;

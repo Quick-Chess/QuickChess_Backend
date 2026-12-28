@@ -41,14 +41,15 @@ export const getLogsSummaryHandler: RequestHandler = async (req, res) => {
 };
 
 /** GET /admin/live → 200: games and players right now, from this server's memory */
-export const getLiveStatsHandler: RequestHandler = (_req, res) => {
+export const getLiveStatsHandler: RequestHandler = async (_req, res) => {
+  const bots = await readBotLiveStats(getPendingBotSearches());
   res.json({
     serverStartedAt: new Date(Date.now() - process.uptime() * 1000),
     games: gameManager.getLiveGameStats(),
     playersInGames: countPlayersInGames(),
     /** People watching public games now (#201), each counted once per game. */
     spectators: gameManager.countAllSpectators(),
-    bots: readBotLiveStats(getPendingBotSearches()),
+    bots,
   });
 };
 
