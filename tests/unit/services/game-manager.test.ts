@@ -7,7 +7,9 @@ import {
   WAITING_GAME_TTL_MS,
   getGameView,
 } from '../../../src/services/game-manager.js';
-import { onGameRemoved, onGameUpdated } from '../../../src/services/game-events.js';
+import { onGameRemoved, onGameSaved, onGameUpdated } from '../../../src/services/game-events.js';
+import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { memoryGamesRepository } from '../../support/memory-repositories.js';
 import { CREATOR_AWAY_TIMEOUT_MS, type Player } from '../../../src/game/types.js';
 
 /** A new player (the games service only needs an id and a name). */
@@ -304,7 +306,7 @@ describe('clocks', () => {
 
   it('running out of time â†’ the opponent wins on time, and both players are told', () => {
     const { gameId, bob } = gameWithLowWhiteClock();
-    const live = gameManager.getGame(gameId); // read now: a finished game leaves memory (#177)
+    const live = gameManager.getGame(gameId); // read now: a finished game leaves memory once saved
     const updates: string[] = [];
     const stop = onGameUpdated((game) => updates.push(game.status));
 
@@ -320,9 +322,9 @@ describe('clocks', () => {
     expect(game.endedAt).toBeInstanceOf(Date);
     expect(updates).toEqual(['finished']);
 
-    // No more moves: the game has left memory (#177).
+    // No more moves: the game is over (and leaves memory once saved, #221).
     expect(() => gameManager.makeMove(gameId, bob.playerId, { from: 'g8', to: 'e7' })).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
+      expect.objectContaining({ code: 'GAME_OVER', statusCode: 409 }),
     );
   });
 
@@ -401,10 +403,14 @@ describe('game endings by moves', () => {
     });
   });
 
-  it('a finished game refuses further moves with GAME_NOT_FOUND: it has left memory (#177)', () => {
+  it('a finished game refuses further moves: GAME_OVER while saved, then GAME_NOT_FOUND (#221)', async () => {
     const { gameId, alice, bob } = activeGame();
     play(gameId, alice, bob, ['f2f3', 'e7e5', 'g2g4', 'd8h4']);
 
+    expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
+      expect.objectContaining({ code: 'GAME_OVER', statusCode: 409 }),
+    );
+    await waitForGameSaves();
     expect(() => gameManager.makeMove(gameId, alice.playerId, { from: 'e2', to: 'e4' })).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND', statusCode: 404 }),
     );
@@ -437,7 +443,7 @@ describe('resign', () => {
     });
   });
 
-  it('refused when not a player, before the game starts, or after it ended', () => {
+  it('refused when not a player, before the game starts, or after it ended', async () => {
     const { gameId, alice, bob } = activeGame();
     const mallory = newPlayer();
     expect(() => gameManager.resign(gameId, mallory.playerId)).toThrow(
@@ -451,7 +457,11 @@ describe('resign', () => {
     );
 
     gameManager.resign(gameId, alice.playerId);
-    // After the end the game has left memory (#177).
+    // While the game is saved: over. Then it has left memory (#221).
+    expect(() => gameManager.resign(gameId, bob.playerId)).toThrow(
+      expect.objectContaining({ code: 'GAME_OVER' }),
+    );
+    await waitForGameSaves();
     expect(() => gameManager.resign(gameId, bob.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
@@ -641,24 +651,23 @@ describe("White's opening move (60 seconds)", () => {
     expect(game.result).toEqual({ winner: 'black', reason: 'no_first_move' });
   });
 
-  it('a game that ended early leaves no deadline timer behind (only the removal on the next tick)', () => {
+  it('a game that ended early leaves no deadline timer behind', () => {
     const { gameId, alice } = activeGame();
 
     const game = gameManager.resign(gameId, alice.playerId);
 
     expect(game.result?.reason).toBe('resignation');
-    expect(jest.getTimerCount()).toBe(1); // the game-removed event (see "a finished game leaves memory")
-    jest.advanceTimersByTime(1);
-    expect(jest.getTimerCount()).toBe(0);
+    expect(jest.getTimerCount()).toBe(0); // the save that follows needs no timer (#221)
   });
 });
 
-describe('a finished game leaves memory at once (GitHub issue #177)', () => {
+describe('the end of a game: result, save, save status, out of memory (GitHub issues #177, #221)', () => {
   beforeEach(() => {
     jest.useFakeTimers();
   });
   afterEach(() => {
     jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   /** Ends the game one way; returns what the call returned (the finished game). */
@@ -691,53 +700,90 @@ describe('a finished game leaves memory at once (GitHub issue #177)', () => {
   ];
 
   it.each(endings)(
-    '%s: the final update (the result), then out of memory, then game-removed',
-    (_, end) => {
+    '%s: the result, then the save, the save status, out of memory, game-removed',
+    async (_, end) => {
       const g = activeGame();
       const events: string[] = [];
-      const stopUpdates = onGameUpdated((game) => {
-        if (game.status === 'finished') events.push(`result, in memory: ${hasGame(game.gameId)}`);
-      });
-      const stopRemovals = onGameRemoved((id) => events.push(`removed ${id === g.gameId}`));
+      const stops = [
+        onGameUpdated((game) => {
+          if (game.status === 'finished') events.push(`result, in memory: ${hasGame(game.gameId)}`);
+        }),
+        onGameSaved(({ gameId, saved }) =>
+          events.push(`saved ${saved} ${gameId === g.gameId}, in memory: ${hasGame(gameId)}`),
+        ),
+        onGameRemoved((id) => events.push(`removed ${id === g.gameId}, in memory: ${hasGame(id)}`)),
+      ];
 
       end(g);
+      // While it is saved: in memory, finished; every action is refused with GAME_OVER.
+      expect(gameManager.getGame(g.gameId).status).toBe('finished');
+      expect(() => gameManager.resign(g.gameId, g.bob.playerId)).toThrow(
+        expect.objectContaining({ code: 'GAME_OVER' }),
+      );
+      await waitForGameSaves();
+      for (const stop of stops) stop();
+
+      expect(events).toEqual([
+        'result, in memory: true',
+        'saved true true, in memory: true',
+        'removed true, in memory: false',
+      ]);
       expect(() => gameManager.getGame(g.gameId)).toThrow(
         expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
       );
-
-      jest.advanceTimersByTime(1); // the removal comes on the next tick (a 0 ms timer: about 1 ms)
-      stopUpdates();
-      stopRemovals();
-      expect(events).toEqual(['result, in memory: false', 'removed true']);
       expect(jest.getTimerCount()).toBe(0); // nothing left behind
     },
   );
 
-  it('a finished game is not listed, counted or joinable: the slot is free at once', () => {
+  it('a save that fails: the players are told it is not saved; the game leaves memory all the same', async () => {
+    jest
+      .spyOn(memoryGamesRepository, 'insertFinishedGame')
+      .mockRejectedValueOnce(new Error('database unreachable'));
+    const g = activeGame();
+    const saved: boolean[] = [];
+    const removed: string[] = [];
+    const stops = [
+      onGameSaved((event) => saved.push(event.saved)),
+      onGameRemoved((id) => removed.push(id)),
+    ];
+
+    gameManager.resign(g.gameId, g.alice.playerId);
+    await waitForGameSaves();
+    for (const stop of stops) stop();
+
+    expect(saved).toEqual([false]);
+    expect(removed).toEqual([g.gameId]);
+    expect(hasGame(g.gameId)).toBe(false);
+  });
+
+  it("a finished game is not anyone's current game, nor counted, even while it is saved", async () => {
     const g = activeGame();
     gameManager.resign(g.gameId, g.alice.playerId);
 
     expect(gameManager.getCurrentGameSummary(g.alice.playerId)).toBeNull();
+    expect(gameManager.getLiveGameStats()).toMatchObject({ waiting: 0, active: 0 });
+    // Its players may start another game at once (one game per player, #175).
+    expect(gameManager.createGame(g.alice, 'white').status).toBe('waiting');
+    await waitForGameSaves();
     expect(() => gameManager.joinAsPlayer(g.gameId, g.bob)).toThrow(
-      expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
-    );
-    expect(() => gameManager.resign(g.gameId, g.bob.playerId)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
   });
 
-  it('clearGames cancels a pending game-removed event', () => {
+  it('clear() during the save: no save status or game-removed follows', async () => {
     const g = activeGame();
     gameManager.resign(g.gameId, g.alice.playerId);
-    const removed: string[] = [];
-    const stop = onGameRemoved((id) => removed.push(id));
+    const events: string[] = [];
+    const stops = [
+      onGameSaved(() => events.push('saved')),
+      onGameRemoved(() => events.push('removed')),
+    ];
 
     gameManager.clear();
-    jest.advanceTimersByTime(1);
-    stop();
+    await waitForGameSaves();
+    for (const stop of stops) stop();
 
-    expect(jest.getTimerCount()).toBe(0);
-    expect(removed).toEqual([]);
+    expect(events).toEqual([]);
   });
 });
 
@@ -1098,14 +1144,14 @@ describe('the game-removed event', () => {
     expect(gameManager.getGame(activeId).status).toBe('active');
   });
 
-  it('a game that ends: after its last update (the result), on the next tick (#177)', () => {
+  it('a game that ends: after its last update (the result) and its save (#177, #221)', async () => {
     const { gameId, alice } = activeGame();
     events = [];
 
     gameManager.resign(gameId, alice.playerId);
     expect(events).toEqual([`updated ${gameId} finished`]);
 
-    jest.advanceTimersByTime(1);
+    await waitForGameSaves();
     expect(events).toEqual([`updated ${gameId} finished`, `removed ${gameId}`]);
   });
 

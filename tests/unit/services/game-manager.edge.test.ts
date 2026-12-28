@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { env } from '../../../src/config/env.js';
 import type { Player } from '../../../src/game/types.js';
 import { gameManager } from '../../../src/services/game-manager.js';
+import { waitForGameSaves } from '../../../src/services/game-records.service.js';
 
 const newPlayer = (): Player => {
   const playerId = randomUUID();
@@ -57,7 +58,7 @@ describe('running out of time', () => {
     });
   });
 
-  it('a move just after the clock ran out (before the timer fired) → GAME_OVER; the game ends', () => {
+  it('a move just after the clock ran out (before the timer fired) → GAME_OVER; the game ends', async () => {
     jest.useFakeTimers();
     const { gameId, black } = gameInProgress();
     const game = gameManager.findGame(gameId)!;
@@ -71,7 +72,8 @@ describe('running out of time', () => {
       status: 'finished',
       result: { winner: 'white', reason: 'timeout' },
     });
-    // Ended by that check, it left memory like any finished game (#177).
+    // Ended by that check, it leaves memory once saved, like any finished game (#177, #221).
+    await waitForGameSaves();
     expect(gameManager.findGame(gameId)).toBeUndefined();
   });
 });

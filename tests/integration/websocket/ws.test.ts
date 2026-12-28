@@ -27,7 +27,7 @@ import {
   attachWebSocketServer,
   type WebSocketServerHandle,
 } from '../../../src/websocket/ws-server.js';
-import { clearUsers } from '../../support/memory-repositories.js';
+import { clearUsers, memoryGamesRepository } from '../../support/memory-repositories.js';
 import { createSessionFor, storedSessions, testAuth } from '../../support/test-auth.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
@@ -805,8 +805,11 @@ describe('the removed takeback (undo)', () => {
 // GitHub issue #177: memory holds only waiting and active games. At the end every connection of
 // the game gets the final game_state (the result), then 4000; the game is then read only from the
 // database (past games), so a new connection or GET /games/<id> finds nothing.
-describe('the end of a game (GitHub issue #177)', () => {
-  /** Read messages until the finished game_state; then the connection closes with 4000. */
+describe('the end of a game (GitHub issues #177, #221)', () => {
+  /**
+   * Read messages until the finished game_state; then the save status (saved), then the
+   * connection closes with 4000.
+   */
   async function expectResultThenClosed(client: TestClient, result: object): Promise<void> {
     for (;;) {
       const message = await client.next();
@@ -814,6 +817,7 @@ describe('the end of a game (GitHub issue #177)', () => {
       expect(message).toMatchObject({ type: 'game_state', game: { result } });
       break;
     }
+    expect(await client.next()).toEqual({ type: 'game_saved', saved: true });
     expect(await client.closed).toEqual(GAME_ENDED);
   }
 
@@ -870,6 +874,81 @@ describe('the end of a game (GitHub issue #177)', () => {
     white.send({ type: 'resign' });
 
     await expectResultThenClosed(white, { winner: 'black', reason: 'resignation' });
+  });
+
+  describe('while the finished game is saved (#221)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    /** The next save waits until the returned function is called (with whether it fails). */
+    function holdTheSave(): (fail?: boolean) => void {
+      const original = memoryGamesRepository.insertFinishedGame.bind(memoryGamesRepository);
+      let release!: (fail: boolean) => void;
+      const released = new Promise<boolean>((resolve) => (release = resolve));
+      jest
+        .spyOn(memoryGamesRepository, 'insertFinishedGame')
+        .mockImplementationOnce(async (game, moves) => {
+          if (await released) throw new Error('database unreachable');
+          return original(game, moves);
+        });
+      return (fail = false) => release(fail);
+    }
+
+    /** Read messages until the finished game_state. */
+    async function readUntilResult(client: TestClient): Promise<Message> {
+      for (;;) {
+        const message = await client.next();
+        if ((message as { game?: { status?: string } }).game?.status === 'finished') return message;
+      }
+    }
+
+    it('the game stays, finished: a new connection gets the result, actions get GAME_OVER; then saved, 4000', async () => {
+      const release = holdTheSave();
+      const pair = await playingPair();
+      pair.black.send({ type: 'resign' });
+      await readUntilResult(pair.white);
+      await readUntilResult(pair.black);
+
+      // A second tab of Black's opens now: it takes the game over and sees the result.
+      const again = await authenticatedClient(pair.bob, pair.gameId);
+      expect(await again.next()).toMatchObject({
+        type: 'game_state',
+        game: { status: 'finished', result: { winner: 'white', reason: 'resignation' } },
+      });
+      pair.white.send({ type: 'move', from: 'e2', to: 'e4' });
+      expect(await pair.white.next()).toMatchObject({ type: 'error', code: 'GAME_OVER' });
+      const read = await request(server)
+        .get(`/games/${pair.gameId}`)
+        .set('Cookie', pair.alice.cookie);
+      expect(read.body).toMatchObject({ status: 'finished' });
+
+      release();
+
+      for (const client of [pair.white, again]) {
+        expect(await client.next()).toEqual({ type: 'game_saved', saved: true });
+        expect(await client.closed).toEqual(GAME_ENDED);
+      }
+      const after = await request(server)
+        .get(`/games/${pair.gameId}`)
+        .set('Cookie', pair.alice.cookie);
+      expect(after.status).toBe(404);
+    });
+
+    it('a save that fails: the players are told saved: false, then 4000', async () => {
+      const release = holdTheSave();
+      const pair = await playingPair();
+      pair.black.send({ type: 'resign' });
+      await readUntilResult(pair.white);
+      await readUntilResult(pair.black);
+
+      release(true);
+
+      for (const client of [pair.white, pair.black]) {
+        expect(await client.next()).toEqual({ type: 'game_saved', saved: false });
+        expect(await client.closed).toEqual(GAME_ENDED);
+      }
+    });
   });
 
   it('a new connection to the finished game (e.g. a second tab) → 4404, like an unknown game', async () => {

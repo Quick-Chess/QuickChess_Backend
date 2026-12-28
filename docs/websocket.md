@@ -27,10 +27,13 @@ JSON object with a `type`.
    game, so messages carry no game id. A pawn reaching the last rank also needs
    `"promotion": "q"` (or `"r"`, `"b"`, `"n"`).
 4. When the game leaves server memory, the server closes the connection with `4000`. A game
-   leaves memory **the moment it ends** (GitHub issue #177): the last `game_state` (the result)
-   comes first, then the close. A waiting game leaves when it is cancelled or removed. A finished
-   game is read only from the database from then on: open it from past games
-   (`GET /me/past-games/<id>`); a new connection to it gets `4404`.
+   leaves memory **once it is saved** (GitHub issues #177, #221): the last `game_state` (the
+   result) comes first, to everyone; then the game is saved (one attempt); then the players get
+   `game_saved` (whether it is in their past games); then the close. While it is saved the game
+   stays, finished: actions get `GAME_OVER`, and a new connection gets the result. A waiting
+   game leaves when it is cancelled or removed. A finished game is read only from the database
+   from then on: open it from past games (`GET /me/past-games/<id>`); a new connection to it
+   gets `4404`.
 5. Nothing that happens to the session closes an open connection (GitHub issue #220): not
    running out, signing out, a sign-in on another device, a ban. It is checked again only on
    (re)connecting (see [Session expiry and sign-out](#session-expiry-and-sign-out)).
@@ -48,6 +51,7 @@ JSON object with a `type`.
 | server → browser | `{ type: "authenticated", player }`             | Session and game accepted                                                            |
 | server → browser | `{ type: "game_state", game, role, yourColor }` | Full current state; `role` `player` (your colour) or `spectator` (`yourColor: null`) |
 | server → browser | `{ type: "opponent_presence", connected }`      | Players only: opponent has the game open (`true`) or not                             |
+| server → browser | `{ type: "game_saved", saved }`                 | Players only (#221): after the result, whether the game was saved; then `4000`       |
 | server → browser | `{ type: "presence", white, black }`            | To everyone, spectators too (#220): which players have the game open (a bot always)  |
 | server → browser | `{ type: "spectators", count }`                 | How many watch the game (#201), to everyone each time it changes (#220)              |
 | server → browser | `{ type: "error", code, message }`              | A message was refused; connection stays open                                         |
@@ -132,8 +136,10 @@ GitHub issues #60 to #62. A game against the computer is started with `POST /gam
 
 When a game ends, both players receive a `game_state` with `status: "finished"` and
 `result: { winner, reason }`. `winner` is `"white"`, `"black"`, or `null` (a draw; `reason` says
-which). Then the connection closes with `4000` and the game has left server memory (GitHub issue
-#177): there is no rematch, and the finished game is in past games (`GET /me/past-games/<id>`).
+which). Spectators get it too. The game is then saved, one attempt, and the players get
+`{ type: "game_saved", saved }` (GitHub issue #221): `true` when it is in past games
+(`GET /me/past-games/<id>`), `false` when the save failed. Then the connection closes with
+`4000` and the game has left server memory (#177). There is no rematch.
 
 | `reason`                | `winner`       | How                                                                     |
 | ----------------------- | -------------- | ----------------------------------------------------------------------- |
@@ -292,7 +298,8 @@ is one connection per user per game, with one role.
 - **One connection per spectator:** opening the game again takes it over (`4410` to the old
   one); the count doesn't change.
 - **Watching changes nothing for the players:** no presence message, no deadline.
-- **The end:** spectators get the last `game_state` (the result), then `4000`, like the players.
+- **The end:** spectators get the last `game_state` (the result), then `4000`, like the players
+  (no `game_saved`: they have no past game to look in).
   A waiting game that is cancelled closes them with `4000` too.
 - **Private games:** `4403` to anyone but their players.
 

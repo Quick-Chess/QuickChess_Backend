@@ -217,7 +217,7 @@ own (`/me/past-games`); watching gives no engine help.
   creator takes that seat; the other stays empty. `visibility` is fixed for the game's life
   (GitHub issue #201): see [Public and private games](#public-and-private-games).
 - **Live game limit:** the server holds at most `MAX_LIVE_GAMES` games at once (from `.env`):
-  waiting and being played (a finished game leaves memory at once, #177). At the limit,
+  waiting and being played (a finished game leaves memory once it is saved, #177, #221). At the limit,
   `POST /games` and `POST /games/bot` answer `503 TOO_MANY_LIVE_GAMES` ("Too many live games are
   being played. Wait for some time to start a new game."; before #175 a bot game said `BOT_BUSY`
   here). Joining a waiting game still works. A slot is free again

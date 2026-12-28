@@ -56,6 +56,9 @@
  *   { type: 'hint', from, to, promotion?, hintsLeft }
  *                                              your hint (#142), after the 'game_state' with
  *                                              the new count; only to the connection that asked
+ *   { type: 'game_saved', saved }              players only (#221): after the result, whether the
+ *                                              finished game is now in the past games (one
+ *                                              attempt). Then the connection closes (GAME_ENDED)
  *   { type: 'error', code, message, details? } something you sent was refused
  *
  * A connection that can't be used closes with a code from CLOSE_CODES instead of an 'error'
@@ -104,6 +107,7 @@ export type ServerMessage =
   | { type: 'presence'; white: boolean; black: boolean }
   | { type: 'spectators'; count: number }
   | { type: 'hint'; from: string; to: string; promotion?: PromotionPiece; hintsLeft: number }
+  | { type: 'game_saved'; saved: boolean }
   | { type: 'error'; code: string; message: string; details?: unknown };
 
 /**
