@@ -14,9 +14,9 @@ JSON object with a `type`.
    [Joining and watching](#joining-and-watching) (GitHub issue #222). Otherwise it closes the connection: `4401` (no
    session, or it expired or ended: sign in again), `4404` (no such game), `4403` (a private game
    that isn't yours, GitHub issue #201), `4431` (you have a game of your own and this isn't it:
-   one game per player, #207) or `4430` (a public game with as many spectators as it takes). Wait for `authenticated` before sending anything. (Messages sent earlier, up to 10,
-   are held while the session is checked and handled in order after the state; if the
-   connection is refused they are dropped. Older pages send a move right after a reload, #131.)
+   one game per player, #207) or `4430` (a public game with as many spectators as it takes). `authenticated` is always the first message; send nothing before it. Messages
+   sent earlier are ignored, with no answer (GitHub issue #240): the page shows no board until
+   then (frontend #141). They still count against the rate limit.
    **The Android app** connects like the website, with its cookie
    ([api.md](api.md#the-android-app)). Its version comes from the upgrade request's User-Agent
    (`QuickChessAndroid/<version>`, #145): an app older than `MIN_ANDROID_VERSION` is closed with
@@ -215,7 +215,6 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 | Code                   | When                                                                                |
 | ---------------------- | ----------------------------------------------------------------------------------- |
 | `INVALID_MESSAGE`      | Not JSON, unknown `type`, or bad fields (e.g. `from: "z9"`)                         |
-| `NOT_AUTHENTICATED`    | More than 10 messages sent before `authenticated` (the first 10 are held)           |
 | `RATE_LIMITED`         | Too many messages: this one (and more) was ignored. See limits below                |
 | `GAME_NOT_ACTIVE`      | Action sent before the opponent joined                                              |
 | `GAME_OVER`            | A deadline passed (e.g. your own time ran out) just before the action               |

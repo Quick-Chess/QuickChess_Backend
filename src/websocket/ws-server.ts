@@ -25,8 +25,8 @@
  *      then takes the game over from this user's older connection to it, if any (another device
  *      or tab: closed with GAME_OPENED_ELSEWHERE, #220), and sends 'authenticated',
  *      'game_state', 'presence' and, to a player, 'opponent_presence'.
- *      Messages that arrive during the check (up to MAX_HELD_MESSAGES) are held and handled
- *      after that, in order; a refused connection drops them
+ *      Messages that arrive before 'authenticated' are ignored, with no answer (GitHub issue
+ *      #240): the page sends nothing until then
  *   3. from then on every change reaches everyone in the game, players and spectators alike
  *      (#220): 'game_state' whenever the game changes, 'presence' (and to players
  *      'opponent_presence') when a player connects or leaves, and 'spectators' each time the
@@ -109,14 +109,6 @@ export const WEBSOCKET_PATH = '/ws/games';
 /** Messages are small JSON objects; anything bigger is refused (the connection is closed). */
 const MAX_MESSAGE_BYTES = 16 * 1024;
 
-/**
- * Messages kept while the session is being checked (a database read since GitHub issue #131).
- * The page already shows the game from HTTP and may send a move before 'authenticated' arrives,
- * e.g. right after a reload; refusing it would undo that move on the page. A real page sends one
- * or two; more than this gets NOT_AUTHENTICATED, as before.
- */
-const MAX_HELD_MESSAGES = 10;
-
 /** The reason of a SESSION_ENDED close when connecting (the page shows it on the login screen). */
 const SIGNED_IN_ELSEWHERE_REASON = 'Signed in on another device';
 
@@ -189,7 +181,6 @@ export function attachWebSocketServer(
       gameId,
       ip: getClientIp(req, env.TRUST_PROXY_HOPS),
       isAlive: true,
-      heldMessages: [],
       rateLimiter: new MessageRateLimiter(MESSAGE_LIMITS, Date.now()),
     };
     connectionsBySocket.set(socket, connection);
@@ -307,19 +298,10 @@ export function attachWebSocketServer(
     // First, before any other work: junk and unauthenticated messages count too.
     if (!allowMessage(connection)) return;
 
-    // The session and seat are still being checked: keep the message for then (connectToGame).
-    if (!connection.player) {
-      if (connection.heldMessages.length < MAX_HELD_MESSAGES) {
-        connection.heldMessages.push({ data, isBinary });
-        return;
-      }
-      send(connection, {
-        type: 'error',
-        code: 'NOT_AUTHENTICATED',
-        message: "Wait for 'authenticated' before sending messages",
-      });
-      return;
-    }
+    // The session and seat are still being checked: the page sends nothing before
+    // 'authenticated' (it shows no board until then), so whatever arrives is ignored, with no
+    // answer (#240). It still counted against the rate limit above.
+    if (!connection.player) return;
 
     runMessage(connection, connection.player, data, isBinary);
   }
@@ -441,12 +423,11 @@ export function attachWebSocketServer(
     } catch (error) {
       // E.g. the database can't be reached. Started with `void`: an error here would be an
       // unhandled rejection, which stops the server (server.ts) and every game on it. Only this
-      // connection ends, with what it held; the page reconnects. (PR #163 review)
+      // connection ends; the page reconnects. (PR #163 review)
       logger.error('websocket session check failed', {
         ...getConnectionLogFields(connection),
         err: error,
       });
-      connection.heldMessages = [];
       if (connection.socket.readyState === WebSocket.OPEN) {
         connection.socket.close(CLOSE_CODES.SERVER_ERROR, 'Try again');
       }
@@ -517,15 +498,6 @@ export function attachWebSocketServer(
       });
     } else {
       admit(connection, game, wasPresent);
-    }
-
-    // What the page sent meanwhile, in order, now that the state above went first. (A refused
-    // connection returned earlier and closed; its held messages go with it.)
-    const held = connection.heldMessages;
-    connection.heldMessages = [];
-    for (const { data, isBinary } of held) {
-      if (connection.socket.readyState !== WebSocket.OPEN) break;
-      runMessage(connection, player, data, isBinary);
     }
   }
 
