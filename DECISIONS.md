@@ -3384,3 +3384,21 @@ the route before `/:id`, 429), `ws-spectators.test.ts` (a spectator's `join` →
 seat stays empty; someone joining by link starts the game for the spectator). Fault-checked: listing
 private games, your own, searches, ignoring the switch, the order, or letting a spectator join each
 fails a test.
+
+## Step 118 — Play picks a random search when several are waiting (GitHub issue #249)
+
+**Why:** the maintainer's choice (28 Dec 2026): no search is favoured for when it arrived.
+
+**Decided:**
+
+- `gameManager.play` collects the live searches (expired or abandoned ones are removed first, so
+  they are never picked) and takes one at random (`playRandom.index`, `crypto.randomInt`). One
+  left: that one, with no pick.
+- **Only Play searches** are in the pick. A Private game waiting for its friend is never matched by
+  Play, Spectators On or Off.
+- Normally only one search waits (each Play matches it), so players see no change today. The rule
+  carries over to rating pools later (#66).
+
+**Tests:** `play.test.ts` gets 5 new tests: the pick decides which; not by age; expired not counted;
+a private game is never in the pick; the real random reaches each of 3 searches. Going back to
+oldest-first fails 3 of them.

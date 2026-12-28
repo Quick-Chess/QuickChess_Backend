@@ -239,6 +239,11 @@ export type SocketAccess =
   | { game: Game; role: 'visitor'; offer: 'join'; canWatch: boolean }
   | { game: Game; role: 'visitor'; offer: 'watch' };
 
+/** Play's pick among several searches: an index in [0, count). A spy in tests. */
+export const playRandom = {
+  index: (count: number): number => randomInt(count),
+};
+
 export class GameManager {
   /** The only map of live games (GitHub issue #217): waiting and active games, by id. */
   private readonly games = new Map<string, Game>();
@@ -367,8 +372,8 @@ export class GameManager {
    *   - a search is waiting: this player takes its empty seat and the game starts for both
    *   - none: a new search for this player (colour random, the default time control), public,
    *     waiting for PLAY_SEARCH_TIMEOUT_MS
-   * First come, first served: the oldest search is matched first (the map keeps creation order).
-   * There is normally at most one search: the next Play matches it. The checks, in order: a real
+   * Several searches waiting (rare: the next Play normally matches the only one): one is picked
+   * at random (playRandom, the maintainer's choice), never by age. The checks, in order: a real
    * player; createGameEligibility (409 GAME_IN_PROGRESS, #175: also your own search); a new search
    * needs a free slot (503 TOO_MANY_LIVE_GAMES), being matched doesn't.
    */
@@ -376,7 +381,7 @@ export class GameManager {
     requireRealPlayer(player);
     createGameEligibility(this.findCurrentGameOf(player.playerId));
     const now = Date.now();
-    const search = this.findOldestSearch(now);
+    const search = this.pickSearch(now);
     if (search) {
       const color: Color = search.white ? 'black' : 'white';
       search[color] = { ...player };
@@ -399,14 +404,19 @@ export class GameManager {
     return game;
   }
 
-  /** The oldest Play search still looking (#242); expired or abandoned ones are removed first. */
-  private findOldestSearch(now: number): Game | undefined {
-    for (const game of this.games.values()) {
+  /**
+   * A Play search still looking (#242), picked at random among them; expired or abandoned ones
+   * are removed first, so they are never picked.
+   */
+  private pickSearch(now: number): Game | undefined {
+    const searches: Game[] = [];
+    for (const game of [...this.games.values()]) {
       if (game.status !== 'waiting' || game.searchDeadline === null) continue;
       if (this.removeIfCreatorAway(game, now) || this.removeIfSearchExpired(game, now)) continue;
-      return game;
+      searches.push(game);
     }
-    return undefined;
+    if (searches.length <= 1) return searches[0];
+    return searches[playRandom.index(searches.length)];
   }
 
   /**
