@@ -225,7 +225,7 @@ own (`/me/past-games`); watching gives no engine help.
 - **Play** (GitHub issue #242): `POST /games/play`, no body, pairs you with whoever else
   is looking for a game.
   - **Someone is looking** (a search waiting, its player still connected): you take its empty
-    seat and the game starts for both: `201` with `status: "active"`. The oldest search goes first.
+    seat and the game starts for both: `201` with `status: "active"`. Several waiting (rare): one at random, #249.
   - **Nobody:** a new search for you (colour random, 10+0): `201` with `status: "waiting"` and
     `searchMsLeft`, the time left to find someone (`PLAY_SEARCH_TIMEOUT_MS`, default 5 minutes).
     Open the game's WebSocket as for any game: when someone is matched, `game_state` turns

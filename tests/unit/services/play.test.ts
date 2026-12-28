@@ -1,7 +1,8 @@
 /**
  * Play (GitHub issue #242): pairing with whoever else is looking for a game.
  *
- *   gameManager.play(player)   a search waiting → its empty seat, the game starts for both;
+ *   gameManager.play(player)   a search waiting → its empty seat, the game starts for both
+ *                              (several: one at random, playRandom);
  *                              none → a new search (public, random colour), PLAY_SEARCH_TIMEOUT_MS
  *   the search ends            matched; expired ('search_expired'); its page disconnects (at once,
  *                              once it had connected); cancelled (DELETE, as any waiting game)
@@ -13,7 +14,7 @@ import { env } from '../../../src/config/env.js';
 import { CREATOR_AWAY_TIMEOUT_MS, type Game, type Player } from '../../../src/game/types.js';
 import { onGameRemoved, type GameRemovedReason } from '../../../src/services/game-events.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
-import { gameManager, getGameView } from '../../../src/services/game-manager.js';
+import { gameManager, getGameView, playRandom } from '../../../src/services/game-manager.js';
 
 const newPlayer = (): Player => {
   const playerId = randomUUID();
@@ -184,6 +185,79 @@ describe('Play: pairing', () => {
     expect(() => gameManager.play(newPlayer())).toThrow(
       expect.objectContaining({ statusCode: 503, code: 'TOO_MANY_LIVE_GAMES' }),
     );
+  });
+});
+
+describe('Play: several searches waiting → one at random', () => {
+  /**
+   * Several searches at once can't be made through play() (each Play matches the one waiting),
+   * so the second and third are waiting games turned into searches, as play() would have made.
+   */
+  function searches(count: number): Game[] {
+    const first = gameManager.play(newPlayer());
+    const more = Array.from({ length: count - 1 }, () => {
+      const game = gameManager.createGame(newPlayer(), 'random', 'public');
+      Object.assign(game, { matchmaking: true, searchDeadline: first.searchDeadline });
+      return game;
+    });
+    return [first, ...more];
+  }
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('the pick decides which: index 2 of 3 → the third search is matched, the others still wait', () => {
+    const [a, b, c] = searches(3);
+    const pick = jest.spyOn(playRandom, 'index').mockReturnValue(2);
+
+    const game = gameManager.play(newPlayer());
+
+    expect(pick).toHaveBeenCalledWith(3);
+    expect(game.gameId).toBe(c!.gameId);
+    expect(c!.status).toBe('active');
+    expect([a!.status, b!.status]).toEqual(['waiting', 'waiting']);
+  });
+
+  it('not by age: index 1 → the second search, while the oldest keeps waiting', () => {
+    const [oldest, second] = searches(2);
+    jest.spyOn(playRandom, 'index').mockReturnValue(1);
+
+    expect(gameManager.play(newPlayer()).gameId).toBe(second!.gameId);
+    expect(oldest!.status).toBe('waiting');
+  });
+
+  it('only live searches are counted: an expired one is removed, never picked', () => {
+    jest.useFakeTimers({ now: Date.now(), doNotFake: ['nextTick', 'queueMicrotask'] });
+    const [old, fresh] = searches(2);
+    Object.assign(old!, { searchDeadline: Date.now() - 1 });
+    const pick = jest.spyOn(playRandom, 'index');
+
+    const game = gameManager.play(newPlayer());
+
+    expect(pick).not.toHaveBeenCalled(); // one left: no pick needed
+    expect(game.gameId).toBe(fresh!.gameId);
+    expect(gameManager.findGame(old!.gameId)).toBeUndefined();
+  });
+
+  it('a private game waiting for its friend is never in the pick', () => {
+    const [only] = searches(1);
+    gameManager.createGame(newPlayer(), 'white', 'public');
+    const pick = jest.spyOn(playRandom, 'index');
+
+    expect(gameManager.play(newPlayer()).gameId).toBe(only!.gameId);
+    expect(pick).not.toHaveBeenCalled();
+  });
+
+  it('the real pick spreads: over many rounds each of 3 searches is matched', () => {
+    const matched = new Set<number>();
+    for (let round = 0; round < 60 && matched.size < 3; round++) {
+      gameManager.clear();
+      const all = searches(3);
+      const game = gameManager.play(newPlayer());
+      matched.add(all.findIndex((s) => s.gameId === game.gameId));
+    }
+    expect([...matched].sort()).toEqual([0, 1, 2]);
   });
 });
 
