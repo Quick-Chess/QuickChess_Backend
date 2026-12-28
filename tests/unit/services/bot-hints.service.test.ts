@@ -16,10 +16,8 @@ import { getRemainingMs } from '../../../src/game/clock.js';
 import type { Game, Player } from '../../../src/game/types.js';
 import {
   clearBotHints,
-  getHintCounts,
   getPendingHints,
   requestHint,
-  resetHintCounts,
   startBotHints,
 } from '../../../src/services/bot-hints.service.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
@@ -72,7 +70,6 @@ beforeEach(() => {
   clearBotSearches();
   clearBotHints();
   clearSavedGames();
-  resetHintCounts();
   engine = new FakeEngine();
   useEngine(engine);
   stopBotPlayer = startBotPlayer();
@@ -210,7 +207,6 @@ describe('requestHint', () => {
     expect(search.signal?.aborted).toBe(true); // the engine stopped at once
     expect(game.hintsUsed).toBe(0);
     expect(game.hintPlies).toEqual([]);
-    expect(getHintCounts()).toMatchObject({ requested: 1, served: 0, dropped: 1 });
   });
 
   it('a takeback while the hint is searching: dropped and not counted', async () => {
@@ -235,11 +231,13 @@ describe('requestHint', () => {
     useEngine(engine);
     const hint = requestHint(game.gameId, player.playerId);
     await eventually(() => getPendingHints() === 1);
+    expect(game.bot!.hintSearch).toMatchObject({ token: expect.any(String) }); // on the game (#234)
 
     gameManager.resign(game.gameId, player.playerId);
 
     expect(await errorCode(hint)).toMatchObject({ code: 'HINT_NOT_AVAILABLE' });
     expect(getPendingHints()).toBe(0);
+    expect(game.bot!.hintSearch).toBeUndefined();
     expect(game.hintsUsed).toBe(0);
   });
 
@@ -252,7 +250,6 @@ describe('requestHint', () => {
       details: { retryable: true },
     });
     expect(game.hintsUsed).toBe(0);
-    expect(getHintCounts()).toMatchObject({ requested: 1, failed: 1 });
 
     await expect(requestHint(game.gameId, player.playerId)).resolves.toMatchObject({
       hintsLeft: 2,

@@ -3216,3 +3216,56 @@ They answer:
 - **Deleting an account:** refused while **any** game in memory has the player, a finished one still being saved too (`findGameInMemoryOf`; `409 GAME_IN_PROGRESS` with `status: 'finished'` for that moment). Deletion no longer waits for saves.
 - **The games:** before better-auth deletes the user, `deleteBotGamesOf` deletes its games against the computer. Its games against people are **kept as they are**: no "Deleted player" rename; the database clears the user id with the row (`on delete set null`) and the side keeps its username. `pendingDetaches`, `prepareGamesDetach` / `detachPreparedGames` and the repository's `findGamesToDetach` / `detachGames` are gone. A save that finds an account gone keeps the name too.
 - **Trade-off, accepted:** the cleanup runs before better-auth's own transaction. If that transaction fails, the account stays without its computer games; a retry completes the deletion. The old games show the username with no profile link, and a new account may take the same username later.
+
+## Step 111 — The bot's per-game state on the game; the 24-hour bot numbers from the database (GitHub issue #234)
+
+**Why:** the bot code kept its own maps keyed by game id beside the games map, plus counters
+that ended at a restart. Like spectators (#220), what belongs to one game now lives on that game,
+and what the database already has is read from it. The bot keeps nothing at module level: its
+state is `game.bot` in the games map and the shared `engine` (plus `enabledOverride`, tests only).
+
+**On `game.bot`** (`BotSettings`, memory only, never in a view or the saved row):
+
+- `moveSearch` (`EngineSearch`: the move token and an abort controller; no start time, so
+  `bot ran out of time` says only `searchRunning`, not for how long): was `pending` in
+  `bot-player.service.ts`.
+- `failedMoveToken`: was `failedAt`.
+- `hintSearch`: was `pendingHints` in `bot-hints.service.ts`.
+
+They go with the game, so there's no clean-up on `game-removed`. `gameManager.clear()` aborts
+both searches. `gameManager.listBotGames()` serves `getPendingBotSearches`, `getPendingHints` and
+the shutdown clean-up.
+
+**Removed:**
+
+- `activeGames`: a game's end is handled on its one `finished` update (#221).
+- `failureListeners` / `onBotEngineFailure`: only tests listened. They read the failure logs now.
+- `lastSearch`: it only fed `lastQueueWaitMs` / `lastSearchMs` in `bot ran out of time`. Each
+  move's timings are already in `bot move searched`.
+- The hint counters (`getHintCounts`, `resetHintCounts`): nothing showed them. The hint logs are
+  the record.
+- In `bot-monitoring.ts`: `started`, `aborted`, `counted` and `startBotMonitoring`.
+- `recentMoveTimings` / `recordBotMove` / `clearBotMonitoring` and `/admin/live` `bots.last5m`
+  (the last 5 minutes' move count and queue-wait and search averages and p95): no page showed it,
+  and each move's timings are in the saved `bot move searched` log; long waits stay a warning
+  (`bot move waited long for an engine`).
+
+**`/admin/live` `bots.last24h`** is now read when asked:
+
+- `getBotGames(since 24 h)` from the saved games (aborted bot games are saved);
+- plus the unfinished bot games in memory.
+
+It survives a restart. `abortedByCause` is gone: the cause isn't saved, and the logs say it.
+Games in memory count only while `savedToDb` (#232) is false, so a finished game still being saved
+is counted once. A save that completes during the request itself could still be counted twice or
+missed; that is a monitoring number, so it's accepted.
+**Tests:**
+
+- `game.bot.moveSearch` while a search runs, gone once played;
+- `failedMoveToken` kept until the move is played;
+- `clear()` aborts the search;
+- the view never carries the engine state;
+- `hintSearch` set while a hint is searched, gone when the game ends;
+- the 24-hour numbers from the saved games, surviving a restart (`gameManager.clear()` plus
+  `clearBotMonitoring()`), and the 24-hour window;
+- the admin route without `abortedByCause`.

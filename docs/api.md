@@ -464,16 +464,18 @@ admin → `403 NOT_AN_ADMIN`. Unknown `/admin/…` paths also answer one of thos
 `503 BOT_UNAVAILABLE`); the server stays ready whatever it says, because games between people
 don't need the engine. `engineVersion` is e.g. "Stockfish 17", or null.
 
-`/admin/live`'s `bots` (this server's memory, from its start):
+`/admin/live`'s `bots` (the engine and games from this server now; `last24h` from the database plus the games being played, #234):
 
 - `enabled`; `engine`: `state`, `reason`, `kind`, `version`, `size`, `started`, `busy`,
   `queued`, `restartsLastMinute`, `restartsLast24h`;
 - `games`: `active` against `maxBotGames` (MAX_BOT_GAMES), `searching` (bot moves being searched);
-- `last5m`: `moves`, `queueWait` and `search` as `{ averageMs, p95Ms }` (null without moves);
 - `last24h`: `started`, `startedByLevel` (`"1"`–`"8"`, `"custom"`), `startedByCharacter`
-  (`"none"` without one), `aborted`, `abortedByCause` (`engine_failure`, `no_first_move`).
+  (`"none"` without one), `aborted`: the saved bot games started in the last 24 hours, plus
+  those being played now. They survive a restart. Aborts aren't split by cause (it isn't saved):
+  the logs say why.
 
-For alerts (#76): `engine.state = "unavailable"`, or `last24h.abortedByCause.engine_failure` rising.
+For alerts (#76): `engine.state = "unavailable"`, `last24h.aborted` rising, or the
+`bot engine failed again: game aborted` error log.
 
 `/admin/bots` reads the saved games started in the range (default `30d`; `utcOffset` in minutes,
 −840 to 840, so a day starts at the admin's midnight). `totals` and each `byOpponent` entry

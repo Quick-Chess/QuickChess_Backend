@@ -12,7 +12,6 @@ import type { Response } from 'supertest';
 import { createApp } from '../../../src/app.js';
 import { env } from '../../../src/config/env.js';
 import { resolveBotStrength } from '../../../src/engine/index.js';
-import { clearBotMonitoring, startBotMonitoring } from '../../../src/services/bot-monitoring.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { finishedGame } from '../../support/db-rows.js';
 import { DAY_MS, moveClockBy } from '../../support/clock.js';
@@ -232,55 +231,42 @@ describe('GET /admin/live', () => {
     });
   });
 
-  it('→ the bot numbers (#95): engine, games, the last 5 minutes and 24 hours', async () => {
+  it('→ the bot numbers (#95): engine, games and the last 24 hours (no last5m, #234)', async () => {
     const admin = await createTestAdmin();
-    clearBotMonitoring();
-    const stopMonitoring = startBotMonitoring();
-    try {
-      const player = await createTestPlayer('alice');
-      const game = gameManager.createBotGame(
-        player,
-        'white',
-        resolveBotStrength(
-          { level: 2 },
-          { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
-        ),
-        null,
-        'pip',
-      );
+    const player = await createTestPlayer('alice');
+    const game = gameManager.createBotGame(
+      player,
+      'white',
+      resolveBotStrength(
+        { level: 2 },
+        { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 },
+      ),
+      null,
+      'pip',
+    );
 
-      const res = await request(app).get('/admin/live').set('Cookie', admin.cookie);
+    const res = await request(app).get('/admin/live').set('Cookie', admin.cookie);
 
-      expect(res.status).toBe(200);
-      expect(res.body.bots).toEqual({
-        enabled: expect.any(Boolean),
-        engine: expect.objectContaining({
-          state: expect.stringMatching(/^(ready|degraded|unavailable)$/),
-          restartsLastMinute: expect.any(Number),
-          restartsLast24h: expect.any(Number),
-        }),
-        games: { active: 1, maxBotGames: env.MAX_BOT_GAMES, searching: 0 },
-        last5m: {
-          moves: 0,
-          queueWait: { averageMs: null, p95Ms: null },
-          search: { averageMs: null, p95Ms: null },
-        },
-        last24h: {
-          started: 1,
-          startedByLevel: { '2': 1 },
-          startedByCharacter: { pip: 1 },
-          aborted: 0,
-          abortedByCause: { engine_failure: 0, no_first_move: 0 },
-        },
-      });
-      // Counts only: nobody's id or name.
-      expect(JSON.stringify(res.body.bots)).not.toMatch(
-        new RegExp(`alice|${player.playerId}|${game.gameId}`),
-      );
-    } finally {
-      stopMonitoring();
-      clearBotMonitoring();
-    }
+    expect(res.status).toBe(200);
+    expect(res.body.bots).toEqual({
+      enabled: expect.any(Boolean),
+      engine: expect.objectContaining({
+        state: expect.stringMatching(/^(ready|degraded|unavailable)$/),
+        restartsLastMinute: expect.any(Number),
+        restartsLast24h: expect.any(Number),
+      }),
+      games: { active: 1, maxBotGames: env.MAX_BOT_GAMES, searching: 0 },
+      last24h: {
+        started: 1,
+        startedByLevel: { '2': 1 },
+        startedByCharacter: { pip: 1 },
+        aborted: 0,
+      },
+    });
+    // Counts only: nobody's id or name.
+    expect(JSON.stringify(res.body.bots)).not.toMatch(
+      new RegExp(`alice|${player.playerId}|${game.gameId}`),
+    );
   });
 });
 

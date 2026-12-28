@@ -16,7 +16,7 @@ import {
   type Engine,
   type SearchRequest,
 } from '../../../src/engine/index.js';
-import { BOT_PLAYER_ID } from '../../../src/game/bot.js';
+import { BOT_PLAYER_ID, botMoveToken } from '../../../src/game/bot.js';
 import { describeUciMoves } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type Game, type Player } from '../../../src/game/types.js';
 import { emitGameUpdated } from '../../../src/services/game-events.js';
@@ -28,12 +28,11 @@ import {
 import {
   clearBotSearches,
   getPendingBotSearches,
-  onBotEngineFailure,
   startBotPlayer,
   toMoveRequest,
   toUci,
-  type BotEngineFailure,
 } from '../../../src/services/bot-player.service.js';
+import { setLogListener } from '../../../src/lib/logger/index.js';
 import { gameManager, getGameView, waitForGameSaves } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
@@ -59,8 +58,14 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let engine: FakeEngine;
 let stopBotPlayer: () => void;
-let failures: BotEngineFailure[];
-let stopFailures: () => void;
+/** An engine failure as the bot logs it (#234: read from the logs; no failure listener). */
+interface LoggedFailure {
+  gameId: unknown;
+  code: unknown;
+  message: unknown;
+}
+const FAILURE_LOGS = ['bot engine failure: retrying', 'bot engine failed again: game aborted'];
+let failures: LoggedFailure[];
 
 function useEngine(replacement: Engine): void {
   setEngine(replacement);
@@ -73,13 +78,17 @@ beforeEach(() => {
   engine = new FakeEngine();
   useEngine(engine);
   failures = [];
-  stopFailures = onBotEngineFailure((_game, failure) => failures.push(failure));
+  setLogListener(({ details }) => {
+    if (!FAILURE_LOGS.includes(details.message)) return;
+    const { gameId } = details.context;
+    failures.push({ gameId, code: details.data.code, message: details.data.message });
+  });
   stopBotPlayer = startBotPlayer();
 });
 
 afterEach(() => {
   stopBotPlayer();
-  stopFailures();
+  setLogListener(undefined);
   gameManager.clear();
   setEngine(undefined);
 });
@@ -526,5 +535,67 @@ describe('characters play with their style (GitHub issue #141)', () => {
       elo: 400,
       characterId: 'pip',
     });
+  });
+});
+
+describe('the bot state is on the game (#234): no per-game maps', () => {
+  it('a running search is game.bot.moveSearch, for the position it was asked at; gone once played', async () => {
+    engine = new FakeEngine({ delayMs: 100 });
+    useEngine(engine);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    expect(game.bot!.moveSearch).toMatchObject({ token: botMoveToken(game) });
+    expect(getPendingBotSearches()).toBe(1);
+
+    await eventually(() => game.moves.length === 1);
+    expect(game.bot!.moveSearch).toBeUndefined();
+    expect(getPendingBotSearches()).toBe(0);
+  });
+
+  it('a failure is kept on the game until the move is played', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    useEngine({
+      bestMove: async (request) => {
+        calls += 1;
+        if (calls === 1) throw new Error('boom');
+        await held;
+        return engine.bestMove(request);
+      },
+      evaluate: async () => ({}),
+      status: () => engine.status(),
+      warmUp: () => engine.warmUp(),
+      stop: async () => {},
+    });
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    await eventually(() => calls === 2); // the retry is searching
+    expect(game.bot!.failedMoveToken).toBe(botMoveToken(game));
+
+    release();
+    await eventually(() => game.moves.length === 1);
+    expect(game.bot!.failedMoveToken).toBeUndefined();
+  });
+
+  it('clearing the games aborts their searches with them', async () => {
+    engine = new FakeEngine({ delayMs: 200 });
+    useEngine(engine);
+    gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    await eventually(() => engine.requests.length === 1);
+
+    gameManager.clear();
+    expect(engine.requests[0]?.signal?.aborted).toBe(true);
+    expect(getPendingBotSearches()).toBe(0);
+  });
+
+  it('the engine state is never sent to the browser', async () => {
+    engine = new FakeEngine({ delayMs: 100 });
+    useEngine(engine);
+    const game = gameManager.createBotGame(newPlayer(), 'black', LEVEL_1, null);
+    expect(game.bot!.moveSearch).toBeDefined();
+    expect(JSON.stringify(getGameView(game))).not.toMatch(
+      /moveSearch|failedMoveToken|hintSearch|token/,
+    );
   });
 });
