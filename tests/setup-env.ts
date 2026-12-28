@@ -16,7 +16,7 @@ Object.assign(process.env, {
   WS_MESSAGES_PER_SECOND: '10',
   WS_MESSAGE_BURST: '20',
   WS_STRIKES_BEFORE_CLOSE: '3',
-  WS_MAX_CONNECTIONS_PER_PLAYER: '10',
+  WS_MAX_CONNECTIONS_PER_PLAYER: '4', // one connection per game (#220): 4 watched games reach it
   // Small, so the spectator tests can reach it (GitHub issue #201; production default 50).
   MAX_SPECTATORS_PER_GAME: '3',
   CORS_ORIGINS: TEST_ORIGIN,

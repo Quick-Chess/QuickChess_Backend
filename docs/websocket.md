@@ -31,10 +31,12 @@ JSON object with a `type`.
    comes first, then the close. A waiting game leaves when it is cancelled or removed. A finished
    game is read only from the database from then on: open it from past games
    (`GET /me/past-games/<id>`); a new connection to it gets `4404`.
-5. When the session ends (signed out, signed in on another device, banned, ended by an admin), the
-   server closes the connection with `4409` (see
-   [Session expiry and sign-out](#session-expiry-and-sign-out)). A session that only runs out
-   never closes a game connection.
+5. Nothing that happens to the session closes an open connection (GitHub issue #220): not
+   running out, signing out, a sign-in on another device, a ban. It is checked again only on
+   (re)connecting (see [Session expiry and sign-out](#session-expiry-and-sign-out)).
+6. **One connection per user per game** (#220): opening the same game again (another device or
+   tab) takes it over. The older connection closes with `4410` (`Game opened on another device`);
+   the player never counts as away, so the opponent sees no change.
 
 | Direction        | Message                                         | Meaning                                                                              |
 | ---------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -46,7 +48,8 @@ JSON object with a `type`.
 | server → browser | `{ type: "authenticated", player }`             | Session and game accepted                                                            |
 | server → browser | `{ type: "game_state", game, role, yourColor }` | Full current state; `role` `player` (your colour) or `spectator` (`yourColor: null`) |
 | server → browser | `{ type: "opponent_presence", connected }`      | Players only: opponent has the game open (`true`) or not                             |
-| server → browser | `{ type: "spectators", count }`                 | How many watch the game (#201), when it changes, at most every 2 s                   |
+| server → browser | `{ type: "presence", white, black }`            | To everyone, spectators too (#220): which players have the game open (a bot always)  |
+| server → browser | `{ type: "spectators", count }`                 | How many watch the game (#201), to everyone each time it changes (#220)              |
 | server → browser | `{ type: "error", code, message }`              | A message was refused; connection stays open                                         |
 
 **Moves.** The server is the only judge: it checks, in order, that the game has started, that it
@@ -173,9 +176,10 @@ is noticed at once, a lost network when the heartbeat notices it (within 10–20
 same `/ws/games/<gameId>`, and the browser receives the full current state (board, moves, clocks,
 offers). **The clock keeps running while a player is away**; a player who never comes back loses
 on time. The opponent receives `{ type: "opponent_presence", connected: false }` when a player's
-last connection closes and `connected: true` when they are back. (A second tab of the same player
-changes nothing.) On connecting, the server also says whether the opponent is connected right
-now.
+last connection closes and `connected: true` when they are back, and everyone in the game,
+spectators too, receives `{ type: "presence", white, black }` (#220). (Opening the game again
+in another tab or device takes it over and changes nothing for the others.) On connecting, the
+server also says who is connected right now.
 
 ## Clocks
 
@@ -225,7 +229,8 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 | `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                                                                                                                     |
 | `4403` | A private game that isn't yours (#201): nobody may watch it. Don't retry                                                                                                                          |
 | `4404` | No such game (never existed, removed, or finished: see past games): don't retry                                                                                                                   |
-| `4409` | The connection's session ended while connected (signed out, banned): check over HTTP, sign in                                                                                                     |
+| `4409` | Connecting with a session that a sign-in on another device ended (`Signed in on another device`): sign in again. Never sent to an open connection (#220)                                          |
+| `4410` | The same user opened this game again, on another device or tab (#220): that one has it now. Don't reconnect, or the two would keep taking it from each other                                      |
 | `4429` | Too many messages, or too many connections: don't retry                                                                                                                                           |
 | `4430` | A public game already has `MAX_SPECTATORS_PER_GAME` spectators (#201): try again later                                                                                                            |
 | `4431` | You have a game of your own, so you may not watch this one (#175, #207): go to yours (`GET /me/game`), don't retry. Also sent to your spectator connections when you create, join or start a game |
@@ -270,8 +275,8 @@ is one connection per user per game, with one role.
 
 - **What a spectator gets:** `authenticated`, then `game_state` with `role: "spectator"` and
   `yourColor: null`, then every change, like the players: moves, clocks, draw offers,
-  takebacks, the result. A player's absence is `game.disconnectMsLeft`; spectators get no
-  `opponent_presence`. **Never a hint answer**: `hint` goes only to the player's connection
+  takebacks, the result, and `presence` (both players, #220). A player's absence is also
+  `game.disconnectMsLeft`; spectators get no `opponent_presence` (they have no opponent). **Never a hint answer**: `hint` goes only to the player's connection
   that asked.
 - **What a spectator can't do:** any action (`move`, `resign`, draw offers, `takeback`,
   `request_hint`) answers `error` `NOT_A_PLAYER`; the connection stays open.
@@ -281,8 +286,11 @@ is one connection per user per game, with one role.
   their actions are accepted. Two at once: one plays, the other gets `409 GAME_FULL` and keeps
   watching.
 - **The count:** `game.spectators` in every state, and `{ type: "spectators", count }` to
-  everyone in the game when it changes (at once, then at most every 2 seconds, so a crowd is one
-  or two messages). Players see the number, never who.
+  everyone in the game each time it changes (#220: no pacing; at most MAX_SPECTATORS_PER_GAME
+  arrivals). Players see the number, never who. The server keeps who on the game itself
+  (`game.spectators`, each user once), never sent.
+- **One connection per spectator:** opening the game again takes it over (`4410` to the old
+  one); the count doesn't change.
 - **Watching changes nothing for the players:** no presence message, no deadline.
 - **The end:** spectators get the last `game_state` (the result), then `4000`, like the players.
   A waiting game that is cancelled closes them with `4000` too.
@@ -295,35 +303,23 @@ by use over HTTP. It is read from the database when the connection opens (never 
 5-minute cookie cache, so a session that just ended elsewhere is refused; if the database can't
 be reached, the connection closes with `1011` and the page tries again). A WebSocket read never
 renews the session: a socket can't deliver the renewed cookie. While the connection stays open,
-only a session that is **ended** closes it (GitHub issues #2, #177):
+**nothing that happens to the session closes it** (GitHub issue #220; before, a sign-out, a
+sign-in elsewhere and a ban closed it at once with `4409`). The player may always finish the game:
 
-- **Signed out** (`POST /api/auth/sign-out`): the session is deleted,
-  and better-auth's session hook closes its connections at once with `4409` (reason
-  `Signed out`).
-- **Signed in on another device** (one device per account, PR #163): a sign-in or sign-up ends
-  the account's other sessions, and their connections close at once with `4409` (reason
-  `Signed in on another device`), also mid-game. The page shows that and its sign-in; the new
-  device opens the running game and plays on. If the old device reconnects, it gets the same
-  close (not `4401`).
-- **Banned** (GitHub issue #133): an admin's ban deletes the account's sessions, and their
-  connections close at once with `4409` (reason `Account suspended`), also mid-game. The page
-  shows that; signing in again answers `403 BANNED_USER` with the reason. A banned player in a
-  game loses it by the 60-second disconnect rule. Any other ended session (an admin's "end
-  sessions") closes with `Session ended`.
-- **Account deleted** (GitHub issue #17): better-auth deletes the account's sessions with the
-  account, and once that commits their connections close at once with `4409` (reason `Account
-deleted`: the session hook finds the user gone). A player with a game
-  can't delete, so this only closes connections that watch someone else's public game. A new
-  connection with the old cookie gets `4401`.
-- **Running out of time never closes it** (PR #163 review: a player in a game may finish it).
-  After the connection opens, the session isn't checked again, also not when an HTTP call finds
-  it gone meanwhile. Every connection belongs to a waiting or active game, and the game's end
-  closes it with `4000` (GitHub issue #177; before, a finished game stayed open for a rematch,
-  and the session was read again then). Signing out still closes it at once, and a new
-  connection always needs a valid session (`4401`).
+- **Running out of time, signing out (on this device or everywhere), an admin ending the
+  sessions, an admin's ban**: the open connection stays and plays on. Its next HTTP call finds
+  no session (`401`), and a reconnect is refused (`4401`). A banned player whose page reconnects
+  can't come back, and loses by the disconnect rule.
+- **Signed in on another device** (one device per account, PR #163): the old device's session
+  ends, but its open connection stays until the new device opens the game: that one takes it
+  over and the old one closes with `4410` (`Game opened on another device`). If the old device
+  reconnects, it gets `4409` (`Signed in on another device`), not `4401`, so the page can say why.
+- **Deleting the account** needs WebSocket clearance (GitHub issue #216): it is refused
+  (`409 CONNECTED_TO_GAME`) while the user has any connection open, playing or watching, so no
+  connection ever outlives its account.
 
 After a `4409` the page shows its sign-in at once and doesn't reconnect: the session is gone
-(frontend #123). Messages are not checked one by one any more: there is no `TOKEN_EXPIRED` error message.
+(frontend #123). After a `4410` it says the game is open on another device and doesn't reconnect. Messages are not checked one by one any more: there is no `TOKEN_EXPIRED` error message.
 
 **Try it in a browser:** start the server, open `http://localhost:3000/health`, press F12 →
 Console, and paste (with an account you signed up):

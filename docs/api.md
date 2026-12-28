@@ -111,15 +111,18 @@ is immediate, with no grace period and no email.
     from `.env` at the next start);
   - `409 GAME_IN_PROGRESS` with `details: { gameId, status }`: the player has a game in memory,
     waiting or being played, against a person or the computer. Nothing is ended for them: finish
-    or cancel it first.
+    or cancel it first;
+  - `409 CONNECTED_TO_GAME` with `details: { gameId, role }` (GitHub issue #216): the user has a
+    game page open, playing or watching (any open WebSocket connection). Leave the game page
+    first. Checked again just before the account is deleted, so a page opened meanwhile refuses
+    it too.
 - **What happens**, in order (`beforeDelete` and `afterDelete` in `auth.ts`,
   `services/account-deletion.service.ts`):
   1. game saves still running finish first (a game that ended a moment ago), then the ids of the
      account's saved games are noted; nothing is changed yet;
   2. better-auth deletes the user's sessions, login account and user row in one transaction; the
-     database clears its user id in the saved games (`on delete set null`). Once that commits,
-     its WebSockets close with `4409` (`Account deleted`), e.g. a public game being watched. The
-     answer clears the cookies;
+     database clears its user id in the saved games (`on delete set null`). No WebSocket is
+     open (refused above), so nothing is closed. The answer clears the cookies;
   3. its saved **games against the computer are deleted** (their moves with them);
   4. in its saved **games against people its name becomes `Deleted player`**: the opponents keep
      them, with their record. Public ones stay public (to be discussed: GitHub issue #212).
@@ -161,12 +164,13 @@ The website and the **Android app** use the cookies below (see
 - **Passwords:** 8 characters to 72 bytes (bcrypt uses only the first 72 bytes: 72 letters,
   digits or symbols, fewer for other alphabets).
 - **One device per account** (PR #163): signing in or up ends the account's other sessions,
-  on any device (website, Home Screen app, Android app). The old device's game connections close
-  at once (`4409`, reason `Signed in on another device`) and its next request gets
+  on any device (website, Home Screen app, Android app). The old device's open game connection
+  stays until the new device opens the game, which takes it over (`4410`, #220); a reconnect
+  from the old device gets `4409` (`Signed in on another device`), and its next request gets
   `401 SIGNED_IN_ELSEWHERE` (`Signed in on another device`), so it can say why it was signed out.
   A game in progress goes on: the new device opens it and plays (the 1-minute "away" rule covers
   the switch).
-- **Sign-out** deletes the session row; its WebSocket connections close (`4409`, `Signed out`). Because of the 5-minute `qc.session_data`
+- **Sign-out** deletes the session row; an open WebSocket connection stays (#220) and a reconnect gets `4401`. Because of the 5-minute `qc.session_data`
   copy, a copied cookie pair can still pass HTTP checks for up to 5 minutes after sign-out; the
   WebSocket always reads the database. Only HTTP requests renew a session (a WebSocket can't
   deliver the new cookie).
@@ -488,8 +492,8 @@ For alerts (#76): `engine.state = "unavailable"`, or `last24h.abortedByCause.eng
   when signing in (`403 BANNED_USER`, "Your account is suspended until 30 Dec 2026: cheating";
   by username or email; only with the right password).
   `days` 1–3650; without it the ban lasts until an admin lifts it. An expired ban is cleared at
-  the next sign-in. The account's sessions are deleted and its WebSockets close with `4409`
-  (`Account suspended`).
+  the next sign-in. The account's sessions are deleted; an open game connection stays (#220),
+  and a reconnect is refused (`4401`), so a banned player who leaves loses by the disconnect rule.
 - **Errors:** unknown username → `404 USER_NOT_FOUND`; another admin (or yourself) →
   `403 TARGET_IS_ADMIN`; bad input → `400 VALIDATION_ERROR`. Every action is logged with the
   admin's username.

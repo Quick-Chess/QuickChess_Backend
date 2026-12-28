@@ -54,8 +54,9 @@ function holdSessionChecks(): () => void {
   };
 }
 const { createApp } = await import('../../../src/app.js');
-const { attachWebSocketServer, countPlayersInGames, playerIdsInGames } =
-  await import('../../../src/websocket/ws-server.js');
+const { attachWebSocketServer } = await import('../../../src/websocket/ws-server.js');
+const { countPlayersInGames, playerIdsInGames } =
+  await import('../../../src/websocket/connections.js');
 
 let server: Server;
 let wsServer: WebSocketServerHandle;
@@ -182,13 +183,14 @@ describe('messages', () => {
 
       release();
       await client.waitFor('opponent_presence');
-      for (let i = 0; i < 100 && client.messages.length < 5; i++) {
+      for (let i = 0; i < 100 && client.messages.length < 6; i++) {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
 
       expect(client.messages.map((m) => m.type)).toEqual([
         'authenticated',
         'game_state', // the state before the move
+        'presence', // both players (#220)
         'opponent_presence',
         'game_state', // after the held move
       ]);
@@ -335,12 +337,16 @@ describe('players in games (Insights)', () => {
     await start();
   });
 
-  it('counts each player once, however many connections', async () => {
+  it('counts each player once; opening the game again replaces the connection (#220)', async () => {
     const { alice, bob, gameId } = await playing();
-    const extra = await connect(gameId, alice);
-    await extra.waitFor('game_state');
+    const again = await connect(gameId, alice);
+    await again.waitFor('game_state');
+    // The older connection closes (taken over): one connection per player again.
+    for (let i = 0; i < 100 && countPlayersInGames().connections > 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     expect(playerIdsInGames()).toEqual(new Set([alice.playerId, bob.playerId]));
-    expect(countPlayersInGames()).toEqual({ players: 2, connections: 3 });
+    expect(countPlayersInGames()).toEqual({ players: 2, connections: 2 });
   });
 
   it('a connection still being checked is not a player yet', async () => {

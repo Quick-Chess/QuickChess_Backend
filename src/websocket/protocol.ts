@@ -5,8 +5,11 @@
  * public game, a **spectator** (GitHub issue #201). There is one kind of connection: the browser
  * connects to /ws/games/<gameId>, and who is connecting comes from the session cookie sent with
  * the connection request. No message is needed to start: once the server has checked the session
- * and the game, it sends 'authenticated', 'game_state' (with `role`) and, to a player,
- * 'opponent_presence'. Wait for 'authenticated' before sending anything.
+ * and the game, it sends 'authenticated', 'game_state' (with `role`), 'presence' and, to a
+ * player, 'opponent_presence'. Wait for 'authenticated' before sending anything.
+ *
+ * One connection per user per game (GitHub issue #220): opening the game again (another device or
+ * tab) takes it over, and the older connection closes with GAME_OPENED_ELSEWHERE.
  *
  * A spectator sees everything players see in 'game_state' (a player's absence is its
  * `disconnectMsLeft`), never a hint answer, and may send no game action (each gets an 'error'
@@ -44,9 +47,12 @@
  *                                              with yourColor null (#201)
  *   { type: 'opponent_presence', connected }   players only: whether the opponent has the game
  *                                              open; sent when you connect and whenever it changes
+ *   { type: 'presence', white, black }         to everyone, spectators too (#220): whether each
+ *                                              player has the game open (a bot always has); sent
+ *                                              when you connect and whenever it changes
  *   { type: 'spectators', count }              how many are watching (#201), to everyone in the
- *                                              game when it changes, at most every 2 seconds; the
- *                                              count is also in every game_state (game.spectators)
+ *                                              game each time it changes (#220); the count is
+ *                                              also in every game_state (game.spectators)
  *   { type: 'hint', from, to, promotion?, hintsLeft }
  *                                              your hint (#142), after the 'game_state' with
  *                                              the new count; only to the connection that asked
@@ -58,11 +64,10 @@
  * with GAME_ENDED, after the last 'game_state' (GitHub issue #177: a finished game is read only
  * from the database, so a new connection to it gets GAME_NOT_FOUND).
  *
- * The session is checked when the connection opens (GitHub issues #2, #131). While its game is
- * waiting or in play only a sign-out closes it: "Log out" on that device, or a sign-in on another
- * device (one device per account), at once, with SESSION_ENDED and the reason "Signed out" or
- * "Signed in on another device". A session that runs out during the game doesn't close the
- * connection: it closes with GAME_ENDED when the game ends.
+ * The session is checked only when the connection opens (GitHub issues #2, #131, #220). Nothing
+ * that happens to the session afterwards closes an open connection: not running out, not signing
+ * out, not a sign-in on another device, not a ban. The connection closes with GAME_ENDED when the
+ * game ends; a reconnect is checked again, and refused if the session is gone.
  *
  * Limits (GitHub issue #1; values in .env): messages per connection (over it: the message is
  * ignored and an error RATE_LIMITED is sent, at most once a second; repeated → closed with 4429)
@@ -96,6 +101,7 @@ export type ServerMessage =
   | { type: 'game_state'; game: GameView; role: 'player'; yourColor: Color }
   | { type: 'game_state'; game: GameView; role: 'spectator'; yourColor: null }
   | { type: 'opponent_presence'; connected: boolean }
+  | { type: 'presence'; white: boolean; black: boolean }
   | { type: 'spectators'; count: number }
   | { type: 'hint'; from: string; to: string; promotion?: PromotionPiece; hintsLeft: number }
   | { type: 'error'; code: string; message: string; details?: unknown };
@@ -132,12 +138,17 @@ export const CLOSE_CODES = {
    */
   GAME_NOT_FOUND: 4404,
   /**
-   * The session this connection was opened with ended while connected (GitHub issues #2, #131,
-   * #133), at once; the reason says how: "Signed out", "Signed in on another device", "Account
-   * suspended" or "Session ended" (by an admin). A session that only runs out never closes a game
-   * connection (#177). Sign in again; don't reconnect: the session is gone.
+   * Sent when connecting with a session that a sign-in on another device ended (one device per
+   * account), with the reason "Signed in on another device". Sign in again; don't reconnect.
+   * An open connection is never closed because its session ended (GitHub issue #220).
    */
   SESSION_ENDED: 4409,
+  /**
+   * The same user opened this game again, on another device or in another tab (GitHub issue
+   * #220): the new connection took the game over. Reason "Game opened on another device". Don't
+   * reconnect, or the two would keep taking it from each other.
+   */
+  GAME_OPENED_ELSEWHERE: 4410,
   /**
    * The app is older than the minimum version (GitHub issue #100): update it. Don't reconnect.
    * The reason is the minimum version, e.g. "1.4.0".
