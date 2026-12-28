@@ -280,12 +280,12 @@ GitHub issue #222. **The second player joins over this connection**: there is no
 `POST /games/:id/join` any more. Opening a game's link seats nobody: someone who isn't one of its
 players is a **visitor** and gets an offer, then answers it.
 
-| The game                                | The offer                                         | The answer                                                                                                                                |
-| --------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| waiting, private                        | `{ "type": "seat_available", "canWatch": false }` | `{ "type": "join" }`: the seat; the game starts and everyone gets its `game_state` (this connection with `role: "player"` and its colour) |
-| waiting, public                         | `{ "type": "seat_available", "canWatch": true }`  | `join`, or `{ "type": "watch" }`: a spectator ([below](#spectators)), who can't take the seat later (#243)                                |
-| being played (or just finished), public | `{ "type": "seat_taken" }`                        | `watch`                                                                                                                                   |
-| being played, private                   | none: closed with `4403`                          |                                                                                                                                           |
+| The game                                | The offer                                         | The answer                                                                                                                                                                                                       |
+| --------------------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| waiting, private                        | `{ "type": "seat_available", "canWatch": false }` | `{ "type": "join" }`: the seat; the game starts and everyone gets its `game_state` (this connection with `role: "player"` and its colour)                                                                        |
+| waiting, public                         | `{ "type": "seat_available", "canWatch": true }`  | `join`, or `{ "type": "watch" }`: a spectator ([below](#spectators)), who can't take the seat later (#243). The app offers a link or code visitor only the seat; the Spectate list's button sends `watch` (#247) |
+| being played (or just finished), public | `{ "type": "seat_taken" }`                        | `watch`                                                                                                                                                                                                          |
+| being played, private                   | none: closed with `4403`                          |                                                                                                                                                                                                                  |
 
 - **While deciding** a visitor gets nothing of the game (no state, presence or count) and isn't
   counted. A game action answers `error` `NOT_A_PLAYER`; the offer stands.
@@ -300,7 +300,8 @@ players is a **visitor** and gets an offer, then answers it.
 
 ## Spectators
 
-GitHub issue #201. A **public** game (`visibility: "public"`, chosen at creation) may be watched
+GitHub issue #201. A **public** game (`visibility: "public"`, chosen at creation; the app calls it
+**Spectators On**, and `private` **Spectators Off**, #247) may be watched
 live by anyone signed in, on the **same connection** as players use: `/ws/games/<gameId>`. There
 is one connection per user per game, with one role.
 

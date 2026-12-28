@@ -3402,3 +3402,24 @@ fails a test.
 **Tests:** `play.test.ts` gets 5 new tests: the pick decides which; not by age; expired not counted;
 a private game is never in the pick; the real random reaches each of 3 searches. Going back to
 oldest-first fails 3 of them.
+
+## Step 119 — Spectators On/Off wording and the link rules (GitHub issue #247)
+
+**Why:** the lobby redesign's third feature (decided with the maintainer, 28 Dec 2026): the app
+says **Spectators On/Off** instead of public/private, and a waiting game opened by link or code
+asks only "Join this game?".
+
+**Decided:**
+
+- **No change on the server.** `visibility` stays `public` / `private` in the API and the
+  database (installed Android apps keep working); leaving it out still means `private`; the app's
+  forms send On by default.
+- **The link rule is the app's.** The server can't tell a link visitor from someone who chose
+  **Spectate** in the list, and the list must be able to watch a waiting public game. So every
+  visitor of a waiting public game gets `seat_available` with `canWatch: true`; the app shows a
+  link visitor only the seat and sends `join`, and the list's button sends `watch`.
+- **A game being played opened by link:** On → watching; Off → `4403`, as before.
+
+**Tests:** `ws-spectators.test.ts`: two visitors get the same offer; `join` seats one as a player,
+`watch` makes the other a spectator who then sees the game start. **Docs:** api.md and
+websocket.md give the On/Off wording and who sends what.
