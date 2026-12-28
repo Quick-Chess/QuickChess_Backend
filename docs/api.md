@@ -15,6 +15,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `POST /api/auth/delete-user`                         | a user (removes it) | `200 { success: true, message: "User deleted" }` ([below](#deleting-an-account)); `403`, `409`                           |
 | `GET /me`                                            | a user              | `200 { user }`                                                                                                           |
 | `POST /games`                                        | a user              | `201 { ...game, role, yourColor }`                                                                                       |
+| `POST /games/play`                                   | a user              | `201 { ...game, role, yourColor }`: matched (active) or a search (waiting) (below, **Play**); `409`, `429`, `503`        |
 | `GET /bots`                                          | —                   | `200` the bot catalogue ([below](#games-against-the-computer))                                                           |
 | `POST /games/bot`                                    | a user              | `201 { ...game, role, yourColor }`, already active                                                                       |
 | `GET /me/game`                                       | a user              | `200 summary` or `200 null` (one game at most, #175)                                                                     |
@@ -220,6 +221,22 @@ own (`/me/past-games`); watching gives no engine help.
   (both optional; default `random`, decided by the server at creation, and `private`). The
   creator takes that seat; the other stays empty. `visibility` is fixed for the game's life
   (GitHub issue #201): see [Public and private games](#public-and-private-games).
+- **Play** (GitHub issue #242): `POST /games/play`, no body, pairs you with whoever else
+  is looking for a game.
+  - **Someone is looking** (a search waiting, its player still connected): you take its empty
+    seat and the game starts for both: `201` with `status: "active"`. The oldest search goes first.
+  - **Nobody:** a new search for you (colour random, 10+0): `201` with `status: "waiting"` and
+    `searchMsLeft`, the time left to find someone (`PLAY_SEARCH_TIMEOUT_MS`, default 5 minutes).
+    Open the game's WebSocket as for any game: when someone is matched, `game_state` turns
+    `active`. No one in time: the connection closes with `4001` "No opponent found".
+  - **Leaving cancels it:** once the search's page has connected, closing it removes the search at
+    once (before the first connection, the usual minute). `DELETE /games/:id` cancels it too.
+  - Play games are always **public** (`visibility: "public"`: watchable live, public replay) and
+    carry `matchmaking: true` for their life. Never against yourself or the computer.
+  - **A search is only yours:** to anyone else its id answers `404 GAME_NOT_FOUND` (WebSocket
+    `4404`): it can't be joined or watched by link or code. Once matched it is a public game.
+  - `409 GAME_IN_PROGRESS` (you have a game, your own search too, #175); `503 TOO_MANY_LIVE_GAMES`
+    (no slot for a new search: being matched needs none); `429 RATE_LIMITED` past 20 a minute.
 - **Live game limit:** the server holds at most `MAX_LIVE_GAMES` games at once (from `.env`):
   waiting and being played (a finished game leaves memory once it is saved, #177, #221). At the limit,
   `POST /games` and `POST /games/bot` answer `503 TOO_MANY_LIVE_GAMES` ("Too many live games are
@@ -242,6 +259,8 @@ own (`/me/past-games`); watching gives no engine help.
     "result": null,
     "bot": null,
     "takebacks": 0,
+    "matchmaking": false,
+    "searchMsLeft": null,
     "hintsUsed": 0,
     "hintsLeft": null,
     "assisted": false,

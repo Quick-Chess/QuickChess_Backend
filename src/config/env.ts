@@ -118,6 +118,9 @@ const envSchema = z.object({
   // replaces the 60-second rule of games between people, so switching tabs during practice
   // doesn't lose the game; the player's clock keeps running meanwhile.
   BOT_ABANDON_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3_600_000).default(300_000),
+  // Play (#242): how long a search for an opponent lasts before it is removed ("No opponent
+  // found"). End-to-end tests set it short.
+  PLAY_SEARCH_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3_600_000).default(300_000),
   // Fake engine only (end-to-end tests, #60): the bot's moves in order, as long as they are
   // legal, then the first legal move. "e7e5,d8h4" mates a player who opens f3, g4 (Fool's mate).
   BOT_FAKE_LINE: z

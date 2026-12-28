@@ -3325,3 +3325,32 @@ variable, lost at a restart, and it wouldn't cover a session ended by signing ou
 cookie still reads `GET /me` after the deletion but gets `401 MISSING_TOKEN` from `POST /games`
 and `POST /games/bot`, with nothing in memory; a live account with the cache cookie still starts
 a game. Fault-checked: with `requirePlayer` on the POST routes the first test fails (201).
+
+## Step 115 — Play: one button, matched with whoever is looking (GitHub issue #242)
+
+**Why:** the lobby redesign (decided with the maintainer, 28 Dec 2026): besides private games
+shared by link, a **Play** button that pairs two people who want a game now.
+
+**Decided:**
+
+- `POST /games/play`: a search waiting → its empty seat, the game starts; none → a new search.
+  First come, first served (the games map keeps creation order); colour random; 10+0. Rating-based
+  pairing stays for later (#66).
+- Play games are always public (watchable live and replayed); `matchmaking: true` for life. The
+  storage stays `visibility` so installed apps are unchanged.
+- The search lasts `PLAY_SEARCH_TIMEOUT_MS` (default 5 min), then is removed with the new close
+  code `4001` "No opponent found" (game-removed now carries a reason). `4000` stays for every
+  other removal.
+- Once its page has connected, any disconnect ends the search at once: nobody is matched with a
+  player who isn't there. Before the first connection the usual minute applies (the page connects
+  right after the POST).
+- A search is invisible by id to everyone but its player (404 / 4404): it can't be joined or
+  watched by link. Once matched it is a public game like any other.
+- A new search needs a `MAX_LIVE_GAMES` slot; being matched needs none. 20 Plays a minute per player.
+- In memory, like every live game: correct with one server instance (as today).
+
+**Tests:** `tests/unit/services/play.test.ts` (pairing, order, the one-game rule, the limit, expiry,
+leaving, hidden search, a bot game or a search blocks the rest, the live numbers, account deletion sees the search) and `tests/integration/websocket/ws-play.test.ts` (HTTP answers, 409, 401,
+429, the matched state on the searcher's page, `4001`, removal on close, a second tab takes over and the search goes on, a reload ends it, `4404` / `404` to others,
+watching once matched). Fault-checked: switching off the leave rule, the hiding, the expiry reason or
+the search timer each fails a test.

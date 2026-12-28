@@ -126,6 +126,8 @@ export function buildGameView(game: Game, now: number): GameView {
     bot: buildBotView(game.bot),
     visibility: game.visibility,
     spectators: game.spectators.size,
+    matchmaking: game.matchmaking,
+    searchMsLeft: getMsLeft(game.searchDeadline),
     takebacks: game.takebacks,
     hintsUsed: game.hintsUsed,
     hintsLeft: game.bot ? Math.max(0, HINTS_PER_GAME - game.hintsUsed) : null,

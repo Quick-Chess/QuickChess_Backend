@@ -154,6 +154,11 @@ export const CLOSE_CODES = {
    * is in past games.
    */
   GAME_ENDED: 4000,
+  /**
+   * A Play search (GitHub issue #242) found no opponent within PLAY_SEARCH_TIMEOUT_MS and was
+   * removed. Reason "No opponent found". Don't reconnect: press Play again.
+   */
+  SEARCH_EXPIRED: 4001,
   /** No session cookie, or its session is unknown, expired or ended: sign in again. */
   AUTH_FAILED: 4401,
   /**

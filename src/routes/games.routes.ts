@@ -4,7 +4,9 @@ import {
   cancelGameHandler,
   createGameHandler,
   getLiveGameHandler,
+  playHandler,
 } from '../controllers/games.controller.js';
+import { limitRequests } from '../middlewares/limit-requests.js';
 import { requireCurrentPlayer, requirePlayer } from '../middlewares/require-player.js';
 
 /**
@@ -23,6 +25,10 @@ gamesRouter.use((req, res, next) =>
 );
 
 gamesRouter.post('/', createGameHandler); // create a game, get its shareable id
+// Play (#242): matched with whoever is looking, or a 5-minute search. Pressing Play and Cancel
+// over and over is limited per player.
+const playLimit = limitRequests({ limit: 20, windowMs: 60_000, key: 'player' });
+gamesRouter.post('/play', playLimit, playHandler);
 // a game against the computer (#62), active at once. No limit on how many are started (#195):
 // one bot game at a time per player and MAX_BOT_GAMES protect the engine.
 gamesRouter.post('/bot', createBotGameHandler);

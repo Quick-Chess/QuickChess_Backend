@@ -245,6 +245,16 @@ export interface Game {
   bot: BotSettings | null;
   /** Public or private (#201): chosen at creation, never changed. */
   visibility: GameVisibility;
+  /**
+   * Started with Play (GitHub issue #242): the player was paired with whoever else was looking.
+   * Always public. Kept for the game's life.
+   */
+  matchmaking: boolean;
+  /**
+   * A Play game still looking for an opponent: by when (milliseconds since 1970) one must be
+   * found, or it is removed (PLAY_SEARCH_TIMEOUT_MS). null once matched, and for other games.
+   */
+  searchDeadline: number | null;
   /** Moves taken back so far (bot games, #94); part of the bot's move token. */
   takebacks: number;
   /** Hints shown so far (bot games, #142; at most HINTS_PER_GAME). */
@@ -297,6 +307,10 @@ export interface GameView {
   visibility: GameVisibility;
   /** People watching it now (#201): signed-in users, each counted once; 0 for a private game. */
   spectators: number;
+  /** Started with Play (#242). */
+  matchmaking: boolean;
+  /** A Play game still looking for an opponent (#242): time left to find one; else null. */
+  searchMsLeft: number | null;
   takebacks: number;
   /** Hints shown so far (#142); 0 in a game between people. */
   hintsUsed: number;
@@ -322,6 +336,8 @@ export interface GameSummary {
   movesPlayed: number;
   bot: BotView | null;
   takebacks: number;
+  /** Started with Play (#242): while waiting, it is still looking for an opponent. */
+  matchmaking: boolean;
   createdAt: Date;
 }
 

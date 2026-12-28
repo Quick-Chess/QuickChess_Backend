@@ -49,15 +49,23 @@ export function onGameSaved(listener: (event: GameSaved) => void): () => void {
 }
 
 /**
+ * Why a game left memory: 'removed' (it finished, or a waiting game was cancelled or removed) or
+ * 'search_expired' (a Play search found nobody in time, #242: its page is told so).
+ */
+export type GameRemovedReason = 'removed' | 'search_expired';
+
+/**
  * Announce that a game left server memory (it finished, or it was cancelled or removed).
  * Sent after the game's last update, so the players first see the final state.
  */
-export function emitGameRemoved(gameId: string): void {
-  emitter.emit(GAME_REMOVED, gameId);
+export function emitGameRemoved(gameId: string, reason: GameRemovedReason = 'removed'): void {
+  emitter.emit(GAME_REMOVED, gameId, reason);
 }
 
 /** Listen for games leaving memory. Returns a function that stops listening. */
-export function onGameRemoved(listener: (gameId: string) => void): () => void {
+export function onGameRemoved(
+  listener: (gameId: string, reason: GameRemovedReason) => void,
+): () => void {
   emitter.on(GAME_REMOVED, listener);
   return () => {
     emitter.off(GAME_REMOVED, listener);

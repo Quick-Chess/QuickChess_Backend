@@ -232,6 +232,7 @@ opponent's. (The opening-move rule and the disconnect rule catch absent players;
 | Code   | Reason                                                                                                                                                                                            |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `4000` | The game ended or was removed (after its last `game_state`): don't reconnect to it                                                                                                                |
+| `4001` | A Play search found no opponent within `PLAY_SEARCH_TIMEOUT_MS` (#242), reason "No opponent found": don't reconnect; press Play again                                                             |
 | `4401` | No session cookie, or its session is unknown, expired or ended: sign in again                                                                                                                     |
 | `4403` | A private game that isn't yours (#201): nobody may watch it. Don't retry                                                                                                                          |
 | `4404` | No such game (never existed, removed, or finished: see past games): don't retry                                                                                                                   |
@@ -384,3 +385,17 @@ window (it is white):
 ```js
 ws.send(JSON.stringify({ type: 'move', from: 'e2', to: 'e4' }));
 ```
+
+## Play: a search for an opponent (GitHub issue #242)
+
+`POST /games/play` answers with a game: active (you were matched) or waiting (a search;
+[api.md](api.md), **Play**). Open its WebSocket as for any game you play.
+
+- **While searching** you get `game_state` with `status: "waiting"`, `matchmaking: true` and
+  `searchMsLeft` (count it down), then `presence` as usual. Nobody else can connect to a search:
+  `4404` to anyone but you.
+- **Matched:** `game_state` with `status: "active"` (`searchMsLeft: null`), and the game goes on
+  like any other; White has the usual time for the opening move.
+- **No one in time:** the connection closes with `4001` "No opponent found"; the search is gone.
+- **You leave** (the page closes, the connection drops): the search is removed at once; reconnecting
+  gets `4404`. Press Play again.
