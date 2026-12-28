@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { env } from '../../../src/config/env.js';
 import type { Player } from '../../../src/game/types.js';
 import { gameManager } from '../../../src/services/game-manager.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 
 const newPlayer = (): Player => {
   const playerId = randomUUID();

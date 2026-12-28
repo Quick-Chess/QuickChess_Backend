@@ -24,7 +24,6 @@ import {
   getPastGame,
   getPlayerStats,
   listPastGames,
-  waitForGameSaves,
 } from '../../../src/services/game-records.service.js';
 import {
   clearBotSearches,
@@ -35,7 +34,7 @@ import {
   toUci,
   type BotEngineFailure,
 } from '../../../src/services/bot-player.service.js';
-import { gameManager, getGameView } from '../../../src/services/game-manager.js';
+import { gameManager, getGameView, waitForGameSaves } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
 jest.setTimeout(15_000);

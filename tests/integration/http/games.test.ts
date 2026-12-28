@@ -8,7 +8,7 @@ import { request } from '../../support/request.js';
 import { createApp } from '../../../src/app.js';
 import { GAME_ID_PATTERN } from '../../../src/game/game-id.js';
 import { STARTING_FEN } from '../../../src/game/types.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';

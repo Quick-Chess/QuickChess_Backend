@@ -13,8 +13,7 @@ import {
   type WebSocketServerHandle,
 } from './websocket/ws-server.js';
 import { checkDatabaseConnection, closeDatabase } from './db/client.js';
-import { waitForGameSaves } from './services/game-records.service.js';
-import { gameManager } from './services/game-manager.js';
+import { gameManager, waitForGameSaves } from './services/game-manager.js';
 import { startSavingLogs, stopSavingLogs } from './services/logs.service.js';
 import {
   startInsightSnapshots,

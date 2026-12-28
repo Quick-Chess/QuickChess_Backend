@@ -2,7 +2,7 @@
  * Deleting an account (GitHub issue #17) on a real Postgres (PGlite, every migration applied),
  * through the whole app with better-auth on the Drizzle adapter: the rows that go (the user, by
  * cascade its password account and sessions, its games against the computer and their moves),
- * the games kept for the opponents ("Deleted player", the user id cleared by `on delete set null`),
+ * the games kept for the opponents as they are (the user id cleared by `on delete set null`, #232),
  * and what the opponents still see (their record, the public replay, no profile).
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
@@ -123,10 +123,10 @@ describe('deleting an account on Postgres', () => {
     // Its game against the computer and that game's moves.
     expect(await gameRow(againstBot.id)).toBeUndefined();
     expect(await countWhere('moves', 'game_id', againstBot.id)).toBe(0);
-    // Its games against people: kept, "Deleted player", the id cleared; public stays public.
+    // Its games against people: kept as they are, the id cleared (#232); public stays public.
     expect(await gameRow(againstBob.id)).toEqual({
       white_user_id: null,
-      white_name: 'Deleted player',
+      white_name: 'alice',
       black_user_id: bob.id,
       black_name: 'bob',
       visibility: 'public',
@@ -135,7 +135,7 @@ describe('deleting an account on Postgres', () => {
     expect(await gameRow(againstCarol.id)).toMatchObject({
       white_user_id: carol.id,
       black_user_id: null,
-      black_name: 'Deleted player',
+      black_name: 'alice',
     });
     expect(await gameRow(notHers.id)).toMatchObject({ white_name: 'bob', black_name: 'carol' });
     // The others: unchanged.
@@ -143,7 +143,7 @@ describe('deleting an account on Postgres', () => {
     expect(await repo.getStatsOf(bob.id, 'human')).toEqual(bobsRecord);
   });
 
-  it('what the opponent sees: past games and the replay say "Deleted player", no profile', async () => {
+  it('what the opponent sees: past games and the replay keep the name, with no profile', async () => {
     const alice = await signUp('alice');
     const bob = await signUp('bob');
     const game = finishedGame(
@@ -158,19 +158,19 @@ describe('deleting an account on Postgres', () => {
 
     const past = await request(app).get('/me/past-games').set('Cookie', bob.cookie).expect(200);
     expect(past.body.games).toEqual([
-      expect.objectContaining({ gameId: game.id, opponent: { name: 'Deleted player' } }),
+      expect.objectContaining({ gameId: game.id, opponent: { name: 'alice' } }),
     ]);
     const replay = await request(app)
       .get(`/public-games/${game.id}`)
       .set('Cookie', bob.cookie)
       .expect(200);
-    expect(replay.body.white).toEqual({ name: 'Deleted player', profile: null });
+    expect(replay.body.white).toEqual({ name: 'alice', profile: null });
     const profile = await request(app).get('/players/alice').set('Cookie', bob.cookie);
     expect(profile.status).toBe(404);
     expect(profile.body.error.code).toBe('PLAYER_NOT_FOUND');
   });
 
-  it("the user row's delete fails inside better-auth's transaction: every row stays (PR #214 review)", async () => {
+  it("the user row's delete fails inside better-auth's transaction: its rows stay, its computer games are gone (#232)", async () => {
     const alice = await signUp('alice');
     const bob = await signUp('bob');
     const me = { id: alice.id, name: 'alice' };
@@ -199,7 +199,8 @@ describe('deleting an account on Postgres', () => {
       await database.query('drop trigger refuse_user_delete on users');
       await database.query('drop function refuse_user_delete()');
     }
-    // Rolled back: the sessions and the password account too; the games untouched.
+    // Rolled back: the sessions and the password account too. The computer game was deleted
+    // before (beforeDelete, #232); the game against Bob is untouched.
     expect(await countWhere('users', 'id', alice.id)).toBe(1);
     expect(await countWhere('accounts', 'user_id', alice.id)).toBe(1);
     expect(await countWhere('sessions', 'user_id', alice.id)).toBe(1);
@@ -207,15 +208,15 @@ describe('deleting an account on Postgres', () => {
       white_user_id: alice.id,
       white_name: 'alice',
     });
-    expect(await countWhere('moves', 'game_id', againstBot.id)).toBe(3);
+    expect(await gameRow(againstBot.id)).toBeUndefined();
+    expect(await countWhere('moves', 'game_id', againstBot.id)).toBe(0);
     await request(app).get('/me').set('Cookie', alice.cookie).expect(200);
 
     // Without the trigger, the next attempt deletes as usual.
     await deleteAccount(alice).expect(200);
-    expect(await gameRow(againstBot.id)).toBeUndefined();
     expect(await gameRow(againstBob.id)).toMatchObject({
       white_user_id: null,
-      white_name: 'Deleted player',
+      white_name: 'alice',
     });
   });
 

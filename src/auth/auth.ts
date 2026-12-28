@@ -36,11 +36,7 @@ import { accounts, sessions, users, verifications } from '../db/schema/index.js'
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
 import { buildFieldIssues } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
-import {
-  detachPreparedGames,
-  findDeletionRefusal,
-  prepareGamesDetach,
-} from '../services/account-deletion.service.js';
+import { deleteBotGamesOf, findDeletionRefusal } from '../services/account-deletion.service.js';
 import {
   announceSessionEnd,
   emitSessionEnded,
@@ -308,8 +304,8 @@ export function createAuth(database: AuthDatabase) {
     // the user's sessions, accounts and user row in one transaction (the session hook above runs
     // for each session after it commits: "Account deleted"; the games keep their rows, the
     // database clears their user ids: on delete set null), clears the cookies, runs afterDelete.
-    // Nothing changes before that transaction, so a deletion that fails leaves the account as it
-    // was. (PR #214 review)
+    // Before it, beforeDelete deletes the account's games against the computer (#232): a deletion
+    // that then fails leaves the account without them, and a retry completes it.
     user: {
       deleteUser: {
         enabled: true,
@@ -317,15 +313,14 @@ export function createAuth(database: AuthDatabase) {
           // Refused for an admin, a player with a game, or anyone with a game page open
           // (services/account-deletion.service.ts).
           refuseDeletionIfNeeded(user);
-          // The ids of its saved games, while they still point to the user.
-          await prepareGamesDetach(user.id);
+          // Its games against the computer go; its games against people stay as they are (#232).
+          await deleteBotGamesOf(user.id);
           // Again, last, right before the row is deleted: a game created or a game page opened
-          // while the step above waited refuses it too (#215, #216).
+          // while the cleanup ran refuses it too (#215, #216).
           refuseDeletionIfNeeded(user);
         },
         afterDelete: async (user) => {
           authLogger.info('account deleted', { userId: user.id });
-          await detachPreparedGames(user.id);
         },
       },
     },

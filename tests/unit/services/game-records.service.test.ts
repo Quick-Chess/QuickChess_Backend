@@ -9,7 +9,7 @@ import {
   setGamesRepository,
   type GamesRepository,
 } from '../../../src/repositories/games.repository.js';
-import { saveFinishedGame, waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { saveFinishedGame } from '../../../src/services/game-records.service.js';
 
 function finishedGame(id = '23456789'): Game {
   return {
@@ -53,8 +53,7 @@ describe('saveFinishedGame id-clash handling', () => {
       insertFinishedGame,
     } as unknown as GamesRepository);
 
-    saveFinishedGame(finishedGame('23456789'));
-    await waitForGameSaves();
+    await saveFinishedGame(finishedGame('23456789'));
 
     expect(insertFinishedGame).toHaveBeenCalledTimes(2);
     const retryRow = insertFinishedGame.mock.calls[1]?.[0] as { id: string };
@@ -72,8 +71,7 @@ describe('saveFinishedGame id-clash handling', () => {
       insertFinishedGame,
     } as unknown as GamesRepository);
 
-    saveFinishedGame(finishedGame('23456789'));
-    await waitForGameSaves();
+    await saveFinishedGame(finishedGame('23456789'));
 
     expect(insertFinishedGame).toHaveBeenCalledTimes(1);
   });
@@ -112,17 +110,16 @@ describe("saveFinishedGame: a player's account deleted meanwhile (GitHub issue #
   }
   const messages = () => logged.map((details) => details.message);
 
-  it('a game against a person: saved again without that account, as "Deleted player"', async () => {
+  it('a game against a person: saved again without that account, its name kept (#232)', async () => {
     const insert = repositoryFailingWith(WHITE_GONE);
 
-    saveFinishedGame(finishedGame('23456789'));
-    await waitForGameSaves();
+    await saveFinishedGame(finishedGame('23456789'));
 
     expect(insert).toHaveBeenCalledTimes(2);
     expect(insert.mock.calls[1]?.[0]).toMatchObject({
       id: '23456789',
       whiteUserId: null,
-      whiteName: 'Deleted player',
+      whiteName: 'White',
       blackUserId: 'b-1',
       blackName: 'Black',
     });
@@ -134,15 +131,14 @@ describe("saveFinishedGame: a player's account deleted meanwhile (GitHub issue #
   it('both accounts gone: each side is cleared in turn, then it is saved', async () => {
     const insert = repositoryFailingWith(BLACK_GONE, WHITE_GONE);
 
-    saveFinishedGame(finishedGame('23456789'));
-    await waitForGameSaves();
+    await saveFinishedGame(finishedGame('23456789'));
 
     expect(insert).toHaveBeenCalledTimes(3);
     expect(insert.mock.calls[2]?.[0]).toMatchObject({
       whiteUserId: null,
-      whiteName: 'Deleted player',
+      whiteName: 'White',
       blackUserId: null,
-      blackName: 'Deleted player',
+      blackName: 'Black',
     });
   });
 
@@ -159,8 +155,7 @@ describe("saveFinishedGame: a player's account deleted meanwhile (GitHub issue #
       },
     } as unknown as Game;
 
-    saveFinishedGame(botGame);
-    await waitForGameSaves();
+    await saveFinishedGame(botGame);
 
     expect(insert).toHaveBeenCalledTimes(1);
     expect(messages()).toContain("game not saved: the player's account was deleted");
@@ -171,8 +166,7 @@ describe("saveFinishedGame: a player's account deleted meanwhile (GitHub issue #
   it('the same side refused again: no endless retry, the failure is logged', async () => {
     const insert = repositoryFailingWith(WHITE_GONE, WHITE_GONE);
 
-    saveFinishedGame(finishedGame('23456789'));
-    await waitForGameSaves();
+    await saveFinishedGame(finishedGame('23456789'));
 
     expect(insert).toHaveBeenCalledTimes(2);
     expect(messages()).toContain('could not save finished game');
@@ -181,8 +175,7 @@ describe("saveFinishedGame: a player's account deleted meanwhile (GitHub issue #
   it('another foreign key refused (not a player account): no retry, the failure is logged', async () => {
     const insert = repositoryFailingWith(accountGone('games_rematch_of_games_id_fk'));
 
-    saveFinishedGame(finishedGame('23456789'));
-    await waitForGameSaves();
+    await saveFinishedGame(finishedGame('23456789'));
 
     expect(insert).toHaveBeenCalledTimes(1);
     expect(messages()).toContain('could not save finished game');

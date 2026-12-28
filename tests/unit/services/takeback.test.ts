@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { FakeEngine, resolveBotStrength, setEngine } from '../../../src/engine/index.js';
 import { getRemainingMs } from '../../../src/game/clock.js';
 import { STARTING_FEN, type Game, type Player } from '../../../src/game/types.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import {
   clearBotSearches,
   getPendingBotSearches,

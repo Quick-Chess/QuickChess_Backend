@@ -108,8 +108,9 @@ is immediate, with no grace period and no email.
 - **Refused** (better-auth's error shape, `{ code, message, details? }`):
   - `403 ADMIN_CANNOT_BE_DELETED`: an admin account (the default admin would be created again
     from `.env` at the next start);
-  - `409 GAME_IN_PROGRESS` with `details: { gameId, status }`: the player has a game in memory,
-    waiting or being played, against a person or the computer. Nothing is ended for them: finish
+  - `409 GAME_IN_PROGRESS` with `details: { gameId, status }`: the player has a game in memory:
+    waiting, being played (against a person or the computer), or finished and still being saved
+    (`status: 'finished'`, for a moment; GitHub issue #232). Nothing is ended for them: finish
     or cancel it first;
   - `409 CONNECTED_TO_GAME` with `details: { gameId, role }` (GitHub issue #216): the user has a
     game page open, playing or watching (any open WebSocket connection). Leave the game page
@@ -117,23 +118,23 @@ is immediate, with no grace period and no email.
     it too.
 - **What happens**, in order (`beforeDelete` and `afterDelete` in `auth.ts`,
   `services/account-deletion.service.ts`):
-  1. game saves still running finish first (a game that ended a moment ago), then the ids of the
-     account's saved games are noted; nothing is changed yet;
+  1. its saved **games against the computer are deleted** (their moves with them; GitHub issue
+     #232);
   2. better-auth deletes the user's sessions, login account and user row in one transaction; the
-     database clears its user id in the saved games (`on delete set null`). No WebSocket is
-     open (refused above), so nothing is closed. The answer clears the cookies;
-  3. its saved **games against the computer are deleted** (their moves with them);
-  4. in its saved **games against people its name becomes `Deleted player`**: the opponents keep
-     them, with their record. Public ones stay public (to be discussed: GitHub issue #212).
+     database clears its user id in its **games against people, which are kept as they are**
+     (`on delete set null`): its side keeps its username as the name, and the opponents keep the
+     games with their record. Public ones stay public (to be discussed: GitHub issue #212). No
+     WebSocket is open (refused above), so nothing is closed. The answer clears the cookies.
 
-  If step 2 fails, nothing has changed: the answer is an error and the account is as it was. If
-  steps 3–4 fail, the account is already deleted: the answer is still `200` and the error is
-  logged with the game ids (PR #214 review).
+  If step 1 fails, nothing has changed: the answer is an error. If step 2 fails, the answer is an
+  error and the account stays without its games against the computer; the next attempt deletes
+  it.
 
 - **Afterwards:** its profile answers `404 PLAYER_NOT_FOUND`; its username and email can be used
   by a new sign-up; a game saved later with its id (a game created in the 5 minutes the cookie
-  copy still passes HTTP checks) is saved as `Deleted player` without the id, or not at all for a
-  game against the computer. Logs are kept and expire with the log retention (GitHub issue #47).
+  copy still passes HTTP checks) is saved without the id, its name kept, or not at all for a game
+  against the computer. Its old games show its username with no profile link; a new account
+  may later take the same username (GitHub issue #232). Logs are kept and expire with the log retention (GitHub issue #47).
 
 **Limits per IP address** (#5, better-auth's limiter; the address is nginx's `X-Real-IP`):
 `RATE_LIMIT_SIGN_IN` (10) attempts on each sign-in route, `RATE_LIMIT_SIGN_UP` (5) sign-ups,

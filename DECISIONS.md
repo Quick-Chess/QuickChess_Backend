@@ -3209,3 +3209,10 @@ They answer:
 - Unit: `getSocketAccess`, `requireWatchable`.
 - Tests that only need a started game seat the second player with `gameManager.joinAsPlayer` (`tests/support/join.ts`).
 - **Fault check:** without the changed offer after a taken seat, the two race tests fail.
+
+## Step 110 — No running-saves set and no deletion hand-off; a deleted account's games against people kept as they are (GitHub issue #232)
+
+- **Saves:** `savesInProgress` (game-records) is gone. A finished game already stays in the games map until its one save attempt ends (#221), so `Game.savedToDb` (false until saved) is enough: `waitForGameSaves()` (game-manager; shutdown and tests) waits until no finished game in the map is unsaved, waking on `game-removed` and every 100 ms (`clear()` in tests removes games without the event). A failed save is as before: tried once, the players told, out of memory.
+- **Deleting an account:** refused while **any** game in memory has the player, a finished one still being saved too (`findGameInMemoryOf`; `409 GAME_IN_PROGRESS` with `status: 'finished'` for that moment). Deletion no longer waits for saves.
+- **The games:** before better-auth deletes the user, `deleteBotGamesOf` deletes its games against the computer. Its games against people are **kept as they are**: no "Deleted player" rename; the database clears the user id with the row (`on delete set null`) and the side keeps its username. `pendingDetaches`, `prepareGamesDetach` / `detachPreparedGames` and the repository's `findGamesToDetach` / `detachGames` are gone. A save that finds an account gone keeps the name too.
+- **Trade-off, accepted:** the cleanup runs before better-auth's own transaction. If that transaction fails, the account stays without its computer games; a retry completes the deletion. The old games show the username with no profile link, and a new account may take the same username later.
