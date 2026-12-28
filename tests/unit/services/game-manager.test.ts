@@ -8,7 +8,7 @@ import {
   getGameView,
 } from '../../../src/services/game-manager.js';
 import { onGameRemoved, onGameSaved, onGameUpdated } from '../../../src/services/game-events.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import { memoryGamesRepository } from '../../support/memory-repositories.js';
 import { CREATOR_AWAY_TIMEOUT_MS, type Player } from '../../../src/game/types.js';
 
@@ -768,6 +768,95 @@ describe('the end of a game: result, save, save status, out of memory (GitHub is
     expect(() => gameManager.joinAsPlayer(g.gameId, g.bob)).toThrow(
       expect.objectContaining({ code: 'GAME_NOT_FOUND' }),
     );
+  });
+
+  it('savedToDb (#232): false while the save runs, true once saved; false when the save fails', async () => {
+    const g = activeGame();
+    const game = gameManager.getGame(g.gameId);
+    expect(game.savedToDb).toBe(false);
+    const seenAtSaved: boolean[] = [];
+    const stop = onGameSaved(() => seenAtSaved.push(game.savedToDb));
+
+    gameManager.resign(g.gameId, g.alice.playerId);
+    expect(game.savedToDb).toBe(false); // finished, its save running
+    await waitForGameSaves();
+
+    expect(seenAtSaved).toEqual([true]);
+    expect(game.savedToDb).toBe(true);
+
+    jest
+      .spyOn(memoryGamesRepository, 'insertFinishedGame')
+      .mockRejectedValueOnce(new Error('database unreachable'));
+    const other = activeGame();
+    const failed = gameManager.getGame(other.gameId);
+    gameManager.resign(other.gameId, other.alice.playerId);
+    await waitForGameSaves();
+    stop();
+
+    expect(failed.savedToDb).toBe(false);
+    expect(hasGame(other.gameId)).toBe(false); // as before: out of memory all the same
+  });
+
+  it('waitForGameSaves (#232): waits for a save still running; at once when none is', async () => {
+    let openGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (openGate = resolve));
+    const insert = memoryGamesRepository.insertFinishedGame.bind(memoryGamesRepository);
+    jest
+      .spyOn(memoryGamesRepository, 'insertFinishedGame')
+      .mockImplementationOnce(async (game, moves) => {
+        await gate;
+        await insert(game, moves);
+      });
+    await waitForGameSaves(); // nothing finished: returns at once
+    const g = activeGame();
+    gameManager.resign(g.gameId, g.alice.playerId);
+    let done = false;
+    const waiting = waitForGameSaves().then(() => (done = true));
+
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(500); // past several re-checks: still saving
+    expect(done).toBe(false);
+    expect(hasGame(g.gameId)).toBe(true);
+
+    openGate();
+    await waiting;
+    expect(hasGame(g.gameId)).toBe(false);
+  });
+
+  it('findGameInMemoryOf (#232): waiting, being played, finished and still saving; then none', async () => {
+    let openGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (openGate = resolve));
+    const insert = memoryGamesRepository.insertFinishedGame.bind(memoryGamesRepository);
+    jest
+      .spyOn(memoryGamesRepository, 'insertFinishedGame')
+      .mockImplementationOnce(async (game, moves) => {
+        await gate;
+        await insert(game, moves);
+      });
+    const alice = newPlayer();
+    const bob = newPlayer();
+    const game = gameManager.createGame(alice, 'white');
+    expect(gameManager.findGameInMemoryOf(alice.playerId)).toEqual({
+      gameId: game.gameId,
+      status: 'waiting',
+    });
+    expect(gameManager.findGameInMemoryOf(bob.playerId)).toBeUndefined();
+
+    gameManager.joinAsPlayer(game.gameId, bob);
+    expect(gameManager.findGameInMemoryOf(bob.playerId)).toMatchObject({ status: 'active' });
+
+    gameManager.resign(game.gameId, bob.playerId);
+    // Not the current game any more, but still in memory while it is saved.
+    expect(gameManager.getCurrentGameSummary(alice.playerId)).toBeNull();
+    expect(gameManager.findGameInMemoryOf(alice.playerId)).toEqual({
+      gameId: game.gameId,
+      status: 'finished',
+    });
+
+    openGate();
+    await waitForGameSaves();
+    expect(gameManager.findGameInMemoryOf(alice.playerId)).toBeUndefined();
+    expect(gameManager.findGameInMemoryOf(bob.playerId)).toBeUndefined();
   });
 
   it('clear() during the save: no save status or game-removed follows', async () => {

@@ -15,7 +15,7 @@ import { legalUciMoves } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type Game, type Player } from '../../../src/game/types.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { onGameRemoved } from '../../../src/services/game-events.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import {
   clearBotSearches,
   onBotEngineFailure,

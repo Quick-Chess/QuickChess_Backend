@@ -43,6 +43,7 @@ import {
   type Color,
   type Game,
   type GameResult,
+  type GameStatus,
   type GameSummary,
   type AbortCause,
   type GameView,
@@ -62,7 +63,13 @@ import {
   TooManyRequestsError,
 } from '../lib/errors/index.js';
 import { logger as rootLogger } from '../lib/logger/index.js';
-import { emitGameRemoved, emitGameSaved, emitGameUpdated, emitSeatTaken } from './game-events.js';
+import {
+  emitGameRemoved,
+  emitGameSaved,
+  emitGameUpdated,
+  emitSeatTaken,
+  onGameRemoved,
+} from './game-events.js';
 import {
   createGameEligibility,
   joinGameEligibility,
@@ -805,6 +812,40 @@ export class GameManager {
     };
   }
 
+  /**
+   * Any game in memory with this player (#232): waiting, being played, or finished and still
+   * being saved. Account deletion is refused while there is one, so no game in memory belongs to
+   * a deleted account. Deadlines are checked first, as for the current game.
+   */
+  findGameInMemoryOf(playerId: string): { gameId: string; status: GameStatus } | undefined {
+    const current = this.findCurrentGameOf(playerId);
+    if (current) return { gameId: current.gameId, status: current.status };
+    for (const game of this.games.values()) {
+      if (getColorOf(game, playerId)) return { gameId: game.gameId, status: game.status };
+    }
+    return undefined;
+  }
+
+  /**
+   * Resolves once no finished game is waiting for its save (#232): such a game stays in the map
+   * until its one save attempt ends (saveThenRemove). Shutdown waits for it before closing the
+   * database. Wakes when a game leaves memory, and every 100 ms in case clear() (tests) removed
+   * one without the event. Never rejects.
+   */
+  async waitForSaves(): Promise<void> {
+    while ([...this.games.values()].some((game) => game.status === 'finished' && !game.savedToDb)) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, 100);
+        const stop = onGameRemoved(done);
+        function done() {
+          clearTimeout(timer);
+          stop();
+          resolve();
+        }
+      });
+    }
+  }
+
   /** Forget every game. For tests only. */
   clear(): void {
     for (const game of this.games.values()) this.cancelGameTimer(game);
@@ -905,6 +946,7 @@ export class GameManager {
       endedAt: null,
       timer: null,
       lastTakebackAt: null,
+      savedToDb: false,
     };
 
     this.games.set(game.gameId, game);
@@ -1017,6 +1059,7 @@ export class GameManager {
     const saved = await saveFinishedGame(game);
     // Gone meanwhile (clear(), in tests): nothing of it is left to tell.
     if (this.games.get(game.gameId) !== game) return;
+    game.savedToDb = saved;
     emitGameSaved({ gameId: game.gameId, saved });
     this.games.delete(game.gameId);
     emitGameRemoved(game.gameId);
@@ -1128,3 +1171,8 @@ export class GameManager {
 
 /** The one game manager of this server (GitHub issue #217). */
 export const gameManager = new GameManager();
+
+/** gameManager.waitForSaves: resolves once no finished game is still being saved. */
+export function waitForGameSaves(): Promise<void> {
+  return gameManager.waitForSaves();
+}

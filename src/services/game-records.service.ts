@@ -38,9 +38,6 @@ import {
 
 const recordsLogger = logger.child({ service: 'game-records' });
 
-// Saves still running, so shutdown can wait for them before closing the database.
-const savesInProgress = new Set<Promise<boolean>>();
-
 /** Saves the game; if its id is already taken by a saved game, saves it under a fresh id. Returns the id used. */
 async function insertFinishedGameOnce(
   repo: ReturnType<typeof getGamesRepository>,
@@ -67,9 +64,6 @@ async function insertFinishedGameOnce(
   }
 }
 
-/** The name a deleted account's side gets in the games kept for its opponents (GitHub issue #17). */
-export const DELETED_PLAYER_NAME = 'Deleted player';
-
 /** The constraint that refuses a game whose player's account doesn't exist, per side. */
 const PLAYER_ACCOUNT_CONSTRAINTS: Record<string, Color> = {
   games_white_user_id_users_id_fk: 'white',
@@ -85,7 +79,7 @@ function findDeletedSide(error: unknown): Color | undefined {
 
 /**
  * Saves the game; if a player's account was deleted meanwhile (GitHub issue #17), a game against
- * a person is saved without that account, as "Deleted player", so the opponent keeps it. A game
+ * a person is saved without that account (its side keeps the name, #232), so the opponent keeps it. A game
  * against the computer is not saved: a deleted account's computer games are deleted anyway.
  * Returns the id used, or null if it was not saved. Each side is tried at most once.
  */
@@ -113,9 +107,7 @@ async function insertFinishedGameSafely(
         side,
       });
       current =
-        side === 'white'
-          ? { ...current, whiteUserId: null, whiteName: DELETED_PLAYER_NAME }
-          : { ...current, blackUserId: null, blackName: DELETED_PLAYER_NAME };
+        side === 'white' ? { ...current, whiteUserId: null } : { ...current, blackUserId: null };
     }
   }
 }
@@ -178,30 +170,21 @@ export function saveFinishedGame(game: Game): Promise<boolean> {
     clockMsLeft: move.clockMsLeft,
   }));
 
-  const save = insertFinishedGameSafely(getGamesRepository(), row, moveRows)
-    .then(
-      (savedId) => {
-        if (savedId === null) return false;
-        recordsLogger.info('game saved', {
-          gameId: savedId,
-          reason: result.reason,
-          moves: moveRows.length,
-        });
-        return true;
-      },
-      (error: unknown) => {
-        recordsLogger.error('could not save finished game', { gameId: game.gameId, err: error });
-        return false;
-      },
-    )
-    .finally(() => savesInProgress.delete(save));
-  savesInProgress.add(save);
-  return save;
-}
-
-/** Resolves when no save is running (shutdown calls it). Includes saves started meanwhile. */
-export async function waitForGameSaves(): Promise<void> {
-  while (savesInProgress.size > 0) await Promise.all(savesInProgress);
+  return insertFinishedGameSafely(getGamesRepository(), row, moveRows).then(
+    (savedId) => {
+      if (savedId === null) return false;
+      recordsLogger.info('game saved', {
+        gameId: savedId,
+        reason: result.reason,
+        moves: moveRows.length,
+      });
+      return true;
+    },
+    (error: unknown) => {
+      recordsLogger.error('could not save finished game', { gameId: game.gameId, err: error });
+      return false;
+    },
+  );
 }
 
 // ── Reading: past games and the win/loss record ──────────────────────────────

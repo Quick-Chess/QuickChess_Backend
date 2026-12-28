@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { createApp } from '../../../src/app.js';
 import type { NewGameRow } from '../../../src/db/schema/index.js';
 import type { Player } from '../../../src/game/types.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { finishedGame as gameRow, moveRows } from '../../support/db-rows.js';
 import {

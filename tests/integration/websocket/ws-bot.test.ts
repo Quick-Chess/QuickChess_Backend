@@ -21,7 +21,7 @@ import { EngineBusyError, type Engine } from '../../../src/engine/types.js';
 import { startBotHints } from '../../../src/services/bot-hints.service.js';
 import { startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { CLOSE_CODES } from '../../../src/websocket/protocol.js';
 import {

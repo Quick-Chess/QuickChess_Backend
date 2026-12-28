@@ -250,6 +250,12 @@ export interface Game {
   timer: NodeJS.Timeout | null;
   /** When the last takeback was (milliseconds since 1970); null = none yet. Memory only. */
   lastTakebackAt: number | null;
+  /**
+   * Whether the finished game is in the database (#232). A finished game stays in the games map
+   * until its one save attempt ends (#221): finished and not saved yet = its save is running.
+   * Memory only.
+   */
+  savedToDb: boolean;
 }
 
 /**

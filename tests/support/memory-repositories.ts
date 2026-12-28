@@ -13,7 +13,6 @@ import type { GameRow, NewGameRow, NewMoveRow } from '../../src/db/schema/index.
 import {
   newestFirst,
   type GamesRepository,
-  type GamesToDetach,
   type OpponentFilter,
   type ResultFilter,
 } from '../../src/repositories/games.repository.js';
@@ -124,35 +123,16 @@ export const memoryGamesRepository: GamesRepository = {
       .slice(0, limit);
   },
 
-  async findGamesToDetach(userId) {
-    const found: GamesToDetach = { botGameIds: [], whiteGameIds: [], blackGameIds: [] };
-    for (const { game } of saved) {
-      if (game.whiteUserId !== userId && game.blackUserId !== userId) continue;
-      if (game.botColor) found.botGameIds.push(game.id);
-      else if (game.whiteUserId === userId) found.whiteGameIds.push(game.id);
-      else found.blackGameIds.push(game.id);
-    }
-    return found;
-  },
-
-  async detachGames({ botGameIds, whiteGameIds, blackGameIds }, name) {
-    let renamed = 0;
+  async deleteBotGamesOf(userId) {
     let deleted = 0;
     for (let i = saved.length - 1; i >= 0; i--) {
-      const entry = saved[i]!;
-      const { id } = entry.game;
-      if (botGameIds.includes(id)) {
-        saved.splice(i, 1);
-        deleted++;
-      } else if (whiteGameIds.includes(id)) {
-        entry.game = { ...entry.game, whiteName: name };
-        renamed++;
-      } else if (blackGameIds.includes(id)) {
-        entry.game = { ...entry.game, blackName: name };
-        renamed++;
-      }
+      const { game } = saved[i]!;
+      if (!game.botColor) continue;
+      if (game.whiteUserId !== userId && game.blackUserId !== userId) continue;
+      saved.splice(i, 1);
+      deleted++;
     }
-    return { renamed, deleted };
+    return deleted;
   },
 };
 

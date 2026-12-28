@@ -20,7 +20,7 @@ import {
 import { GAME_ID_PATTERN } from '../../../src/game/game-id.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
 import { setBotGamesEnabled } from '../../../src/services/bots.service.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer, type TestPlayer } from '../../support/players.js';

@@ -11,7 +11,7 @@ import type { Game, Player } from '../../../src/game/types.js';
 import { InternalError } from '../../../src/lib/errors/index.js';
 import { setLogListener, type LogDetails } from '../../../src/lib/logger/index.js';
 import { onGameRemoved } from '../../../src/services/game-events.js';
-import { saveFinishedGame, waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { saveFinishedGame } from '../../../src/services/game-records.service.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';
 
@@ -110,7 +110,7 @@ describe('saving', () => {
     }) as unknown as Game;
 
   it('computer against computer is never saved, and the error is logged', async () => {
-    saveFinishedGame(
+    await saveFinishedGame(
       finished(THE_COMPUTER, THE_COMPUTER, {
         color: 'white',
         strength: LEVEL_1,
@@ -118,7 +118,6 @@ describe('saving', () => {
         engine: null,
       }),
     );
-    await waitForGameSaves();
 
     expect(savedGames()).toHaveLength(0);
     const entry = logs.find((l) => l.message === 'a game without one real player was not saved');
@@ -127,7 +126,7 @@ describe('saving', () => {
   });
 
   it('a person against the computer is saved', async () => {
-    saveFinishedGame(
+    await saveFinishedGame(
       finished(newPlayer(), THE_COMPUTER, {
         color: 'black',
         strength: LEVEL_1,
@@ -135,7 +134,6 @@ describe('saving', () => {
         engine: null,
       }),
     );
-    await waitForGameSaves();
     expect(savedGames()).toHaveLength(1);
   });
 });

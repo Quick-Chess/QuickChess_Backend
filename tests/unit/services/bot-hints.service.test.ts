@@ -23,7 +23,7 @@ import {
   startBotHints,
 } from '../../../src/services/bot-hints.service.js';
 import { clearBotSearches, startBotPlayer } from '../../../src/services/bot-player.service.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
+import { waitForGameSaves } from '../../../src/services/game-manager.js';
 import { gameManager, getGameView } from '../../../src/services/game-manager.js';
 import { getPlayerStats } from '../../../src/services/game-records.service.js';
 import { clearSavedGames, savedGames } from '../../support/memory-repositories.js';

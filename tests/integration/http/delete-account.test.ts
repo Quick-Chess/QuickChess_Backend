@@ -2,16 +2,15 @@
  * Deleting an account (GitHub issue #17): better-auth's POST /api/auth/delete-user with our checks
  * and steps in its beforeDelete and afterDelete (auth.ts, services/account-deletion.service.ts).
  *
- *   refused     an admin (403 ADMIN_CANNOT_BE_DELETED); any game in memory, waiting or being
- *               played, against a person or the computer (409 GAME_IN_PROGRESS); any open
- *               WebSocket connection, e.g. watching a game (409 CONNECTED_TO_GAME, #216), also
- *               when it opens while the deletion runs
+ *   refused     an admin (403 ADMIN_CANNOT_BE_DELETED); any game in memory, waiting, being
+ *               played (against a person or the computer) or finished and still being saved
+ *               (409 GAME_IN_PROGRESS, #232); any open WebSocket connection, e.g. watching a game
+ *               (409 CONNECTED_TO_GAME, #216), also when it opens while the deletion runs
  *   no password a session of any age may delete (SESSION.freshAge 0)
- *   deleted     the account and its sessions, the cookies cleared; its saved games against the
- *               computer deleted, "Deleted player" in its games against people; saves still
- *               running are waited for first
- *   a step fails better-auth's user delete: nothing has changed (the games are only read before
- *               it); the detach after it: logged with the game ids, still 200 (PR #214 review)
+ *   deleted     the account and its sessions, the cookies cleared; before that its saved games
+ *               against the computer are deleted; its games against people stay as they are (#232)
+ *   a step fails deleting the computer games: an error, nothing else changed; better-auth's user
+ *               delete: the account stays without its computer games, a retry completes it
  *
  * better-auth and the repositories run in memory. The database's own part (the user ids cleared
  * by `on delete set null`, the cascades) is in tests/db/account-deletion.test.ts.
@@ -25,8 +24,7 @@ import {
   getGamesRepository,
   setGamesRepository,
 } from '../../../src/repositories/games.repository.js';
-import { waitForGameSaves } from '../../../src/services/game-records.service.js';
-import { gameManager } from '../../../src/services/game-manager.js';
+import { gameManager, waitForGameSaves } from '../../../src/services/game-manager.js';
 import { connectionsBySocket, type Connection } from '../../../src/websocket/connections.js';
 import type { MessageRateLimiter } from '../../../src/websocket/message-rate-limiter.js';
 import type { WebSocket } from 'ws';
@@ -151,7 +149,7 @@ describe('POST /api/auth/delete-user: deleted', () => {
     ]);
   });
 
-  it('its saved games: against the computer deleted, against people "Deleted player" (still public)', async () => {
+  it('its saved games: against the computer deleted, against people kept as they are (#232)', async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
     const carol = await createTestPlayer('carol');
@@ -173,18 +171,18 @@ describe('POST /api/auth/delete-user: deleted', () => {
     const byId = new Map(savedGames().map(({ game }) => [game.id, game]));
     expect(byId.has(againstBot.id)).toBe(false);
     expect(byId.get(asWhite.id)).toMatchObject({
-      whiteName: 'Deleted player',
+      whiteName: 'alice',
       blackName: 'bob',
       visibility: 'public',
     });
-    expect(byId.get(asBlack.id)).toMatchObject({ whiteName: 'carol', blackName: 'Deleted player' });
+    expect(byId.get(asBlack.id)).toMatchObject({ whiteName: 'carol', blackName: 'alice' });
     expect(byId.get(notHers.id)).toMatchObject({ whiteName: 'bob', blackName: 'carol' });
   });
 
-  it('waits for a save still running, so a game that has just ended is renamed too', async () => {
+  it('a finished game still being saved → 409 GAME_IN_PROGRESS (finished); once saved it deletes (#232)', async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
-    // Saves wait for the gate: the game is out of memory, its row not written yet.
+    // Saves wait for the gate: the game is finished, still in memory, its row not written yet.
     let openGate: () => void = () => {};
     const gate = new Promise<void>((resolve) => (openGate = resolve));
     setGamesRepository({
@@ -198,13 +196,20 @@ describe('POST /api/auth/delete-user: deleted', () => {
     gameManager.joinAsPlayer(game.gameId, bob);
     gameManager.resign(game.gameId, bob.playerId);
 
-    const deleting = deleteAccount(alice).then((res) => res);
-    setTimeout(openGate, 50);
-    const res = await deleting;
+    const refused = await deleteAccount(alice);
 
-    expect(res.status).toBe(200);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      code: 'GAME_IN_PROGRESS',
+      details: { gameId: game.gameId, status: 'finished' },
+    });
+    expect(accountExists(alice)).toBe(true);
+
+    openGate();
+    await waitForGameSaves();
+    await deleteAccount(alice).expect(200);
     expect(savedGames().find((s) => s.game.id === game.gameId)?.game).toMatchObject({
-      whiteName: 'Deleted player',
+      whiteName: 'alice',
       blackName: 'bob',
     });
   });
@@ -237,7 +242,7 @@ describe('POST /api/auth/delete-user: deleted', () => {
   });
 });
 
-describe('POST /api/auth/delete-user: when a step fails (PR #214 review)', () => {
+describe('POST /api/auth/delete-user: when a step fails (PR #214 review, #232)', () => {
   /** Alice's saved games: one against Bob (she is white), one against the computer. */
   async function saveAlicesGames(alice: TestPlayer, bob: TestPlayer) {
     const me = { id: alice.playerId, name: 'alice' };
@@ -248,7 +253,7 @@ describe('POST /api/auth/delete-user: when a step fails (PR #214 review)', () =>
     return { againstBob, againstBot };
   }
 
-  it("better-auth's user delete fails after beforeDelete: nothing has changed; a retry deletes", async () => {
+  it("better-auth's user delete fails after beforeDelete: the account stays without its computer games; a retry deletes", async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
     const { againstBob, againstBot } = await saveAlicesGames(alice, bob);
@@ -262,30 +267,29 @@ describe('POST /api/auth/delete-user: when a step fails (PR #214 review)', () =>
     const failed = await deleteAccount(alice);
 
     expect(failed.status).toBe(500);
-    // The account, its session and its saved games: as they were.
+    // The account and its session stay; its computer game is gone already (beforeDelete, #232).
     expect(accountExists(alice)).toBe(true);
     expect(storedSessions().some((s) => s.id === alice.sessionId)).toBe(true);
     expect(ended).toEqual([]);
     await request(app).get('/me').set('Cookie', alice.cookie).expect(200);
     const byId = new Map(savedGames().map(({ game }) => [game.id, game]));
-    expect(byId.has(againstBot.id)).toBe(true);
+    expect(byId.has(againstBot.id)).toBe(false);
     expect(byId.get(againstBob.id)).toMatchObject({ whiteName: 'alice', blackName: 'bob' });
 
-    // The next attempt goes through, with the games noted again.
+    // The next attempt goes through.
     await deleteAccount(alice).expect(200);
     stop();
     expect(accountExists(alice)).toBe(false);
     expect(ended.map((session) => session.reason)).toEqual(['account_deleted']);
-    expect(savedGames().some(({ game }) => game.id === againstBot.id)).toBe(false);
     expect(savedGames().find(({ game }) => game.id === againstBob.id)?.game.whiteName).toBe(
-      'Deleted player',
+      'alice',
     );
   });
 
-  it('the games are changed only after the account is gone (beforeDelete only reads them)', async () => {
+  it('the computer games go before the account row; the games against people never change', async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
-    const { againstBob, againstBot } = await saveAlicesGames(alice, bob);
+    const { againstBob } = await saveAlicesGames(alice, bob);
     // What the saved games looked like when better-auth deleted the user.
     let seenAtDelete: string[] = [];
     const { internalAdapter } = await testAuth.$context;
@@ -297,43 +301,30 @@ describe('POST /api/auth/delete-user: when a step fails (PR #214 review)', () =>
 
     await deleteAccount(alice).expect(200);
 
-    expect(seenAtDelete.sort()).toEqual(
-      [`${againstBob.id}:alice`, `${againstBot.id}:alice`].sort(),
-    );
+    expect(seenAtDelete).toEqual([`${againstBob.id}:alice`]);
+    expect(savedGames().map(({ game }) => `${game.id}:${game.whiteName}`)).toEqual([
+      `${againstBob.id}:alice`,
+    ]);
   });
 
-  it('the detach fails after the account is gone: logged with the game ids, still 200', async () => {
+  it('deleting the computer games fails: an error; the account and every game stay', async () => {
     const alice = await createTestPlayer('alice');
     const bob = await createTestPlayer('bob');
     const { againstBob, againstBot } = await saveAlicesGames(alice, bob);
     setGamesRepository({
       ...memoryGamesRepository,
-      detachGames: async () => {
+      deleteBotGamesOf: async () => {
         throw new Error('the database went away');
       },
     });
-    const logged: LogDetails[] = [];
-    setLogListener((entry) => logged.push(entry.details));
 
     const res = await deleteAccount(alice);
 
-    expect(res.status).toBe(200);
-    expect(accountExists(alice)).toBe(false);
-    // Left as they were, to be fixed by hand from the log.
-    expect(savedGames().some(({ game }) => game.id === againstBot.id)).toBe(true);
-    const entry = logged.find(
-      (details) => details.message === 'saved games not detached from a deleted account',
-    );
-    expect(entry).toMatchObject({
-      level: 'error',
-      service: 'account-deletion',
-      data: expect.objectContaining({
-        botGameIds: [againstBot.id],
-        whiteGameIds: [againstBob.id],
-        blackGameIds: [],
-      }),
-    });
-    expect(JSON.stringify(entry)).toContain(alice.playerId);
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(accountExists(alice)).toBe(true);
+    const ids = savedGames().map(({ game }) => game.id);
+    expect(ids).toEqual(expect.arrayContaining([againstBob.id, againstBot.id]));
+    await request(app).get('/me').set('Cookie', alice.cookie).expect(200);
   });
 
   it('a session ended while its user still exists keeps the reason "ended", not account_deleted', async () => {
@@ -443,11 +434,11 @@ describe('POST /api/auth/delete-user: refused (nothing deleted, still signed in)
   it('a connection opened while the deletion runs refuses it too: checked again last (#216)', async () => {
     const carol = await createTestPlayer('carol');
     const repository = getGamesRepository();
-    const findGamesToDetach = repository.findGamesToDetach.bind(repository);
-    // Between the first check and the row's deletion (prepareGamesDetach reads the games).
-    jest.spyOn(repository, 'findGamesToDetach').mockImplementation(async (userId) => {
+    const deleteBotGamesOf = repository.deleteBotGamesOf.bind(repository);
+    // Between the first check and the row's deletion (while the computer games are deleted).
+    jest.spyOn(repository, 'deleteBotGamesOf').mockImplementation(async (userId) => {
       openConnectionOf(carol, 'spectator');
-      return findGamesToDetach(userId);
+      return deleteBotGamesOf(userId);
     });
 
     await expectRefused(carol, 409, { code: 'CONNECTED_TO_GAME' });

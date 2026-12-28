@@ -1,7 +1,7 @@
 /**
  * Saving finished games and reading them back (#120), on a real Postgres (PGlite): an id that is
  * already saved gets a fresh one, unfinished games are not saved, a failed save is only logged,
- * a player's account that no longer exists is saved as "Deleted player" (#17), and promotions come
+ * a player's account that no longer exists is saved without it, its name kept (#17, #232), and promotions come
  * back in the replay.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
@@ -14,10 +14,9 @@ import {
   getPastGame,
   listPastGames,
   saveFinishedGame,
-  waitForGameSaves,
 } from '../../src/services/game-records.service.js';
 import { resolveBotStrength } from '../../src/engine/strength.js';
-import { gameManager } from '../../src/services/game-manager.js';
+import { gameManager, waitForGameSaves } from '../../src/services/game-manager.js';
 import { setLogListener, type LogDetails } from '../../src/lib/logger/index.js';
 import { createAccount, finishedGame, moveRows } from '../support/db-rows.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
@@ -68,8 +67,7 @@ describe('saving finished games', () => {
 
   it('an unfinished game is not saved', async () => {
     const game = gameManager.createGame(alice, 'white');
-    saveFinishedGame(game);
-    await waitForGameSaves();
+    await saveFinishedGame(game);
     expect(await database.query('select id from games')).toEqual([]);
   });
 
@@ -90,7 +88,7 @@ describe('saving finished games', () => {
     expect(logged.map((details) => details.message)).toContain('could not save finished game');
   });
 
-  it('a player\'s account gone (deleted, GitHub issue #17): saved without it, as "Deleted player"', async () => {
+  it("a player's account gone (deleted, GitHub issue #17): saved without it, its name kept (#232)", async () => {
     // An id with no account: what a game created in the 5 minutes after a deletion carries.
     const gone = { playerId: '00000000-0000-0000-0000-000000000000', name: 'ghost' };
     const game = gameManager.createGame(gone, 'white');
@@ -106,7 +104,7 @@ describe('saving finished games', () => {
     ).toEqual([
       {
         white_user_id: null,
-        white_name: 'Deleted player',
+        white_name: 'ghost',
         black_user_id: bob.playerId,
         black_name: 'bob',
       },
