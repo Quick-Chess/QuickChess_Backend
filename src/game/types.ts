@@ -341,6 +341,28 @@ export interface GameSummary {
   createdAt: Date;
 }
 
+/**
+ * One tile of the Spectate list (GitHub issue #243): a live game anyone signed in may watch. No
+ * moves or clocks: opening it (as a spectator) sends the game.
+ */
+export interface SpectateTile {
+  gameId: string;
+  /** 'active': being played; 'waiting': a game by link still waiting for its second player. */
+  status: 'waiting' | 'active';
+  /** null = the seat is empty (waiting), or the computer's seat (see `bot`). */
+  white: PlayerView | null;
+  black: PlayerView | null;
+  /** A game against the computer ("vs computer"); null between two people. */
+  bot: BotView | null;
+  timeControl: TimeControl;
+  /** Moves played so far. */
+  moves: number;
+  /** People watching it now. */
+  spectators: number;
+  createdAt: Date;
+  startedAt: Date | null;
+}
+
 /** The game's result from one player's side. 'aborted': a bot game with no result (#61). */
 export type Outcome = 'win' | 'loss' | 'draw' | 'aborted';
 

@@ -23,6 +23,17 @@ export const createGameSchema = z
   .default({ color: 'random', visibility: 'private' });
 
 /**
+ * GET /games/spectate?waiting= (GitHub issue #243): `waiting=false` leaves out the games still
+ * waiting for their second player (the list's "Hide waiting games"). Default: included.
+ */
+export const spectateListSchema = z.object({
+  waiting: z
+    .enum(['true', 'false'], { error: 'Must be "true" or "false"' })
+    .default('true')
+    .transform((value) => value === 'true'),
+});
+
+/**
  * GET /me/past-games?result=&opponent=&page= — all optional: all results, every opponent
  * (people and the computer, #62), page 1.
  * The page is capped so a typo can't ask the database to skip millions of rows.
