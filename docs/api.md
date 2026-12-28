@@ -25,6 +25,7 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `GET /public-games/:id`                              | a user              | `200` a public game's replay, or any game you played (`youPlayed`) ([below](#public-replays-and-player-profiles)); `404` |
 | `GET /players/:username`                             | a user              | `200 { username, joinedAt, stats: { human, bot } }`; `404 PLAYER_NOT_FOUND`                                              |
 | `GET /players/:username/public-games?cursor=&limit=` | a user              | `200 { games, nextCursor }`, newest first; `404 PLAYER_NOT_FOUND`                                                        |
+| `GET /games/spectate?waiting=`                       | a user              | `200 { games }`: live games you may watch ([below](#the-spectate-list)); `400`, `429`                                    |
 | `GET /games/:id`                                     | a user              | `200` by role ([below](#public-and-private-games)); `403`, `404`                                                         |
 | `DELETE /games/:id`                                  | the game's creator  | `204` — cancel before anyone joined                                                                                      |
 
@@ -212,8 +213,8 @@ signed-in user once). `GET /games/:id`, always with a session:
 | anyone                               | none (or finished)          | `404 GAME_NOT_FOUND`                                                                                                                                                                           |
 
 Admins get no special access. A visitor who chose to watch connects to the game WebSocket as a
-spectator ([websocket.md](websocket.md#spectators)); they may still take the empty seat (the
-WebSocket message `join`, #222) and then play on that same connection. Joining is only over the
+spectator ([websocket.md](websocket.md#spectators)); a spectator can't take the empty seat
+(#243: watching is its own path). Joining is only over the
 WebSocket: there is no `POST /games/:id/join` ([websocket.md](websocket.md#joining-and-watching)). Analysis stays the players'
 own (`/me/past-games`); watching gives no engine help.
 
@@ -293,6 +294,43 @@ own (`/me/past-games`); watching gives no engine help.
 - **A waiting game is removed** when its creator has had no connection to it for 1 minute (tab
   closed, page left; counted from creation until their page connects). Its link then gives
   `404 GAME_NOT_FOUND`. A cleanup every 4 hours also removes any game still waiting after 4 hours.
+
+## The Spectate list
+
+GitHub issue #243. `GET /games/spectate` (signed in): the live games anyone may watch, for the
+lobby's Spectate list. Asked every 10 s while the list is open: 30 a minute per player, then
+`429 RATE_LIMITED`.
+
+- **Listed:** public games (Spectators On) being played, against a person or the computer, most
+  watched first, then the most recently started; then public games by link waiting for their
+  second player, newest first. At most 100 (waiting games are dropped first).
+- **`?waiting=false`** leaves the waiting ones out (the list's "Hide waiting games", on by default
+  in the app). `true` or nothing: included. Anything else: `400 VALIDATION_ERROR`.
+- **Never listed:** private games, Play searches (#242), finished games still being saved, your
+  own game.
+- **A tile** (no moves or clocks; open the game to watch it, as a spectator):
+  ```json
+  {
+    "games": [
+      {
+        "gameId": "k7Fq2xPa",
+        "status": "active",
+        "white": { "name": "alice" },
+        "black": null,
+        "bot": { "color": "black", "name": "Pip", "level": 1, "elo": null, "characterId": "pip" },
+        "timeControl": { "initialMs": 600000, "incrementMs": 0 },
+        "moves": 12,
+        "spectators": 3,
+        "createdAt": "2026-12-28T10:00:00.000Z",
+        "startedAt": "2026-12-28T10:00:00.000Z"
+      }
+    ]
+  }
+  ```
+  `white` / `black`: a name, or `null` for an empty seat (`status: "waiting"`) or the computer's
+  seat (`bot`, "vs computer").
+- A game may end between the list and the click: opening it then answers as for any finished
+  game (`404`, its replay in public games).
 
 ## Public replays and player profiles
 

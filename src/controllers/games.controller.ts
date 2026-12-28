@@ -12,7 +12,11 @@ import {
   getGameViewForSpectator,
   getGamePreview,
 } from '../services/game-manager.js';
-import { createGameSchema, gameIdSchema } from '../validators/games.validators.js';
+import {
+  createGameSchema,
+  gameIdSchema,
+  spectateListSchema,
+} from '../validators/games.validators.js';
 
 /**
  * POST /games { color?, visibility? } (logged in) → 201 { ...game, role: 'player', yourColor }.
@@ -36,6 +40,16 @@ export const playHandler: RequestHandler = (_req, res) => {
   const player = getPlayer(res);
   const game = gameManager.play(player);
   res.status(201).json(getGameViewForPlayer(game, player.playerId));
+};
+
+/**
+ * GET /games/spectate?waiting= (signed in, GitHub issue #243) → 200 { games: SpectateTile[] }: the
+ * live games you may watch, most watched first, then (unless `waiting=false`) games waiting for
+ * their second player, newest first; at most 100.
+ */
+export const spectateListHandler: RequestHandler = (req, res) => {
+  const { waiting } = spectateListSchema.parse(req.query);
+  res.json({ games: gameManager.listSpectatable(getPlayer(res).playerId, { waiting }) });
 };
 
 /**

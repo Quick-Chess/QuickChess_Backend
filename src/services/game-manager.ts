@@ -50,6 +50,7 @@ import {
   type AbortCause,
   type GameView,
   type GameVisibility,
+  type SpectateTile,
   type MoveRequest,
   type Player,
   type PlayerView,
@@ -88,6 +89,25 @@ export type ColorChoice = Color | 'random';
  * Safety net: a game still waiting this long after creation is removed by the cleanup, even if
  * its creator is still there. Normally the creator-away rule removes abandoned games long before.
  */
+/** The Spectate list's length, at most (#243). */
+export const SPECTATE_LIST_LIMIT = 100;
+
+/** A game as a Spectate list tile (#243): who plays, how far it is, how many watch. */
+function buildSpectateTile(game: Game): SpectateTile {
+  return {
+    gameId: game.gameId,
+    status: game.status === 'waiting' ? 'waiting' : 'active',
+    white: game.white && game.bot?.color !== 'white' ? buildPlayerView(game.white) : null,
+    black: game.black && game.bot?.color !== 'black' ? buildPlayerView(game.black) : null,
+    bot: buildBotView(game.bot),
+    timeControl: game.timeControl,
+    moves: game.moves.length,
+    spectators: game.spectators.size,
+    createdAt: game.createdAt,
+    startedAt: game.startedAt,
+  };
+}
+
 export const WAITING_GAME_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 /** At most one takeback per game in this long (bot games, #94). */
@@ -852,6 +872,40 @@ export class GameManager {
    */
   removeSpectator(gameId: string, playerId: string): boolean {
     return this.findGame(gameId)?.spectators.delete(playerId) ?? false;
+  }
+
+  /**
+   * The Spectate list (GitHub issue #243): live games this user may watch, at most
+   * SPECTATE_LIST_LIMIT. Public (Spectators On) only; never a Play search (it is its player's
+   * until matched, #242), a finished game still being saved, or the user's own game.
+   *   being played   most watched first, then the most recently started
+   *   waiting        (`waiting`: true) games by link waiting for their second player, newest first
+   * Played games come first, so the limit drops waiting ones before them.
+   */
+  listSpectatable(playerId: string, { waiting }: { waiting: boolean }): SpectateTile[] {
+    const now = Date.now();
+    const played: Game[] = [];
+    const open: Game[] = [];
+    for (const game of [...this.games.values()]) {
+      if (game.visibility !== 'public' || getColorOf(game, playerId)) continue;
+      if (game.status === 'active') {
+        if (this.endGameIfTimeIsUp(game, now)) {
+          emitGameUpdated(game);
+          continue;
+        }
+        played.push(game);
+      } else if (game.status === 'waiting' && waiting && game.searchDeadline === null) {
+        if (this.removeIfCreatorAway(game, now)) continue;
+        open.push(game);
+      }
+    }
+    played.sort(
+      (a, b) =>
+        b.spectators.size - a.spectators.size ||
+        (b.startedAt?.getTime() ?? 0) - (a.startedAt?.getTime() ?? 0),
+    );
+    open.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    return [...played, ...open].slice(0, SPECTATE_LIST_LIMIT).map(buildSpectateTile);
   }
 
   /** People watching live games now, each counted once per game (admin's live numbers). */

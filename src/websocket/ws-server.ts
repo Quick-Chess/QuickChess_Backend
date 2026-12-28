@@ -612,14 +612,23 @@ export function attachWebSocketServer(
   // ── Answers to an offer: join or watch (GitHub issue #222) ──────────────────
 
   /**
-   * 'join': take the empty seat (gameManager.joinAsPlayer), from a visitor offered it or a
-   * spectator of the waiting public game. On success the game starts, and the update makes this
+   * 'join': take the empty seat (gameManager.joinAsPlayer), from a visitor offered it. A spectator
+   * (of a waiting public game) can't: 'error' NOT_A_PLAYER, they keep watching (#243). On success the game starts, and the update makes this
    * connection a player's (promoteSeated). Someone faster → 'error' GAME_FULL; a visitor is then
    * offered to watch (public) or closed (private), a spectator keeps watching. A game of their
    * own meanwhile (another tab) → closed with PLAYING_ANOTHER_GAME.
    */
   function joinSeat(connection: Connection, player: Player): void {
     if (connection.role === 'player') return; // already in it: nothing to do
+    if (connection.role === 'spectator') {
+      // Watching is its own path (#243, the Spectate list): a spectator never takes the seat.
+      send(connection, {
+        type: 'error',
+        code: 'NOT_A_PLAYER',
+        message: 'You are watching this game: spectators can’t take the seat',
+      });
+      return;
+    }
     if (connection.role === 'visitor' && connection.offer !== 'join') {
       // The seat went while this was on its way ('seat_taken' or the close was already sent).
       send(connection, { type: 'error', code: 'GAME_FULL', message: SEAT_TAKEN_MESSAGE });

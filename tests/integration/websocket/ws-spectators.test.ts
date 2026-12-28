@@ -1,8 +1,8 @@
 /**
  * Spectators (GitHub issue #201): anyone signed in may watch a **public** game live over the same
  * WebSocket as its players, with role 'spectator'. A private game closes them with 4403. One
- * connection per user per game (#220): opening it again takes over, and a spectator who takes the
- * empty seat plays on that connection.
+ * connection per user per game (#220): opening it again takes over. A spectator never takes the
+ * empty seat (#243: watching is its own path).
  *
  * MAX_SPECTATORS_PER_GAME is 3 in the tests (tests/setup-env.ts).
  */
@@ -361,8 +361,8 @@ describe('the limit (MAX_SPECTATORS_PER_GAME, 3 in tests)', () => {
   });
 });
 
-describe('watching a waiting public game, then taking the seat (one connection)', () => {
-  it('the same connection becomes a player: no close, its colour, and its moves are accepted', async () => {
+describe('watching a waiting public game (#243: spectators never take the seat)', () => {
+  it('a spectator who sends join gets NOT_A_PLAYER and keeps watching; the seat stays empty', async () => {
     const alice = await createTestPlayer();
     const gameId = await createGame(alice, { color: 'black', visibility: 'public' });
     const creator = await connect(gameId, alice);
@@ -373,48 +373,33 @@ describe('watching a waiting public game, then taking the seat (one connection)'
       role: 'spectator',
       game: { status: 'waiting' },
     });
-    await creator.waitFor(isCount(1));
 
-    client.send({ type: 'join' }); // on the same connection (#222)
+    client.send({ type: 'join' });
 
-    const asPlayer = await client.waitFor(
-      (m) => m.type === 'game_state' && m.role === 'player' && m.yourColor === 'white',
-    );
-    expect(asPlayer.game).toMatchObject({ status: 'active', spectators: 0 });
-    expect(await client.waitFor((m) => m.type === 'opponent_presence')).toEqual({
-      type: 'opponent_presence',
-      connected: true,
+    expect(await client.waitFor((m) => m.type === 'error')).toMatchObject({
+      code: 'NOT_A_PLAYER',
+      message: 'You are watching this game: spectators can’t take the seat',
     });
-    expect(
-      await creator.waitFor((m) => m.type === 'opponent_presence' && m.connected === true),
-    ).toEqual({ type: 'opponent_presence', connected: true });
-    await creator.waitFor(isCount(0));
     expect(client.isClosed()).toBe(false);
-
-    // Carol is White now, on the same connection: her move is played.
-    client.send({ type: 'move', from: 'e2', to: 'e4' });
-    const moved = await creator.waitFor(stateWith((game) => game.moves.length === 1));
-    expect((moved.game as GameView).moves[0]!.san).toBe('e4');
-    // Nobody is counted as away: Carol is present as White.
-    expect(moved.game).toMatchObject({ disconnectMsLeft: { white: null, black: null } });
+    expect(gameManager.findGame(gameId)).toMatchObject({ status: 'waiting', white: null });
   });
 
-  it('another spectator who comes second to the seat keeps watching (error GAME_FULL)', async () => {
+  it('someone else joins by the link: the game starts and the spectator watches it', async () => {
     const alice = await createTestPlayer();
-    const gameId = await createGame(alice, { visibility: 'public' });
-    const [carol, dave] = [await createTestPlayer(), await createTestPlayer()];
-    const carolClient = await watch(gameId, carol);
-    const daveClient = await watch(gameId, dave);
+    const gameId = await createGame(alice, { color: 'black', visibility: 'public' });
+    const creator = await connect(gameId, alice);
+    await creator.waitFor(isState);
+    const spectator = await watch(gameId);
+    const bob = await createTestPlayer();
 
-    carolClient.send({ type: 'join' });
-    daveClient.send({ type: 'join' });
+    const joiner = await connect(gameId, bob);
+    await joiner.waitFor(isOffer);
+    joiner.send({ type: 'join' });
 
-    expect(await daveClient.waitFor((m) => m.type === 'error')).toMatchObject({
-      code: 'GAME_FULL',
-    });
-    const state = await daveClient.waitFor(stateWith((game) => game.status === 'active'));
-    expect(state).toMatchObject({ role: 'spectator', yourColor: null });
-    expect(daveClient.isClosed()).toBe(false);
+    const started = await spectator.waitFor(stateWith((game) => game.status === 'active'));
+    expect(started).toMatchObject({ role: 'spectator', yourColor: null });
+    joiner.send({ type: 'move', from: 'e2', to: 'e4' });
+    await spectator.waitFor(stateWith((game) => game.moves.length === 1));
   });
 
   it('the creator cancels the waiting game → spectators are closed with 4000', async () => {
@@ -527,19 +512,6 @@ describe('one game per player (#175): no watching while you have a game', () => 
     );
 
     expect((await watching.closed).code).toBe(CLOSE_CODES.PLAYING_ANOTHER_GAME);
-  });
-
-  it('a spectator who takes the empty seat of the game they watch keeps that connection', async () => {
-    const alice = await createTestPlayer();
-    const gameId = await createGame(alice, { visibility: 'public' });
-    const carol = await createTestPlayer();
-    const watching = await watch(gameId, carol);
-
-    watching.send({ type: 'join' });
-
-    const state = await watching.waitFor(stateWith((game) => game.status === 'active'));
-    expect(state).toMatchObject({ role: 'player' });
-    expect(watching.isClosed()).toBe(false);
   });
 
   it('someone whose game is over may watch again', async () => {

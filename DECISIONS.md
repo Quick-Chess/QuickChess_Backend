@@ -3354,3 +3354,33 @@ leaving, hidden search, a bot game or a search blocks the rest, the live numbers
 429, the matched state on the searcher's page, `4001`, removal on close, a second tab takes over and the search goes on, a reload ends it, `4404` / `404` to others,
 watching once matched). Fault-checked: switching off the leave rule, the hiding, the expiry reason or
 the search timer each fails a test.
+
+## Step 116 — The Spectate list; spectators never take the seat (GitHub issue #243)
+
+**Why:** the lobby redesign (decided with the maintainer, 28 Dec 2026): a **Spectate** button that
+lists every live game that can be watched, and watching as its own path.
+
+**Decided:**
+
+- `GET /games/spectate?waiting=`: public games being played (people and the computer), most watched
+  first, then the most recently started; then public games by link waiting for their second
+  player, newest first; at most 100, waiting ones dropped first. `waiting=false` hides the waiting
+  ones (the app's switch, on by default).
+- Never listed: private games, Play searches (their player's until matched, #242), finished games
+  being saved, the viewer's own game. Deadlines are checked on the way (a game whose clock ran out
+  ends; a waiting game whose creator is away is removed).
+- Tiles carry names, the bot, the time control, the move count and the watcher count; no moves or
+  clocks, no ids of accounts.
+- **A spectator never takes the seat:** `join` from a spectator → `error NOT_A_PLAYER`, they keep
+  watching. Before, a spectator of a waiting public game could take the seat on the same
+  connection (#222); the frontend's Join as player button on the spectator view goes away
+  (Quick-Chess/QuickChess_Frontend#203). An installed Android app showing it gets the error.
+- 30 list requests a minute per player (the app refreshes every 10 s).
+
+**Tests:** `tests/unit/services/spectate-list.test.ts` (contents, bot tiles, waiting tiles, the
+switch, never-listed cases, deadlines, order, the 100 limit),
+`tests/integration/http/spectate-list.test.ts` (401, the shape with no ids, the switch, empty, 400,
+the route before `/:id`, 429), `ws-spectators.test.ts` (a spectator's `join` → `NOT_A_PLAYER`, the
+seat stays empty; someone joining by link starts the game for the spectator). Fault-checked: listing
+private games, your own, searches, ignoring the switch, the order, or letting a spectator join each
+fails a test.

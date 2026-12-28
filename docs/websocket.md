@@ -283,7 +283,7 @@ players is a **visitor** and gets an offer, then answers it.
 | The game                                | The offer                                         | The answer                                                                                                                                |
 | --------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | waiting, private                        | `{ "type": "seat_available", "canWatch": false }` | `{ "type": "join" }`: the seat; the game starts and everyone gets its `game_state` (this connection with `role: "player"` and its colour) |
-| waiting, public                         | `{ "type": "seat_available", "canWatch": true }`  | `join`, or `{ "type": "watch" }`: a spectator ([below](#spectators))                                                                      |
+| waiting, public                         | `{ "type": "seat_available", "canWatch": true }`  | `join`, or `{ "type": "watch" }`: a spectator ([below](#spectators)), who can't take the seat later (#243)                                |
 | being played (or just finished), public | `{ "type": "seat_taken" }`                        | `watch`                                                                                                                                   |
 | being played, private                   | none: closed with `4403`                          |                                                                                                                                           |
 
@@ -311,11 +311,11 @@ is one connection per user per game, with one role.
   that asked.
 - **What a spectator can't do:** any action (`move`, `resign`, draw offers, `takeback`,
   `request_hint`) answers `error` `NOT_A_PLAYER`; the connection stays open.
-- **Taking the seat:** while a public game waits, a spectator may take the empty seat by sending
-  `{ "type": "join" }` (#222). Their open connection becomes a player's at once, with no
-  reconnect: `opponent_presence` comes first, then a `game_state` with `role: "player"` and their
-  colour, and their actions are accepted. Two at once: one plays, the other gets `error`
-  `GAME_FULL` and keeps watching.
+- **No taking the seat** (#243): watching is its own path (the Spectate list, `GET /games/spectate`).
+  A spectator of a waiting public game who sends `{ "type": "join" }` gets `error` `NOT_A_PLAYER`
+  ("spectators can’t take the seat") and keeps watching; the seat is for someone who opens the
+  link to play. When they join, the spectator watches the game start. (Before #243 a spectator
+  could take the seat on the same connection.)
 - **The count:** `game.spectators` in every state, and `{ type: "spectators", count }` to
   everyone in the game each time it changes (#220: no pacing; at most MAX_SPECTATORS_PER_GAME
   arrivals). Players see the number, never who. The server keeps who on the game itself
