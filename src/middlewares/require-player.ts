@@ -12,6 +12,11 @@
  *   a valid session   → go on (most requests: no database read, the 5-minute cookie cache)
  *   none, or ended    → 401 MISSING_TOKEN: sign in again
  *   ended by a sign-in on another device → 401 SIGNED_IN_ELSEWHERE (one device per account)
+ *
+ * requireCurrentPlayer is the same, but reads the session from the database, never from the
+ * 5-minute cookie cache (players.service.ts `uncached`). Starting a game uses it (GitHub issue
+ * #215): a copied cookie of a deleted account (or of a session that has ended) can't put a game
+ * in memory for that account. Starting a game is rare, so the extra read costs little.
  */
 import type { RequestHandler, Response } from 'express';
 import type { Player } from '../game/types.js';
@@ -23,26 +28,35 @@ import {
   readPlayerSession,
   whyNotSignedIn,
   type PublicUser,
+  type ReadSessionOptions,
 } from '../services/players.service.js';
 import { recordPlayerSeen } from '../services/insights/live-metrics.js';
 
-export const requirePlayer: RequestHandler = async (req, res, next) => {
-  const session = await readPlayerSession(req.headers);
-  if (!session) {
-    const why = whyNotSignedIn(req.headers);
-    throw new UnauthorizedError(why.message, { code: why.code });
-  }
+function requirePlayerWith(options: ReadSessionOptions): RequestHandler {
+  return async (req, res, next) => {
+    const session = await readPlayerSession(req.headers, options);
+    if (!session) {
+      const why = whyNotSignedIn(req.headers);
+      throw new UnauthorizedError(why.message, { code: why.code });
+    }
 
-  // A renewed session comes with a new cookie: the browser keeps it, also on a 4xx answer.
-  if (session.setCookies.length > 0) res.append('Set-Cookie', session.setCookies);
+    // A renewed session comes with a new cookie: the browser keeps it, also on a 4xx answer.
+    if (session.setCookies.length > 0) res.append('Set-Cookie', session.setCookies);
 
-  const { player } = session;
-  res.locals.player = player;
-  res.locals.sessionUser = session.user;
-  setRequestPlayer(getPlayerLogFields(player)); // the logs of this request now say who it was
-  recordPlayerSeen(player.playerId, readClientKind(req.headers)); // "online now" (#106)
-  next();
-};
+    const { player } = session;
+    res.locals.player = player;
+    res.locals.sessionUser = session.user;
+    setRequestPlayer(getPlayerLogFields(player)); // the logs of this request now say who it was
+    recordPlayerSeen(player.playerId, readClientKind(req.headers)); // "online now" (#106)
+    next();
+  };
+}
+
+/** A signed-in player; the session may come from the 5-minute cookie cache. */
+export const requirePlayer: RequestHandler = requirePlayerWith({});
+
+/** A signed-in player whose session is in the database now (#215): for starting a game. */
+export const requireCurrentPlayer: RequestHandler = requirePlayerWith({ uncached: true });
 
 /** The player making this request. Only works on routes protected by requirePlayer. */
 export function getPlayer(res: Response): Player {

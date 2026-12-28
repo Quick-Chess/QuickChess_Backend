@@ -449,6 +449,42 @@ describe('POST /api/auth/delete-user: refused (nothing deleted, still signed in)
   });
 });
 
+describe('a copied cookie after the deletion (#215: the 5-minute cookie cache)', () => {
+  /** The session cookie plus the cache cookie (qc.session_data) a request hands back. */
+  async function cookieWithCache(player: TestPlayer): Promise<string> {
+    const res = await request(app).get('/me').set('Cookie', player.cookie).expect(200);
+    const cache = setCookies(res).find((c) => c.startsWith('qc.session_data='));
+    expect(cache).toBeDefined();
+    return `${player.cookie}; ${cache!.split(';')[0]}`;
+  }
+
+  it("can't start a game: POST /games and POST /games/bot → 401 MISSING_TOKEN, nothing in memory", async () => {
+    const alice = await createTestPlayer('alice');
+    const copied = await cookieWithCache(alice);
+    await deleteAccount(alice).expect(200);
+
+    // The cache still answers other requests for up to 5 minutes: that is the gap starting a game
+    // closes by reading the database.
+    await request(app).get('/me').set('Cookie', copied).expect(200);
+
+    const created = await request(app).post('/games').set('Cookie', copied).send({});
+    expect(created.status).toBe(401);
+    expect(created.body.error.code).toBe('MISSING_TOKEN');
+    const bot = await request(app).post('/games/bot').set('Cookie', copied).send({ level: 1 });
+    expect(bot.status).toBe(401);
+    expect(bot.body.error.code).toBe('MISSING_TOKEN');
+    expect(gameManager.findGameInMemoryOf(alice.playerId)).toBeUndefined();
+  });
+
+  it('a live account with the cache cookie still starts a game', async () => {
+    const bob = await createTestPlayer('bob');
+    const copied = await cookieWithCache(bob);
+    const res = await request(app).post('/games').set('Cookie', copied).send({});
+    expect(res.status).toBe(201);
+    expect(gameManager.findGameInMemoryOf(bob.playerId)).toBeDefined();
+  });
+});
+
 describe('/api/auth/delete-user/callback (deletion confirmed by email)', () => {
   it('is switched off: even a valid deletion token deletes nothing (no email is sent)', async () => {
     const alice = await createTestPlayer('alice');

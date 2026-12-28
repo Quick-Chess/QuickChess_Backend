@@ -5,16 +5,22 @@ import {
   createGameHandler,
   getLiveGameHandler,
 } from '../controllers/games.controller.js';
-import { requirePlayer } from '../middlewares/require-player.js';
+import { requireCurrentPlayer, requirePlayer } from '../middlewares/require-player.js';
 
 /**
  * Live games, by their id. Your own lists (current games, past games, stats) are under /me.
  * Every route needs a signed-in player (GitHub issue #188): the guard is on the router, so a route
  * added here later is never public by mistake.
+ *
+ * Starting a game (every POST) reads the session from the database, not the 5-minute cookie
+ * cache (requireCurrentPlayer, #215): a deleted account's copied cookie gets 401 MISSING_TOKEN.
+ * Taking a seat is a WebSocket message, and the socket reads the database already.
  */
 export const gamesRouter: Router = Router();
 
-gamesRouter.use(requirePlayer);
+gamesRouter.use((req, res, next) =>
+  (req.method === 'POST' ? requireCurrentPlayer : requirePlayer)(req, res, next),
+);
 
 gamesRouter.post('/', createGameHandler); // create a game, get its shareable id
 // a game against the computer (#62), active at once. No limit on how many are started (#195):

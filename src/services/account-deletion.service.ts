@@ -22,9 +22,9 @@
  *
  * Deletion never ends a game and never closes a connection: it needs WebSocket clearance (#216).
  * A player with a game in memory (a finished one still being saved too), or anyone with a game
- * page open, is refused, so nothing in memory belongs to them. A game created in the 5 minutes after the deletion (the session cookie cache, auth.ts
- * SESSION) can't be played (the WebSocket reads the database) and is saved without the account
- * (game-records.service.ts, insertFinishedGameSafely).
+ * page open, is refused, so nothing in memory belongs to them. After the deletion, a copied
+ * cookie can't start a game either: starting one reads the session from the database, not the
+ * 5-minute cookie cache (requireCurrentPlayer, #215), and the WebSocket reads it too.
  */
 import { ADMIN_ROLE } from '../auth/auth.js';
 import type { GameStatus } from '../game/types.js';
