@@ -3495,3 +3495,28 @@ old check, the 300-ply test fails.
   - the report.
 
 **Checked by hand:** short local fastchess matches with the real Stockfish 19: level 4 against the 1350 anchor, and level 1 against level 2.
+
+## Step 123 — k6 load tests (GitHub issue #257, part of #256)
+
+**Context:** nobody knows how many players one server holds or what breaks first; the caps are
+guesses. The only load script (`scripts/load/bot-load.ts`, #63) broke when taking a seat moved
+to the WebSocket (#222).
+
+**Decision:**
+
+- **k6**, scripts in TypeScript under `load-tests/` (k6 runs them as they are). Seven
+  scenarios (A–G: human games, bot games, spectators, matchmaking, sign-in burst, reconnect
+  storm, soak) and five profiles (smoke, load, stress, spike, soak) from one setting.
+- **Real moves:** random legal moves from chess.js, imported by k6 from `node_modules`, instead
+  of pre-made move lists: bot games need the position anyway.
+- **Accounts:** two per virtual user (`loadtest-001` …), one shared password from the
+  environment, created by the maintainer with `scripts/load/create-accounts.ts`. Each VU signs
+  in its accounts once (a sign-in ends the other sessions) and clears a game they left behind.
+- **Safety:** thresholds stop the run when they fail (`abortOnFail`), private games except
+  scenario C, a manual-only workflow with one run at a time, and the maintainer's OK before every
+  run. A cap reached counts as `refused`, not a failure.
+- **Tests:** only the pure parts (`load-tests/lib/`) are type-checked and unit-tested; the k6
+  files use k6's modules, which have no types in this project (no new dependency). Each scenario
+  passed a smoke run against a local server.
+- `scripts/load/bot-load.ts` removed; [bot-capacity.md](docs/bot-capacity.md) now uses
+  scenarios A and G.
