@@ -34,8 +34,8 @@ export default tseslint.config(
     rules: { 'no-console': 'off' },
   },
   {
-    // The load test (#63) prints its report for a person, not log lines.
-    files: ['scripts/load/**/*.ts'],
+    // The load-test scripts (#257) print their progress and report for a person, not log lines.
+    files: ['scripts/load/**/*.ts', 'load-tests/**/*.ts'],
     rules: { 'no-console': 'off' },
   },
 

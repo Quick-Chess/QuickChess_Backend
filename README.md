@@ -330,6 +330,7 @@ A request flows **route → controller → service → repository**. See [docs/a
 | [docs/architecture.md](docs/architecture.md)                 | Folder map, database, adding an endpoint                                               |
 | [docs/production-checklist.md](docs/production-checklist.md) | What a production server needs                                                         |
 | [docs/bot-capacity.md](docs/bot-capacity.md)                 | Bot games' capacity on this server: the load test and its results                      |
+| [docs/performance.md](docs/performance.md)                   | Load testing with k6: the scenarios, how to run them, and the results                  |
 | [docs/test-database.md](docs/test-database.md)               | The shared test database: rules, safety, nightly cleanup, migrations                   |
 | [DECISIONS.md](DECISIONS.md)                                 | Why things are built the way they are                                                  |
 | [CONTRIBUTING.md](CONTRIBUTING.md)                           | How to contribute: issues, branches, pull requests, checks                             |

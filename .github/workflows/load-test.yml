@@ -1,0 +1,167 @@
+# Load test (GitHub issue #257): runs one k6 scenario (load-tests/scenarios/) against a server.
+# Run by hand only (Actions → Load test → Run workflow), and only with the maintainer's OK: it
+# plays real games on the target with the load-test accounts, and a stress run is meant to find
+# where the server breaks. See docs/performance.md.
+#
+# Settings:
+#   secret   LOADTEST_PASSWORD  the load-test accounts' password (never printed)
+#   variable LOADTEST_BASE_URL  the API, where GET /health answers (used when base_url is empty)
+#   variable LOADTEST_ORIGIN    an origin in the server's CORS_ORIGINS (used when origin is empty)
+#   variable LOADTEST_COUNT     how many accounts exist (loadtest-001 …)
+#
+# The report is in the run's summary; the artifact also has dashboard.html, the k6 web dashboard
+# (graphs over the run, #260).
+#
+# Download, refused unless its SHA-256 matches: the pinned k6 release.
+
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: 'Scenario (docs/performance.md)'
+        type: choice
+        required: true
+        default: human-games
+        options:
+          - human-games
+          - bot-games
+          - spectators
+          - matchmaking
+          - sign-in-burst
+          - reconnect-storm
+          - soak
+      profile:
+        description: 'Profile: smoke (1 user), load, stress, spike or soak'
+        type: choice
+        required: true
+        default: smoke
+        options:
+          - smoke
+          - load
+          - stress
+          - spike
+          - soak
+      target:
+        description: 'TARGET: users (sign-in burst: per second) of load, spike and soak; empty = the scenario default'
+        required: false
+        default: ''
+      max:
+        description: 'MAX: the most users of a stress run; empty = 4 × target'
+        required: false
+        default: ''
+      settings:
+        description: 'More settings, space-separated NAME=value (e.g. "STEP=5 HOLD_MINUTES=10 LEVELS=1,8")'
+        required: false
+        default: ''
+      base_url:
+        description: 'The API to test; empty = the LOADTEST_BASE_URL variable'
+        required: false
+        default: ''
+      origin:
+        description: 'Origin header; empty = the LOADTEST_ORIGIN variable'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# One load test at a time: two would share the accounts (a sign-in ends the account's other
+# sessions) and each other's load.
+concurrency:
+  group: load-test
+  cancel-in-progress: false
+
+env:
+  K6_VERSION: v2.4.0
+  K6_SHA256: 5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87
+
+jobs:
+  run:
+    name: k6 ${{ inputs.scenario }} (${{ inputs.profile }})
+    runs-on: ubuntu-latest
+    # A soak is 90 minutes by default, plus ramps and grace.
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      # chess.js, which the scenarios import from node_modules.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the pinned k6
+        run: |
+          set -euo pipefail
+          archive="k6-${K6_VERSION}-linux-amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/grafana/k6/releases/download/${K6_VERSION}/${archive}"
+          echo "${K6_SHA256}  $RUNNER_TEMP/$archive" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/k6-${K6_VERSION}-linux-amd64" >> "$GITHUB_PATH"
+
+      - name: Run the scenario
+        env:
+          SCENARIO: ${{ inputs.scenario }}
+          PROFILE: ${{ inputs.profile }}
+          TARGET: ${{ inputs.target }}
+          MAX: ${{ inputs.max }}
+          SETTINGS: ${{ inputs.settings }}
+          BASE_URL: ${{ inputs.base_url || vars.LOADTEST_BASE_URL }}
+          ORIGIN: ${{ inputs.origin || vars.LOADTEST_ORIGIN }}
+          LOADTEST_COUNT: ${{ vars.LOADTEST_COUNT }}
+          LOADTEST_PASSWORD: ${{ secrets.LOADTEST_PASSWORD }}
+          # The k6 web dashboard (#260): graphs over the whole run, saved as one HTML page at the end
+          # (nobody can open the runner during the run). A point every 10 s.
+          K6_WEB_DASHBOARD: 'true'
+          K6_WEB_DASHBOARD_EXPORT: load-tests/results/dashboard.html
+          K6_WEB_DASHBOARD_PERIOD: 10s
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE_URL" ] || [ -z "$ORIGIN" ]; then
+            echo "::error::Set base_url and origin, or the LOADTEST_BASE_URL and LOADTEST_ORIGIN variables"
+            exit 1
+          fi
+          # Empty inputs are left out, so the scenario's defaults apply.
+          [ -n "$TARGET" ] || unset TARGET
+          [ -n "$MAX" ] || unset MAX
+          # Each extra setting must look like NAME=value (letters, digits and , . - only), so
+          # nothing typed here can run as a command.
+          for setting in $SETTINGS; do
+            if ! [[ "$setting" =~ ^[A-Z][A-Z0-9_]*=[A-Za-z0-9,.-]+$ ]]; then
+              echo "::error::Not a NAME=value setting: $setting"
+              exit 1
+            fi
+            export "${setting?}"
+          done
+          k6 version
+          k6 run "load-tests/scenarios/${SCENARIO}.ts"
+
+      - name: Write the report to the run's summary
+        if: always()
+        run: |
+          if [ -f load-tests/results/summary.md ]; then
+            cat load-tests/results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No report: the run stopped before k6 finished." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -f load-tests/results/dashboard.html ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "The graphs: download the artifact below and open \`dashboard.html\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: load-test-${{ inputs.scenario }}-${{ inputs.profile }}
+          path: |
+            load-tests/results/summary.*
+            load-tests/results/dashboard.html
+          if-no-files-found: ignore
+          retention-days: 90
