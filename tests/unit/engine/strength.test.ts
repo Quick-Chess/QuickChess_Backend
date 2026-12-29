@@ -62,9 +62,9 @@ describe('BOT_LEVELS', () => {
 
 describe('resolveBotStrength', () => {
   it.each([
-    [1, { level: 1, elo: 600, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.25 }],
-    [2, { level: 2, elo: 900, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.12 }],
-    [3, { level: 3, elo: 1200, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.04 }],
+    [1, { level: 1, elo: 600, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.35 }],
+    [2, { level: 2, elo: 900, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.15 }],
+    [3, { level: 3, elo: 1200, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.025 }],
     [4, { level: 4, elo: 1500, thinkMs: 300, strength: { elo: 1500 } }],
     [5, { level: 5, elo: 1800, thinkMs: 400, strength: { elo: 1840 } }],
     [6, { level: 6, elo: 2100, thinkMs: 600, strength: { elo: 2100 } }],

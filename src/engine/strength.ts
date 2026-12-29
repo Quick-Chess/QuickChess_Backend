@@ -40,7 +40,7 @@ export const BOT_LEVELS: readonly BotLevel[] = Object.freeze([
     approxElo: 600,
     description: 'Just learning: misses threats and gives pieces away.',
     strength: { elo: 1320 },
-    mistakeChance: 0.25,
+    mistakeChance: 0.35,
     movetimeMs: 150,
   },
   {
@@ -49,7 +49,7 @@ export const BOT_LEVELS: readonly BotLevel[] = Object.freeze([
     approxElo: 900,
     description: 'Knows the moves, still blunders often.',
     strength: { elo: 1320 },
-    mistakeChance: 0.12,
+    mistakeChance: 0.15,
     movetimeMs: 150,
   },
   {
@@ -58,7 +58,7 @@ export const BOT_LEVELS: readonly BotLevel[] = Object.freeze([
     approxElo: 1200,
     description: 'A relaxed club-night opponent.',
     strength: { elo: 1320 },
-    mistakeChance: 0.04,
+    mistakeChance: 0.025,
     movetimeMs: 150,
   },
   {

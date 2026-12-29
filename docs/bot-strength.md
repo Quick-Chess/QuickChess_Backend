@@ -4,18 +4,18 @@ How strong each bot level plays (GitHub issue #93). The table lives in `src/engi
 
 ## The levels
 
-About 300 Elo apart, from 600 to 2400, on Stockfish's `UCI_Elo` scale (#148). The first calibration run measured the earlier table (see [Calibration](#calibration)); this one is retuned from it. **Levels 1–6 are being re-measured:** the mistake chances of levels 1–3 are starting values, tuned by the next runs.
+About 300 Elo apart, from 600 to 2400, on Stockfish's `UCI_Elo` scale (#148). The first calibration run measured the earlier table (see [Calibration](#calibration)); this one is retuned from it. **Levels 1–3 are being re-measured:** run 2 measured levels 1–6 (1: 735, 2: 970, 3: 1159, 4: 1454, 5: 1769, 6: 2094); levels 4–6 are within 50 of their targets, and the mistake chances of levels 1–3 were retuned from it (25% / 12% / 4% → 35% / 15% / 2.5%).
 
-| Level | Name         | ≈Elo | Engine setting                                   | Think time            |
-| ----: | ------------ | ---: | ------------------------------------------------ | --------------------- |
-|     1 | Beginner     |  600 | `UCI_Elo` 1320, 25% of moves a random legal move | 150 ms                |
-|     2 | Novice       |  900 | `UCI_Elo` 1320, 12% of moves a random legal move | 150 ms                |
-|     3 | Casual       | 1200 | `UCI_Elo` 1320, 4% of moves a random legal move  | 150 ms                |
-|     4 | Intermediate | 1500 | `UCI_LimitStrength` + `UCI_Elo` 1500             | 300 ms                |
-|     5 | Club         | 1800 | `UCI_Elo` 1840 (Vera's style costs about 40)     | 400 ms                |
-|     6 | Advanced     | 2100 | `UCI_Elo` 2100                                   | 600 ms                |
-|     7 | Expert       | 2400 | `UCI_Elo` 2400                                   | 800 ms                |
-|     8 | Maximum      |    — | full strength                                    | `BOT_MAX_MOVETIME_MS` |
+| Level | Name         | ≈Elo | Engine setting                                    | Think time            |
+| ----: | ------------ | ---: | ------------------------------------------------- | --------------------- |
+|     1 | Beginner     |  600 | `UCI_Elo` 1320, 35% of moves a random legal move  | 150 ms                |
+|     2 | Novice       |  900 | `UCI_Elo` 1320, 15% of moves a random legal move  | 150 ms                |
+|     3 | Casual       | 1200 | `UCI_Elo` 1320, 2.5% of moves a random legal move | 150 ms                |
+|     4 | Intermediate | 1500 | `UCI_LimitStrength` + `UCI_Elo` 1500              | 300 ms                |
+|     5 | Club         | 1800 | `UCI_Elo` 1840 (Vera's style costs about 40)      | 400 ms                |
+|     6 | Advanced     | 2100 | `UCI_Elo` 2100                                    | 600 ms                |
+|     7 | Expert       | 2400 | `UCI_Elo` 2400                                    | 800 ms                |
+|     8 | Maximum      |    — | full strength                                     | `BOT_MAX_MOVETIME_MS` |
 
 **Deliberate mistakes** (levels 1–3, `mistakeChance`): Stockfish's `UCI_Elo` starts at 1320, and even its weakest `Skill Level` with a depth limit measured about 1080. So levels 1–3 play at `UCI_Elo` 1320 and, by chance, play a random legal move instead of the engine's (`deliberateMistake` in `src/engine/style.ts`). The draw is seeded by the game and the position, like the style. A scripted engine (the fake, in the tests and the end-to-end tests) is never swapped for a mistake, so their scripted lines play as written. A level's think time never exceeds `BOT_MAX_MOVETIME_MS`. The Elo shown to players is always labelled approximate (≈).
 

@@ -15,6 +15,7 @@ import {
   report,
   type PairingResult,
 } from '../../../scripts/calibration/rating.js';
+import { BOT_LEVELS } from '../../../src/engine/strength.js';
 import { chooseBotMove, hashSeed, STYLE_MULTI_PV } from '../../../src/engine/style.js';
 import { FakeEngine, type FakeEngineScript } from '../../../src/engine/fake-engine.js';
 import { describeUciMoves, legalUciMoves } from '../../../src/game/chess-rules.js';
@@ -144,7 +145,7 @@ describe('CharacterPlayer: go', () => {
           depth: 1,
         })),
         styled: { style: 'aggressive', toleranceCp: 60 },
-        mistakeChance: 0.25,
+        mistakeChance: BOT_LEVELS[0]!.mistakeChance,
         describe: (candidates) => describeUciMoves(STARTING_FEN, [], candidates),
         legalMoves: () => legalUciMoves(STARTING_FEN, []),
         seed: hashSeed(`test:L1:${game}:0`),
@@ -206,9 +207,9 @@ describe('CharacterPlayer: go', () => {
     expect(three).toBeGreaterThan(0);
     expect(two).toBeGreaterThan(three);
     expect(one).toBeGreaterThan(two);
-    // About chance × (16 of the 20 moves are off the lines) × 150 games: 30 at level 1.
-    expect(one).toBeGreaterThan(12);
-    expect(one).toBeLessThan(50);
+    // About chance × (16 of the 20 moves are off the lines) × 150 games: 42 at level 1.
+    expect(one).toBeGreaterThan(20);
+    expect(one).toBeLessThan(70);
   }, 30_000);
 
   it('the info line carries the played move’s own score (fastchess adjudicates on it)', async () => {

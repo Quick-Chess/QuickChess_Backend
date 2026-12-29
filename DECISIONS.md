@@ -3507,7 +3507,7 @@ old check, the 300-ply test fails.
 **Decided (with the maintainer, 29 Dec 2026):** a ladder **about 300 Elo apart: 600, 900, 1200, 1500, 1800, 2100, 2400**, then level 8 at full strength.
 
 - **Levels 4–7:** `UCI_Elo` at the target, except level 5. It is set at 1840, because Vera's aggressive style measured about 40 below its setting.
-- **Levels 1–3 play at `UCI_Elo` 1320 (Stockfish's lowest) with deliberate mistakes.** Each move is, by chance, a random legal move instead of the engine's: 25% / 12% / 4% to start. The next runs tune these numbers.
+- **Levels 1–3 play at `UCI_Elo` 1320 (Stockfish's lowest) with deliberate mistakes.** Each move is, by chance, a random legal move instead of the engine's: 25% / 12% / 4% to start. The next runs tune these numbers. Run 2 (52519980081) measured 735 / 970 / 1159 for levels 1–3 and 1454 / 1769 / 2094 for 4–6; levels 1–3 were retuned to 35% / 15% / 2.5% (decided with the maintainer).
   - `Skill Level` 0 with depth 1 already measured about 1080, so the engine's own settings can't reach 600.
   - A single number per level is easy to tune and keeps the three in order.
   - Random moves are how beginners lose: pieces left hanging, threats missed.
