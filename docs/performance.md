@@ -126,7 +126,8 @@ settings (`STEP=5 HOLD_MINUTES=10`). It needs, in the repository settings:
 - the variables `LOADTEST_BASE_URL` (the API, where `/health` answers), `LOADTEST_ORIGIN` (an
   origin in `CORS_ORIGINS`) and `LOADTEST_COUNT` (how many accounts exist).
 
-The report is in the run's summary and kept as an artifact for 90 days. k6 is installed from its
+The report is in the run's summary and kept as an artifact for 90 days, with `dashboard.html`:
+the k6 web dashboard, graphs of the whole run (see [The dashboard](#the-dashboard)). k6 is installed from its
 pinned release (`K6_VERSION`, SHA-256 checked).
 
 ### From your own computer
@@ -143,6 +144,32 @@ k6 run --env BASE_URL=https://<api> --env ORIGIN=https://<origin> --env LOADTEST
 The report is printed and written to `load-tests/results/summary.md` and `summary.json`
 (git-ignored). Against a local server (`npm run dev`), the defaults need only
 `LOADTEST_PASSWORD` and `LOADTEST_COUNT`.
+
+### The dashboard
+
+The k6 web dashboard (#260) draws the run over time: virtual users, request and WebSocket
+times, WebSocket connections and errors.
+It shows the moment the server starts to struggle, to compare with the server's own log
+(`~/loadtest-monitor.log`, or the EC2 graphs) at the same time.
+
+- **From Actions: after the run.** Download the run's artifact and open `dashboard.html` in a
+  browser. Nobody can reach the runner while it runs.
+- **From your own computer: live.** Add `K6_WEB_DASHBOARD=true` and open
+  http://127.0.0.1:5665 while the test runs. To keep the page as well:
+
+  ```bash
+  K6_WEB_DASHBOARD=true K6_WEB_DASHBOARD_EXPORT=load-tests/results/dashboard.html \
+    k6 run --env BASE_URL=https://<api> --env ORIGIN=https://<origin> --env LOADTEST_COUNT=1000 \
+    --env PROFILE=stress load-tests/scenarios/human-games.ts
+  ```
+
+  Set `K6_WEB_DASHBOARD_PORT` for another port.
+
+The graphs over time are k6's own: virtual users, HTTP request times and failures, WebSocket
+connect times, messages and sessions. The scenarios' metrics (`move_round_trip`, `bot_answer`,
+`pair_time`, …) are in its summary tables, with p90, p95 and p99, and in the run's report.
+
+For every scenario metric over time and the server beside it, use [the live dashboard](#the-live-dashboard) instead.
 
 ### The live dashboard
 

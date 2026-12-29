@@ -101,6 +101,10 @@ describe('getSummary', () => {
     });
     expect(summary.server.database.status).toBe('up');
     expect(summary.server.nodeVersion).toBe(process.version);
+    // The machine (#262): cores, CPU since the previous summary, memory.
+    expect(summary.server.machine.cores).toBeGreaterThanOrEqual(1);
+    expect(summary.server.machine.memoryMb.total).toBeGreaterThan(0);
+    expect(Object.keys(summary.server.machine.cpuPercent).sort()).toEqual(['machine', 'process']);
     expect(summary.apps.androidVersions).toEqual([{ version: '1.0.5', players: 1 }]);
   });
 

@@ -32,6 +32,7 @@ import {
   type DatabaseHealth,
   type ProcessHealth,
 } from './server-health.js';
+import { readMachineHealth, type MachineHealth } from './machine-health.js';
 
 export const SUMMARY_CACHE_MS = 10_000;
 export const TRENDS_CACHE_MS = 60_000;
@@ -69,6 +70,8 @@ export interface InsightsSummary {
     rematchRate30d: number | null;
   };
   server: ProcessHealth & {
+    /** CPU, memory and swap of the machine (#262): CPU since the previous summary. */
+    machine: MachineHealth;
     database: DatabaseHealth;
     connections: number;
     traffic: TrafficNumbers;
@@ -121,6 +124,7 @@ async function buildSummary(now: number): Promise<InsightsSummary> {
     },
     server: {
       ...readProcessHealth(now),
+      machine: readMachineHealth(),
       database,
       connections: sockets.connections,
       traffic,
