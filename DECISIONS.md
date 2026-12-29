@@ -3495,3 +3495,38 @@ old check, the 300-ply test fails.
   - the report.
 
 **Checked by hand:** short local fastchess matches with the real Stockfish 19: level 4 against the 1350 anchor, and level 1 against level 2.
+
+## Step 122 — Bot levels retuned from the first calibration run (GitHub issue #148)
+
+**Why:** the first calibration run (29 Dec 2026, run 52493421430, 500 games per pairing; results in `docs/bot-strength.md`) showed:
+
+- levels 4–7 play at their `UCI_Elo`;
+- levels 1–3 measured about 1080 / 1370 / 1690 instead of 400 / 700 / 1000;
+- level 3 was stronger than levels 4 and 5.
+
+**Decided (with the maintainer, 29 Dec 2026):** a ladder **about 300 Elo apart: 600, 900, 1200, 1500, 1800, 2100, 2400**, then level 8 at full strength.
+
+- **Levels 4–7:** `UCI_Elo` at the target, except level 5. It is set at 1840, because Vera's aggressive style measured about 40 below its setting.
+- **Levels 1–3 play at `UCI_Elo` 1320 (Stockfish's lowest) with deliberate mistakes.** Each move is, by chance, a random legal move instead of the engine's: 25% / 12% / 4% to start. The next runs tune these numbers.
+  - `Skill Level` 0 with depth 1 already measured about 1080, so the engine's own settings can't reach 600.
+  - A single number per level is easy to tune and keeps the three in order.
+  - Random moves are how beginners lose: pieces left hanging, threats missed.
+- **One move choice for the server and the calibration:** `chooseBotMove` in `src/engine/style.ts`. It plays a mistake if the chance says so, else the style's pick (`chooseStyledMove`), else the engine's move. The calibration adapter calls the same function, so what is measured is what is played.
+- **Seeded** like the style (game and position), so a position in a game always gives the same move.
+- **A scripted engine is never swapped for a mistake** (`Engine.scripted`, true for `FakeEngine` unless its script says otherwise). The unit, integration and end-to-end tests play fixed lines with the fake (`BOT_FAKE_LINE`), and these stay exact.
+- **A mistake reports no score to fastchess** (no `info` line). It isn't one of the engine's lines, so its score is unknown, and the best line's score would mislead the adjudication.
+- **The calibration workflow's default pairings** follow the new anchors: `L7-A2400, L6-A2100, L5-A1800, L4-A1500, L3-A1320, L2-L3, L1-L2`.
+
+**Tests:**
+
+- `style.test.ts`:
+  - `deliberateMistake`: never with no chance, always with 1, about as often as the chance, spread over the legal moves, deterministic, legal moves read only when needed;
+  - `chooseBotMove`: mistake, then style, then engine;
+  - `isStyled`.
+- `strength.test.ts`: the ladder; levels 1–3 at 1320 with fewer mistakes at each level up; none from level 4.
+- `bot-player.service.test.ts`: mistakes with a real engine; none at level 4; none with a scripted engine.
+- `calibration.test.ts`:
+  - the adapter plays exactly `chooseBotMove`'s move;
+  - mistakes at levels 1–3, level 1 the most, none at level 4;
+  - a mistake reports no score.
+- The changed level values in the existing tests.

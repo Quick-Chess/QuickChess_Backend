@@ -28,22 +28,46 @@ describe('BOT_LEVELS', () => {
     expect(Object.isFrozen(BOT_LEVELS)).toBe(true);
   });
 
-  it('levels 1–3 sit below Stockfish’s Elo range: Skill Level plus a depth limit', () => {
-    for (const level of BOT_LEVELS.slice(0, 3)) {
-      expect(level.strength).toHaveProperty('skillLevel');
-      expect(level.depth).toBeDefined();
+  it('levels 1–3 sit below Stockfish’s Elo range: its lowest Elo plus deliberate mistakes (#148)', () => {
+    const low = BOT_LEVELS.slice(0, 3);
+    for (const level of low) {
+      expect(level.strength).toEqual({ elo: 1320 });
+      expect(level.depth).toBeUndefined();
+      expect(level.mistakeChance).toBeGreaterThan(0);
+      expect(level.mistakeChance).toBeLessThan(1);
     }
+    // Fewer mistakes at each level up.
+    const chances = low.map((level) => level.mistakeChance!);
+    expect(chances).toEqual([...chances].sort((a, b) => b - a));
+    expect(new Set(chances).size).toBe(3);
+  });
+
+  it('levels 4–8 never make deliberate mistakes', () => {
+    for (const level of BOT_LEVELS.slice(3)) expect(level.mistakeChance).toBeUndefined();
+  });
+
+  it('the measured ladder (#148): about 300 Elo apart, 600 to 2400', () => {
+    expect(BOT_LEVELS.map((level) => level.approxElo)).toEqual([
+      600,
+      900,
+      1200,
+      1500,
+      1800,
+      2100,
+      2400,
+      null,
+    ]);
   });
 });
 
 describe('resolveBotStrength', () => {
   it.each([
-    [1, { level: 1, elo: 400, thinkMs: 50, strength: { skillLevel: 0 }, depth: 1 }],
-    [2, { level: 2, elo: 700, thinkMs: 100, strength: { skillLevel: 2 }, depth: 2 }],
-    [3, { level: 3, elo: 1000, thinkMs: 150, strength: { skillLevel: 5 }, depth: 4 }],
-    [4, { level: 4, elo: 1350, thinkMs: 300, strength: { elo: 1350 } }],
-    [5, { level: 5, elo: 1650, thinkMs: 400, strength: { elo: 1650 } }],
-    [6, { level: 6, elo: 2000, thinkMs: 600, strength: { elo: 2000 } }],
+    [1, { level: 1, elo: 600, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.25 }],
+    [2, { level: 2, elo: 900, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.12 }],
+    [3, { level: 3, elo: 1200, thinkMs: 150, strength: { elo: 1320 }, mistakeChance: 0.04 }],
+    [4, { level: 4, elo: 1500, thinkMs: 300, strength: { elo: 1500 } }],
+    [5, { level: 5, elo: 1800, thinkMs: 400, strength: { elo: 1840 } }],
+    [6, { level: 6, elo: 2100, thinkMs: 600, strength: { elo: 2100 } }],
     [7, { level: 7, elo: 2400, thinkMs: 800, strength: { elo: 2400 } }],
     [8, { level: 8, elo: null, thinkMs: 1_500, strength: undefined }],
   ])('level %i', (level, expected) => {
@@ -121,15 +145,23 @@ describe('thinkBudgetMs (the clock budget, #61)', () => {
 });
 
 describe('searchLimitsFor', () => {
-  it('a level: its strength, depth and think time within the budget', () => {
+  it('a level: its strength and think time within the budget (the mistakes stay out of the search)', () => {
     expect(searchLimitsFor(resolveBotStrength({ level: 2 }, LIMITS), FRESH_CLOCK, 1_500)).toEqual({
-      movetimeMs: 100,
-      depth: 2,
-      strength: { skillLevel: 2 },
+      movetimeMs: 150,
+      strength: { elo: 1320 },
     });
     expect(searchLimitsFor(resolveBotStrength({ level: 6 }, LIMITS), FRESH_CLOCK, 1_500)).toEqual({
       movetimeMs: 600,
-      strength: { elo: 2000 },
+      strength: { elo: 2100 },
+    });
+  });
+
+  it('a depth limit, when a strength has one, goes to the search', () => {
+    const strength = { ...resolveBotStrength({ level: 2 }, LIMITS), depth: 3 };
+    expect(searchLimitsFor(strength, FRESH_CLOCK, 1_500)).toEqual({
+      movetimeMs: 150,
+      depth: 3,
+      strength: { elo: 1320 },
     });
   });
 

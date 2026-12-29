@@ -15,9 +15,9 @@ import {
   report,
   type PairingResult,
 } from '../../../scripts/calibration/rating.js';
-import { chooseStyledMove, hashSeed, STYLE_MULTI_PV } from '../../../src/engine/style.js';
+import { chooseBotMove, hashSeed, STYLE_MULTI_PV } from '../../../src/engine/style.js';
 import { FakeEngine, type FakeEngineScript } from '../../../src/engine/fake-engine.js';
-import { describeUciMoves } from '../../../src/game/chess-rules.js';
+import { describeUciMoves, legalUciMoves } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN } from '../../../src/game/types.js';
 
 const MAX_MOVETIME = 1500;
@@ -90,7 +90,7 @@ describe('CharacterPlayer: the UCI handshake and commands', () => {
 });
 
 describe('CharacterPlayer: go', () => {
-  it('searches with the level’s settings, as the server does (level 4: UCI_Elo 1350, 300 ms)', async () => {
+  it('searches with the level’s settings, as the server does (level 4: UCI_Elo 1500, 300 ms)', async () => {
     const { bot, engine } = player(4);
     await bot.handle('ucinewgame');
     await bot.handle('position startpos moves e2e4 e7e5');
@@ -101,7 +101,7 @@ describe('CharacterPlayer: go', () => {
       fen: STARTING_FEN,
       moves: ['e2e4', 'e7e5'],
       movetimeMs: 300,
-      strength: { elo: 1350 },
+      strength: { elo: 1500 },
       multiPv: STYLE_MULTI_PV, // Ferris is positional: styled
       priority: 'move',
       gameId: 'test:L4:1',
@@ -109,17 +109,14 @@ describe('CharacterPlayer: go', () => {
     expect(engine.requests[0]!.depth).toBeUndefined();
   });
 
-  it.each([
-    [1, { skillLevel: 0 }, 1, 50],
-    [2, { skillLevel: 2 }, 2, 100],
-    [3, { skillLevel: 5 }, 4, 150],
-  ])(
-    'level %p (below UCI_Elo’s range) sends Skill Level and a depth limit',
-    async (level, strength, depth, movetimeMs) => {
+  it.each([1, 2, 3])(
+    'level %p (below UCI_Elo’s range) searches at UCI_Elo’s lowest, 1320, for 150 ms, no depth limit',
+    async (level) => {
       const { bot, engine } = player(level);
       await bot.handle('position startpos');
       await bot.handle('go wtime 60000 btime 60000 winc 600 binc 600');
-      expect(engine.requests[0]).toMatchObject({ strength, depth, movetimeMs });
+      expect(engine.requests[0]).toMatchObject({ strength: { elo: 1320 }, movetimeMs: 150 });
+      expect(engine.requests[0]!.depth).toBeUndefined();
     },
   );
 
@@ -132,13 +129,13 @@ describe('CharacterPlayer: go', () => {
     expect(answer).toEqual(['info depth 1 score cp 30 pv e2e4', 'bestmove e2e4']);
   });
 
-  it('a styled level plays exactly the move the server’s chooseStyledMove picks, with the same kind of seed', async () => {
+  it('a level plays exactly the move the server’s chooseBotMove picks (mistakes and style), with the same kind of seed', async () => {
     const { bot } = player(1, OPENING_LINES);
-    for (let game = 1; game <= 12; game += 1) {
+    for (let game = 1; game <= 40; game += 1) {
       await bot.handle('ucinewgame');
       await bot.handle('position startpos');
       const answer = await bot.handle('go wtime 60000 btime 60000');
-      const expected = chooseStyledMove({
+      const expected = chooseBotMove({
         anchor: 'e2e4',
         lines: OPENING_LINES.lines!({ fen: STARTING_FEN, movetimeMs: 50 }).map((line, i) => ({
           ...line,
@@ -146,17 +143,18 @@ describe('CharacterPlayer: go', () => {
           pv: [line.uciMove],
           depth: 1,
         })),
-        style: 'aggressive',
-        toleranceCp: 60,
+        styled: { style: 'aggressive', toleranceCp: 60 },
+        mistakeChance: 0.25,
         describe: (candidates) => describeUciMoves(STARTING_FEN, [], candidates),
+        legalMoves: () => legalUciMoves(STARTING_FEN, []),
         seed: hashSeed(`test:L1:${game}:0`),
       });
       expect(answer.at(-1)).toBe(`bestmove ${expected}`);
     }
   });
 
-  it('a styled level varies between games but never plays a move outside its tolerance', async () => {
-    const { bot } = player(1, OPENING_LINES);
+  it('a styled level without mistakes (4) varies between games but never plays a move outside its tolerance', async () => {
+    const { bot } = player(4, OPENING_LINES);
     const played = new Set<string>();
     for (let game = 1; game <= 30; game += 1) {
       await bot.handle('ucinewgame');
@@ -181,8 +179,40 @@ describe('CharacterPlayer: go', () => {
     );
   });
 
+  it('levels 1–3 make deliberate mistakes (moves outside the engine’s lines), level 1 the most', async () => {
+    const offLine = async (level: number) => {
+      const { bot } = player(level, OPENING_LINES);
+      let count = 0;
+      for (let game = 1; game <= 150; game += 1) {
+        await bot.handle('ucinewgame');
+        await bot.handle('position startpos');
+        const answer = await bot.handle('go wtime 60000 btime 60000');
+        const move = answer.at(-1)!.replace('bestmove ', '');
+        if (!['e2e4', 'd2d4', 'g1f3', 'a2a3'].includes(move)) {
+          count += 1;
+          expect(legalUciMoves(STARTING_FEN, [])).toContain(move);
+          expect(answer).toEqual([`bestmove ${move}`]); // no score: a mistake has no line
+        }
+      }
+      return count;
+    };
+    const [one, two, three, four] = [
+      await offLine(1),
+      await offLine(2),
+      await offLine(3),
+      await offLine(4),
+    ];
+    expect(four).toBe(0);
+    expect(three).toBeGreaterThan(0);
+    expect(two).toBeGreaterThan(three);
+    expect(one).toBeGreaterThan(two);
+    // About chance × (16 of the 20 moves are off the lines) × 150 games: 30 at level 1.
+    expect(one).toBeGreaterThan(12);
+    expect(one).toBeLessThan(50);
+  }, 30_000);
+
   it('the info line carries the played move’s own score (fastchess adjudicates on it)', async () => {
-    const { bot } = player(1, {
+    const { bot } = player(4, {
       move: () => 'e2e4',
       lines: () => [
         { uciMove: 'e2e4', evalCp: 30 },

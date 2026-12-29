@@ -2,9 +2,10 @@
  * How strong the bot plays (GitHub issue #93): 8 levels and a custom strength, turned into the
  * engine's search limits for one move.
  *
- * The levels are STARTING values: the offline calibration (#148) measures each one with
- * fastchess and adjusts this table, so the ≈Elo shown to players is real. Stockfish's `UCI_Elo`
- * starts at 1320, so levels 1–3 use `Skill Level` plus a depth limit instead.
+ * The levels are measured (#148): fastchess games against Stockfish's own `UCI_Elo` at 60+0.6,
+ * results in docs/bot-strength.md. They are about 300 Elo apart, 600 to 2400. `UCI_Elo` starts
+ * at 1320, so levels 1–3 play at 1320 and add deliberate mistakes: each move is, by chance, a
+ * random legal move instead (mistakeChance).
  *
  * Pure: no engine, no clock reads. Callers pass the engine's Elo range (from its handshake) and
  * the bot's clock.
@@ -21,8 +22,13 @@ export interface BotLevel {
   description: string;
   /** Undefined = full strength. */
   strength: EngineStrength | undefined;
-  /** Stop at this depth even if time is left (the levels below Stockfish's Elo range). */
+  /** Stop at this depth even if time is left. */
   depth?: number;
+  /**
+   * The chance (0–1) that a move is a random legal move instead of the engine's (style.ts
+   * chooseBotMove): the deliberate mistakes of the levels below Stockfish's Elo range.
+   */
+  mistakeChance?: number;
   /** Think time per move, in ms; null = the server's maximum (BOT_MAX_MOVETIME_MS). */
   movetimeMs: number | null;
 }
@@ -31,52 +37,53 @@ export const BOT_LEVELS: readonly BotLevel[] = Object.freeze([
   {
     level: 1,
     name: 'Beginner',
-    approxElo: 400,
+    approxElo: 600,
     description: 'Just learning: misses threats and gives pieces away.',
-    strength: { skillLevel: 0 },
-    depth: 1,
-    movetimeMs: 50,
+    strength: { elo: 1320 },
+    mistakeChance: 0.25,
+    movetimeMs: 150,
   },
   {
     level: 2,
     name: 'Novice',
-    approxElo: 700,
+    approxElo: 900,
     description: 'Knows the moves, still blunders often.',
-    strength: { skillLevel: 2 },
-    depth: 2,
-    movetimeMs: 100,
+    strength: { elo: 1320 },
+    mistakeChance: 0.12,
+    movetimeMs: 150,
   },
   {
     level: 3,
     name: 'Casual',
-    approxElo: 1000,
+    approxElo: 1200,
     description: 'A relaxed club-night opponent.',
-    strength: { skillLevel: 5 },
-    depth: 4,
+    strength: { elo: 1320 },
+    mistakeChance: 0.04,
     movetimeMs: 150,
   },
   {
     level: 4,
     name: 'Intermediate',
-    approxElo: 1350,
+    approxElo: 1500,
     description: 'Solid basics, punishes loose pieces.',
-    strength: { elo: 1350 },
+    strength: { elo: 1500 },
     movetimeMs: 300,
   },
   {
     level: 5,
     name: 'Club',
-    approxElo: 1650,
+    approxElo: 1800,
     description: 'A strong club player.',
-    strength: { elo: 1650 },
+    // Vera's aggressive style costs about 40 Elo (measured at 1650: 1607 ± 30, #148).
+    strength: { elo: 1840 },
     movetimeMs: 400,
   },
   {
     level: 6,
     name: 'Advanced',
-    approxElo: 2000,
+    approxElo: 2100,
     description: 'Tournament strength: few mistakes.',
-    strength: { elo: 2000 },
+    strength: { elo: 2100 },
     movetimeMs: 600,
   },
   {
@@ -113,6 +120,8 @@ export interface BotStrength {
   thinkMs: number;
   strength: EngineStrength | undefined;
   depth?: number;
+  /** The level's mistakeChance (levels 1–3); absent = never a deliberate mistake. */
+  mistakeChance?: number;
 }
 
 export interface StrengthLimits {
@@ -142,6 +151,7 @@ export function resolveBotStrength(
       thinkMs: Math.min(level.movetimeMs ?? limits.maxMovetimeMs, limits.maxMovetimeMs),
       strength: level.strength,
       ...(level.depth !== undefined && { depth: level.depth }),
+      ...(level.mistakeChance !== undefined && { mistakeChance: level.mistakeChance }),
     };
   }
 

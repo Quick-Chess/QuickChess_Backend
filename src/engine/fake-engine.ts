@@ -34,6 +34,11 @@ export interface FakeEngineScript {
   lines?: (request: SearchRequest) => Omit<EngineLine, 'rank' | 'pv' | 'depth'>[];
   /** How long each search "thinks", in ms; default 0 (answers on the next tick). */
   delayMs?: number;
+  /**
+   * Whether the bot plays the scripted moves as given (Engine.scripted); default true. False lets
+   * the levels' deliberate mistakes happen, as with the real engine (their tests, #148).
+   */
+  scripted?: boolean;
 }
 
 /**
@@ -64,7 +69,11 @@ export class FakeEngine implements Engine {
   private stopped = false;
   private busy = 0;
 
-  constructor(private readonly script: FakeEngineScript = {}) {}
+  readonly scripted: boolean;
+
+  constructor(private readonly script: FakeEngineScript = {}) {
+    this.scripted = script.scripted ?? true;
+  }
 
   /** The next search fails like a crashed process, or never answers (until aborted). */
   failNext(kind: 'crash' | 'hang'): void {
