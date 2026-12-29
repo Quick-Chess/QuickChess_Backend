@@ -56,11 +56,41 @@ The style changes how a character plays, not how well: alternatives may be a lit
 
 ## Calibration
 
-Not done yet: see #148. When it is, this page records, for each level:
-
-- the measured Elo, with error bars;
-- the fastchess commands;
-- the opening book;
-- the Stockfish version.
+GitHub issue #148. **Results: not measured yet.** Once a run has finished, this section records each level's measured Elo with its 95% error bars, and `BOT_LEVELS` is adjusted to match.
 
 **Re-run the calibration whenever the pinned Stockfish version changes (#63).** Each saved game records its engine version (#60), so strength changes can be traced.
+
+### How it is measured
+
+- **Where:** the **Bot calibration** workflow (`.github/workflows/bot-calibration.yml`), run by hand: Actions → Bot calibration → Run workflow. It runs on GitHub's runners, never on the production server, whose CPU the live bot games need.
+- **Who plays:** each level plays exactly as on the server. `scripts/calibration/character-uci.ts` is a UCI engine that wraps the pinned Stockfish. It uses the level's settings, the clock budget (#61) and the character's style (#141): MultiPV, then `chooseStyledMove`. So the measured Elo is the character's real strength. The human pace (the 400 ms wait) is left out: it changes when a move is shown, not which move.
+- **Against whom:**
+  - Levels 4–7 play Stockfish with `UCI_LimitStrength` at a known `UCI_Elo` (the **anchor**).
+  - Levels 1–3 sit below Stockfish's lowest `UCI_Elo` (1320), so they are measured in a chain: 3 against the 1320 anchor, 2 against 3, and 1 against 2. Their error bars are wider, because the errors add up along the chain.
+- **Default run:**
+  - pairings `L7-A2400, L6-A2000, L5-A1650, L4-A1350, L3-A1320, L2-L3, L1-L2`;
+  - **500 games per pairing**, in pairs with colours swapped (`-repeat`);
+  - each pairing split over 2 jobs that run at the same time, so no job nears GitHub's 6-hour limit;
+  - 4 games at once per job (4-core runner);
+  - time control **60+0.6** for both sides, the one at which Stockfish's `UCI_Elo` is calibrated (its `UCI_Elo` ratings are tied to the CCRL 40/4 list, not to a human rating list). At 60+0.6 the bots' clock budget always leaves them their level's think time.
+- **Opening book:** `8moves_v3.pgn` from `official-stockfish/books` (balanced openings), at a pinned commit, played in random order with a different seed for each job.
+- **Adjudication:**
+  - a draw after move 40 when both sides' scores stay within 10 cp for 8 moves;
+  - a loss when both sides agree on a score of 1000 cp or more for 3 moves;
+  - a draw at 200 moves.
+- **Downloads**, each refused unless its SHA-256 matches:
+  - Stockfish through `scripts/install-stockfish.sh`, as on the server;
+  - fastchess v1.8.3-alpha (Linux x86-64);
+  - the opening book.
+- **The report** (`scripts/calibration/summarize.ts` → the run's summary page and the `calibration-report` artifact), with the games kept as PGN artifacts for 90 days:
+  - for each pairing: games, wins / draws / losses, the losses on time (they should stay near 0), the score, and the Elo difference ± its 95% margin;
+  - for each level: its Elo (the anchor's Elo plus the difference, through the chain for levels 1–3) ± its margin.
+
+A pairing whose score is 0% or 100% gives no estimate. Re-run it against a closer anchor, which you can set in the workflow's `pairings` input, e.g. `L4-A1500`. Several pairings for the same level are averaged, weighted by their precision.
+
+**By hand** (any machine with Stockfish and fastchess):
+
+```sh
+STOCKFISH_PATH=/path/to/stockfish npx tsx scripts/calibration/character-uci.ts --level 4   # one level as a UCI engine
+npx tsx scripts/calibration/summarize.ts <folder>   # <folder>/<pairing>/*.pgn → the report
+```
