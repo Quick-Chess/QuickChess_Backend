@@ -4,7 +4,7 @@ How strong each bot level plays (GitHub issue #93). The table lives in `src/engi
 
 ## The levels
 
-About 300 Elo apart, from 600 to 2400, on Stockfish's `UCI_Elo` scale (#148). The first calibration run measured the earlier table (see [Calibration](#calibration)); this one is retuned from it. **Levels 1–3 are being re-measured:** run 2 measured levels 1–6 (1: 735, 2: 970, 3: 1159, 4: 1454, 5: 1769, 6: 2094); levels 4–6 are within 50 of their targets, and the mistake chances of levels 1–3 were retuned from it (25% / 12% / 4% → 35% / 15% / 2.5%).
+About 300 Elo apart, from 600 to 2400, on Stockfish's `UCI_Elo` scale (#148). **Measured (#148):** every level is within 75 Elo of its ≈Elo (runs 1–3, see [Calibration](#calibration)), so the ≈Elo shown to players is the target: 600, 900, … 2400.
 
 | Level | Name         | ≈Elo | Engine setting                                    | Think time            |
 | ----: | ------------ | ---: | ------------------------------------------------- | --------------------- |
@@ -25,17 +25,17 @@ About 300 Elo apart, from 600 to 2400, on Stockfish's `UCI_Elo` scale (#148). Th
 
 GitHub issue #141, `src/engine/characters.ts`: each level is a named opponent with a playing style, and the custom strength is the "Custom" entry. **Draft names and texts, agreed with the product owner in the pull request.** Our own originals: no real people and no other product's characters.
 
-| Level | Character | Style      | Tolerance | ≈Elo (measured) |
-| ----: | --------- | ---------- | --------: | --------------- |
-|     1 | Pip       | aggressive |     60 cp | not yet (#148)  |
-|     2 | Bramble   | solid      |     50 cp | not yet         |
-|     3 | Juno      | tactical   |     40 cp | not yet         |
-|     4 | Ferris    | positional |     30 cp | not yet         |
-|     5 | Vera      | aggressive |     20 cp | not yet         |
-|     6 | Atlas     | solid      |     15 cp | not yet         |
-|     7 | Orion     | balanced   |         — | not yet         |
-|     8 | Zenith    | balanced   |         — | not yet         |
-|     — | Custom    | balanced   |         — | the chosen Elo  |
+| Level | Character | Style      | Tolerance | ≈Elo (measured)   |
+| ----: | --------- | ---------- | --------: | ----------------- |
+|     1 | Pip       | aggressive |     60 cp | 613 ± 69 (run 3)  |
+|     2 | Bramble   | solid      |     50 cp | 951 ± 51 (run 3)  |
+|     3 | Juno      | tactical   |     40 cp | 1212 ± 32 (run 3) |
+|     4 | Ferris    | positional |     30 cp | 1454 ± 30 (run 2) |
+|     5 | Vera      | aggressive |     20 cp | 1769 ± 29 (run 2) |
+|     6 | Atlas     | solid      |     15 cp | 2094 ± 29 (run 2) |
+|     7 | Orion     | balanced   |         — | 2397 ± 28 (run 1) |
+|     8 | Zenith    | balanced   |         — | full strength     |
+|     — | Custom    | balanced   |         — | the chosen Elo    |
 
 **How a style plays** (`src/engine/style.ts`): a character with a tolerance asks the engine for 4 lines (MultiPV) within the same think time. The engine's own choice is the anchor: at levels 1–6 it already carries the level's deliberate mistakes. Among the lines whose score is within the tolerance of the anchor (above or below), the style weighs each move and one is drawn:
 
@@ -88,6 +88,33 @@ What it showed:
 - **Levels 1–3 were far too strong and out of order:** level 3 beat levels 4 and 5. `Skill Level` with a depth limit can't go below about 1080.
 
 So the levels were retuned to the 600–2400 ladder above (decided with the maintainer, 29 Dec 2026), with deliberate mistakes for levels 1–3.
+
+### Run 2: the retuned levels (29 Dec 2026)
+
+[Run 52519980081](https://github.com/Quick-Chess/QuickChess_Backend/actions/runs/52519980081): levels 1–6 with the new settings, mistake chances 25% / 12% / 4% for levels 1–3; 500 games per pairing, no losses on time.
+
+| Pairing  | W / D / L      | Score | Elo difference |
+| -------- | -------------- | ----: | -------------- |
+| L1-L2    | 100 / 5 / 395  | 20.5% | −235 ± 38      |
+| L2-L3    | 124 / 4 / 372  | 25.2% | −189 ± 35      |
+| L3-A1320 | 142 / 0 / 358  | 28.4% | −161 ± 34      |
+| L4-A1500 | 212 / 10 / 278 | 43.4% | −46 ± 30       |
+| L5-A1800 | 205 / 45 / 250 | 45.5% | −31 ± 29       |
+| L6-A2100 | 221 / 50 / 229 | 49.2% | −6 ± 29        |
+
+Levels 4–6 measured 1454 ± 30, 1769 ± 29 and 2094 ± 29: within 50 of 1500 / 1800 / 2100. Levels 1–3 measured 735 / 970 / 1159, too close together, so their mistake chances became 35% / 15% / 2.5%.
+
+### Run 3: levels 1–3 again (29 Dec 2026)
+
+[Run 52548819771](https://github.com/Quick-Chess/QuickChess_Backend/actions/runs/52548819771): mistake chances 35% / 15% / 2.5%; 500 games per pairing, no losses on time.
+
+| Pairing  | W / D / L     | Score | Elo difference |
+| -------- | ------------- | ----: | -------------- |
+| L1-L2    | 61 / 3 / 436  | 12.5% | −338 ± 46      |
+| L2-L3    | 90 / 2 / 408  | 18.2% | −261 ± 40      |
+| L3-A1320 | 171 / 8 / 321 | 35.0% | −108 ± 32      |
+
+Levels 1–3 measured **613 ± 69, 951 ± 51 and 1212 ± 32**. With runs 1 and 2, every level is within 75 of its ≈Elo, in order and about 240–340 apart, so the shown ≈Elo stays 600 → 2400.
 
 **Re-run the calibration whenever the pinned Stockfish version changes (#63).** Each saved game records its engine version (#60), so strength changes can be traced.
 
