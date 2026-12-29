@@ -156,6 +156,22 @@ The startup log names the database, for example `"database":"test (shared and PU
 
 At startup the server creates the default admin from `ADMIN_USERNAME`, `ADMIN_EMAIL` and `ADMIN_PASSWORD` if no account has that username or email yet (an existing admin is left as it is; if a **player** has them, an error is logged and no admin is created). The admin is a normal account with role `admin`: sign in like a player, and the admin API (`/admin/*`: live games, logs, users and bans) answers. The frontend's admin area uses it (QuickChess_Frontend#153). On the shared test database, use a fake email and a password you use nowhere else.
 
+### Run with Docker (optional)
+
+Instead of `npm run dev`, the server can run in a container, with Node, its packages and Stockfish already inside. You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) (or Docker Engine with Compose 2.30 or newer) and the `.env` from step 2; Node and `npm ci` aren't needed.
+
+```bash
+docker compose up --build     # build and start, http://localhost:3000; Ctrl+C stops it
+```
+
+- **`.env` is read when the container is created** and is never part of the image. After changing it, run the command again; `docker compose restart` keeps the old values. Write values **without quotes**: they are passed exactly as written.
+- **Bot games:** set `BOT_GAMES_ENABLED=true`. Leave `STOCKFISH_PATH` alone: `compose.yaml` sets the container's own.
+- **No reload on file changes:** after a code change, run the command again. For daily work, `npm run dev` is quicker. Both use the same port, so stop one before starting the other.
+- **A database on your own machine:** inside the container `localhost` is the container itself, so use `host.docker.internal` in `DATABASE_URL`.
+- **Migrations** (your own PostgreSQL, as in step 3): `docker compose run --build --rm migrate`. It runs `npm run db:migrate` in a container; `docker compose up` never starts it.
+
+Production doesn't use Docker yet; it runs under pm2 (see [Deployment](#deployment)).
+
 ### Troubleshooting
 
 | Problem                                                                            | Fix                                                                                                                                                                                    |

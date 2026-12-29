@@ -22,5 +22,8 @@ has its own licence.
    must ship it with its licence, a notice and a way to get its source. The maintainers confirm
    that approach before it is released (#63).
 
+The Docker image (GitHub issue #236) contains the same unmodified binary. It is built on the machine
+that runs it and never pushed to a public registry, so this is still use 1, not distribution.
+
 If we ever ship the binary ourselves (for example in a Docker image we publish), its licence and
 an offer of its source must go with it.
