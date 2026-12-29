@@ -99,9 +99,10 @@ export function checkBeforeRun(
 ) {
   const problems: string[] = [];
   if (!PASSWORD) problems.push('LOADTEST_PASSWORD is not set');
-  if (ACCOUNT_COUNT < accounts) {
+  // The last account is the live dashboard's (scripts/load/dashboard.ts, #264): never played with.
+  if (ACCOUNT_COUNT - 1 < accounts) {
     problems.push(
-      `${accounts} accounts are needed (${PREFIX}001 …), LOADTEST_COUNT is ${ACCOUNT_COUNT}`,
+      `${accounts + 1} accounts are needed (${PREFIX}001 …, the last for the dashboard), LOADTEST_COUNT is ${ACCOUNT_COUNT}`,
     );
   }
   const health = http.get(`${BASE_URL}/health`, { tags: { name: 'GET /health' } });

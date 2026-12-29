@@ -3520,3 +3520,23 @@ to the WebSocket (#222).
   passed a smoke run against a local server.
 - `scripts/load/bot-load.ts` removed; [bot-capacity.md](docs/bot-capacity.md) now uses
   scenarios A and G.
+
+## Step 124 — A live dashboard for load tests run locally (GitHub issue #264, part of #256)
+
+**Context:** k6's own dashboard graphs only its built-in metrics (the scenarios' metrics only in
+tables) and knows nothing of the server: a run's breaking point had to be matched by hand with
+the server's log.
+
+**Decision:**
+
+- `scripts/load/dashboard.ts` runs k6 with `--out json=-` (and `--quiet`: the progress bar
+  shares that output) and reads its measurements line by line; `load-tests/lib/live-stats.ts`
+  (pure, unit-tested) groups them in 5-second buckets: percentiles, counts, rates, and
+  breakdowns by tag.
+- One page (`load-tests/dashboard/index.html`), no libraries, no install: SVG charts, updates
+  every 2 s over server-sent events, light and dark, a table view of every chart. Only on
+  127.0.0.1.
+- The server's side from `/insights/summary` every 10 s, signed in as the last load-test
+  account, which the scenarios no longer use (a sign-in would end a player's session).
+- Saved as one HTML file with its numbers when k6 ends. Local only: a runner on Actions cannot
+  be reached while it runs (#261 keeps k6's page there).
