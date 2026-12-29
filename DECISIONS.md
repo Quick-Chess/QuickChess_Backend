@@ -3423,3 +3423,29 @@ asks only "Join this game?".
 **Tests:** `ws-spectators.test.ts`: two visitors get the same offer; `join` seats one as a player,
 `watch` makes the other a spectator who then sees the game start. **Docs:** api.md and
 websocket.md give the On/Off wording and who sends what.
+
+## Step 120 — A bot search checks the game's moves in one replay (GitHub issue #252)
+
+**Why:** found while preparing the bot calibration (#148). `buildSearchCommands` checked each
+move with `isLegalUciMove(fen, moves.slice(0, index), move)`, which replays the game from the
+start for every move: quadratic in the game's length. Measured on a developer machine: 66 ms at
+20 plies, 338 ms at 60, 818 ms at 100 and 1.36 s at 120, for every bot move. The work is
+synchronous, so it blocked the server's event loop (every human game waited) and counted on the
+bot's clock (in a 10+0.1 test match the bot lost every game on time, even at depth 1).
+
+**Decided:**
+
+- **`firstIllegalUciMove(fen, moves)`** in `chess-rules.ts` plays the moves once and returns the
+  index of the first illegal one (or -1). `buildSearchCommands` uses it, with the same error
+  ("Move N is not a legal UCI move") and still sends nothing when a move is refused.
+- **Just as strict.** A malformed move, a needless promotion suffix (`e2e4q`, which chess.js
+  would quietly ignore) or a missing one is refused: the move chess.js played, in UCI (`lan`),
+  must equal the one asked for.
+- The other checks (the engine's answer, the styles' move features) already replay the game only
+  once per bot move, so they stay as they are.
+
+**Tests:** `chess-rules.test.ts`: all legal, the first illegal move at the start, middle and end,
+malformed moves, promotion suffixes, agreement with `isLegalUciMove`, an invalid FEN, and 400
+plies checked in under 300 ms. `uci.test.ts`: the error names the right move, a needless suffix and
+a move after mate are refused, and a 300-ply game is built quickly with every move sent. With the
+old check, the 300-ply test fails.
