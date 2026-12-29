@@ -176,6 +176,31 @@ function playUciMoves(fen: string, moves: readonly string[]): Chess | null {
   return chess;
 }
 
+/**
+ * The index of the first move of `moves` that is not a legal UCI move where it is played, or -1
+ * when all are (GitHub issue #252). Replays the game once: checking each move with
+ * isLegalUciMove would replay it from the start for every move, quadratic in the game's length.
+ * As strict as isLegalUciMove: a malformed move or a wrong promotion suffix (e7e5q) is illegal.
+ * An invalid `fen` makes the first move illegal (0), or -1 with no moves.
+ */
+export function firstIllegalUciMove(fen: string, moves: readonly string[]): number {
+  if (moves.length === 0) return -1;
+  if (!isValidFen(fen)) return 0;
+  const chess = new Chess(fen);
+  for (const [index, uci] of moves.entries()) {
+    if (!UCI_MOVE.test(uci)) return index;
+    try {
+      // chess.js ignores a promotion piece on a move that doesn't promote: compare the move it
+      // played, in UCI, with the one asked for.
+      const played = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      if (played.lan !== uci) return index;
+    } catch {
+      return index;
+    }
+  }
+  return -1;
+}
+
 /** Is `uci` a legal move after `moves` from `fen`? (Engine answers are checked with this.) */
 export function isLegalUciMove(fen: string, moves: readonly string[], uci: string): boolean {
   const chess = playUciMoves(fen, moves);

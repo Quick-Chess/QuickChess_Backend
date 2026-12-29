@@ -8,7 +8,7 @@
  * Engine output is matched against strict patterns; anything else is ignored or, if it is the
  * answer itself, treated as a failure.
  */
-import { isLegalUciMove, isValidFen } from '../game/chess-rules.js';
+import { firstIllegalUciMove, isValidFen } from '../game/chess-rules.js';
 import {
   EngineRequestError,
   type EngineInfo,
@@ -39,11 +39,9 @@ export function buildSearchCommands(
   if (!FEN_CHARACTERS.test(request.fen) || !isValidFen(request.fen)) {
     throw new EngineRequestError('Not a valid position (FEN)');
   }
-  for (const [index, move] of moves.entries()) {
-    if (!UCI_MOVE.test(move) || !isLegalUciMove(request.fen, moves.slice(0, index), move)) {
-      throw new EngineRequestError(`Move ${index + 1} is not a legal UCI move`);
-    }
-  }
+  // One replay of the game (#252): checking each move from the start was quadratic.
+  const illegal = firstIllegalUciMove(request.fen, moves);
+  if (illegal !== -1) throw new EngineRequestError(`Move ${illegal + 1} is not a legal UCI move`);
   const multiPv = request.multiPv ?? 1;
   if (!Number.isInteger(multiPv) || multiPv < 1 || multiPv > MAX_MULTI_PV) {
     throw new EngineRequestError(`multiPv must be 1–${MAX_MULTI_PV}`);

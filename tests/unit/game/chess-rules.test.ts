@@ -2,6 +2,7 @@
 import {
   canCheckmate,
   ChessPosition,
+  firstIllegalUciMove,
   isLegalUciMove,
   isValidFen,
   describeUciMoves,
@@ -235,6 +236,71 @@ describe('UCI helpers', () => {
     expect(isLegalUciMove(START, [], '(none)')).toBe(false);
     expect(isLegalUciMove(START, ['e2e5'], 'e7e5')).toBe(false);
     expect(isLegalUciMove('not a fen', [], 'e2e4')).toBe(false);
+  });
+});
+
+describe('firstIllegalUciMove (one replay, #252)', () => {
+  const START = STARTING_FEN;
+  // Knights out and back: legal for as long as we like (chess.js doesn't end it on repetition).
+  const shuffle = (plies: number) =>
+    Array.from({ length: plies }, (_, i) => ['g1f3', 'g8f6', 'f3g1', 'f6g8'][i % 4]!);
+
+  it('-1 when every move is legal (or there are none)', () => {
+    expect(firstIllegalUciMove(START, [])).toBe(-1);
+    expect(firstIllegalUciMove(START, ['e2e4', 'e7e5', 'g1f3'])).toBe(-1);
+    expect(firstIllegalUciMove(START, shuffle(40))).toBe(-1);
+  });
+
+  it('the index of the first illegal move: at the start, in the middle, at the end', () => {
+    expect(firstIllegalUciMove(START, ['e2e5', 'e7e5'])).toBe(0);
+    expect(firstIllegalUciMove(START, ['e2e4', 'e7e5', 'e4e5', 'd7d5'])).toBe(2);
+    expect(firstIllegalUciMove(START, ['e2e4', 'e2e4'])).toBe(1); // the piece already moved
+    expect(firstIllegalUciMove(START, ['e7e5'])).toBe(0); // black's move on white's turn
+    expect(firstIllegalUciMove(START, [...shuffle(10), 'a1a8'])).toBe(10);
+  });
+
+  it('a malformed move is illegal', () => {
+    for (const bad of ['e2-e4', 'E2E4', 'e2e4 ', 'e2e4\nquit', '(none)', '', 'e2e4qq', 'e2e9']) {
+      expect(firstIllegalUciMove(START, ['g1f3', bad])).toBe(1);
+    }
+  });
+
+  it('as strict as isLegalUciMove about promotions: a needless suffix or a missing one is illegal', () => {
+    // White pawn on e7 about to promote; kings on e1 and a2.
+    const promote = '8/4P3/8/8/8/8/k7/4K3 w - - 0 1';
+    expect(firstIllegalUciMove(promote, ['e7e8q'])).toBe(-1);
+    expect(firstIllegalUciMove(promote, ['e7e8n'])).toBe(-1);
+    expect(firstIllegalUciMove(promote, ['e7e8'])).toBe(0);
+    expect(firstIllegalUciMove(START, ['e2e4q'])).toBe(0);
+    expect(firstIllegalUciMove(START, ['g1f3', 'e7e5q'])).toBe(1);
+    expect(isLegalUciMove(START, [], 'e2e4q')).toBe(false);
+  });
+
+  it('agrees with isLegalUciMove move by move', () => {
+    const games = [
+      ['e2e4', 'e7e5', 'g1f3', 'b8c6', 'f1b5', 'a7a6'],
+      ['d2d4', 'd7d5', 'c2c4', 'e7e6', 'b1c3', 'g8f6', 'c1g5'],
+      ['f2f3', 'e7e5', 'g2g4', 'd8h4', 'a2a3'], // a move after mate
+      ['e2e4', 'd7d5', 'e4d5', 'd8d5', 'e1e2', 'd5e5'],
+    ];
+    for (const moves of games) {
+      const expected = moves.findIndex(
+        (move, i) => !isLegalUciMove(START, moves.slice(0, i), move),
+      );
+      expect(firstIllegalUciMove(START, moves)).toBe(expected);
+    }
+  });
+
+  it('an invalid FEN: the first move is illegal (no moves: -1)', () => {
+    expect(firstIllegalUciMove('not a fen', ['e2e4'])).toBe(0);
+    expect(firstIllegalUciMove('not a fen', [])).toBe(-1);
+  });
+
+  it('a long game is checked in one replay: 400 plies well under the old cost of 60', () => {
+    const started = performance.now();
+    expect(firstIllegalUciMove(START, shuffle(400))).toBe(-1);
+    // The old check took about 340 ms at 60 plies and grew with the square of the length.
+    expect(performance.now() - started).toBeLessThan(300);
   });
 });
 

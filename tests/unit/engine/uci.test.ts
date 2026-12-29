@@ -77,10 +77,28 @@ describe('buildSearchCommands', () => {
     ['a move with a newline', ['e2e4\nquit']],
     ['a move that is legal only later', ['e7e5']],
     ['text', ['go infinite']],
+    ['a needless promotion suffix', ['e2e4q']],
+    ['a move after mate', ['f2f3', 'e7e5', 'g2g4', 'd8h4', 'a2a3']],
   ])('refuses %s in the moves', (_case, moves) => {
     expect(() =>
       buildSearchCommands({ fen: STARTING_FEN, moves, movetimeMs: 100 }, 100, INFO),
     ).toThrow(EngineRequestError);
+  });
+
+  it('names the first illegal move (counted from 1), wherever it is (#252)', () => {
+    const build = (moves: string[]) => () =>
+      buildSearchCommands({ fen: STARTING_FEN, moves, movetimeMs: 100 }, 100, INFO);
+    expect(build(['e2e5'])).toThrow('Move 1 is not a legal UCI move');
+    expect(build(['e2e4', 'e7e5', 'e4e5', 'e5e4'])).toThrow('Move 3 is not a legal UCI move');
+    expect(build(['e2e4', 'e7e5', 'g1f3', 'go'])).toThrow('Move 4 is not a legal UCI move');
+  });
+
+  it('a long game: all its moves go in the position command, checked in one replay (#252)', () => {
+    const moves = Array.from({ length: 300 }, (_, i) => ['g1f3', 'g8f6', 'f3g1', 'f6g8'][i % 4]!);
+    const started = performance.now();
+    const commands = buildSearchCommands({ fen: STARTING_FEN, moves, movetimeMs: 100 }, 100, INFO);
+    expect(performance.now() - started).toBeLessThan(300);
+    expect(commands).toContain(`position fen ${STARTING_FEN} moves ${moves.join(' ')}`);
   });
 
   it.each([
