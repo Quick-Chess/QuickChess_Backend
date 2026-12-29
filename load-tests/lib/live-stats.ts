@@ -423,3 +423,34 @@ export function parseThreshold(
   } else stat = name as 'max' | 'rate' | 'count';
   return { stat, limit: Number(limit), below: operator!.startsWith('<') };
 }
+
+/** One network address of this computer, as os.networkInterfaces() gives it. */
+export interface NetworkAddress {
+  address: string;
+  family: string | number;
+  internal: boolean;
+}
+
+/** A host that listens on every network of this computer. */
+export function isEveryNetwork(host: string): boolean {
+  return host === '0.0.0.0' || host === '::';
+}
+
+/**
+ * The dashboard's addresses to print (#269): this computer's first, then, when it listens on
+ * every network (DASHBOARD_HOST=0.0.0.0), one per IPv4 address on the local network.
+ */
+export function dashboardUrls(
+  host: string,
+  port: number,
+  interfaces: Record<string, NetworkAddress[] | undefined>,
+): string[] {
+  const url = (address: string) =>
+    `http://${address.includes(':') ? `[${address}]` : address}:${port}`;
+  if (!isEveryNetwork(host)) return [url(host)];
+  const local = Object.values(interfaces)
+    .flatMap((addresses) => addresses ?? [])
+    .filter((entry) => !entry.internal && (entry.family === 'IPv4' || entry.family === 4))
+    .map((entry) => url(entry.address));
+  return [url('127.0.0.1'), ...new Set(local)];
+}
