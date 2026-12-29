@@ -1,0 +1,38 @@
+# How to run the backend's containers (GitHub issue #236). The images are built from the Dockerfile.
+#
+#   docker compose up --build                 build and start the server (Ctrl+C stops it)
+#   docker compose run --build --rm migrate   apply new migrations to the database in .env
+#
+# Exactly one server per environment: live games are in its memory (issue #4).
+
+services:
+  server:
+    build:
+      context: .
+      target: runtime
+    image: quickchess-backend
+    # The same .env as `npm run dev`, read when the container is created; never part of the image.
+    # raw: values are passed exactly as written (otherwise Compose replaces a $ in a password), so
+    # no quotes around them.
+    env_file:
+      - path: .env
+        format: raw
+    # Wins over .env, whose path (if any) is for the machine itself, not for the container.
+    environment:
+      STOCKFISH_PATH: /usr/local/bin/stockfish
+    # PORT comes from .env. 127.0.0.1: only this machine can connect (in production, nginx).
+    ports:
+      - '127.0.0.1:${PORT}:${PORT}'
+    # The server gives itself 10 s to shut down (SHUTDOWN_TIMEOUT_MS); Docker kills it after this.
+    stop_grace_period: 15s
+
+  # Not started by `up`: only when run by name.
+  migrate:
+    profiles: [migrate]
+    build:
+      context: .
+      target: migrate
+    image: quickchess-backend-migrate
+    env_file:
+      - path: .env
+        format: raw

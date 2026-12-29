@@ -1,0 +1,30 @@
+# What `docker build` may read from this folder (the "build context"), GitHub issue #236.
+#
+# An allowlist: the first line excludes everything, the `!` lines let back in only what the
+# image needs. A new file in the repo (a secret, a dump, a large report) stays out of every
+# image unless someone adds it here on purpose.
+
+# 1. Exclude everything.
+*
+
+# 2. Installing the dependencies: the exact versions come from the lock file.
+!package.json
+!package-lock.json
+
+# 3. Compiling: `npm run build` runs `tsc -p tsconfig.build.json`, which extends tsconfig.json
+#    and compiles src/ only (no tests).
+!tsconfig.json
+!tsconfig.build.json
+!src/
+
+# 4. Installing Stockfish: the pinned version and its checksums are in this script.
+!scripts/install-stockfish.sh
+
+# 5. Running the migrations: `npm run db:migrate` reads the SQL files in drizzle/ and its settings
+#    from drizzle.config.ts.
+!drizzle/
+!drizzle.config.ts
+
+# 6. Never, even inside a folder let in above: environment files hold secrets.
+**/.env
+**/.env.*

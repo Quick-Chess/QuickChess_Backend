@@ -3520,3 +3520,33 @@ to the WebSocket (#222).
   passed a smoke run against a local server.
 - `scripts/load/bot-load.ts` removed; [bot-capacity.md](docs/bot-capacity.md) now uses
   scenarios A and G.
+
+## Step 124 — The backend in a Docker container (GitHub issue #265, part of #236)
+
+**Why:** one recorded way to build and run the server, with the same Node, system packages and Stockfish on every machine. Production will move to Docker too.
+
+**Decided (with the maintainer, 29 Dec 2026):**
+
+- **Two pull requests.** This one adds the images and changes nothing in production: `deploy.sh` still uses pm2 (Step 70). Moving production is GitHub issue #266. _Why:_ a merge deploys at once, so the image is tested before players depend on it. _Alternative:_ everything in one pull request, where any mistake affects live players.
+- **Base image `node:24-bookworm-slim`:** the Node version CI uses, and glibc like CI, so bcrypt's prebuilt binary and the official Stockfish run unchanged. _Alternatives:_ Debian 13 (newer; a later change of one line), Alpine (smaller, but musl instead of glibc).
+- **Separate stages for the production packages and Stockfish.** The server image only copies results, so nothing has to be cleaned up in it, and Docker reuses each stage until its own files change. _Alternative:_ installing both in the final stage.
+- **`npm ci --omit=dev --omit=optional`.** With `--omit=dev` alone, `drizzle-kit`, `tsx`, `esbuild` and `pglite` stay in: they are dev packages here, but also optional peers of better-auth and drizzle-orm. 110 packages instead of 128, about half the size. A package that needs one of its optional dependencies would miss it.
+- **Stockfish through `install-stockfish.sh`,** the same pinned version and checksum as on the server. The stage links it to `/usr/local/bin/stockfish`, so the path never contains the version, and an upgrade changes only the script. `COPY` follows that link, so the server image holds the engine itself there.
+- **`STOCKFISH_PATH` in `compose.yaml`,** not in `.env`: it is the same on every machine and not a secret, and an `.env` made for the machine itself keeps working.
+- **Health check on `/health/ready`,** every 30 seconds. _Alternative:_ `/health`, which doesn't query the database and would let the shared test database sleep; the cost was judged too small to matter.
+- **Migrations in their own image.** `drizzle-kit` is a dev package, so the server image can't run them. `docker compose up` never starts it.
+- **No PostgreSQL container:** contributors use the shared test database or their own PostgreSQL.
+- **`.env` passed with `format: raw`** (Compose 2.30 or newer), because Compose otherwise replaces a `$` inside a password. Cost: no quotes around values.
+- **An allowlist in `.dockerignore`:** a new secret or dump in the folder stays out of the images by default. Cost: a new file the build needs must be added.
+- **Exactly one server container:** live games are in memory (#4).
+- **Not published:** the images contain Stockfish (GPLv3), so they are built where they run.
+
+**Left for the production issue (#266):** restarting after a crash or reboot (pm2 does it today), log rotation, deleting old images, `GIT_COMMIT`, and showing why a migration failed: `drizzle-kit migrate` exits with 1 but printed no reason when tested.
+
+**Checked by hand** (no automated tests: no code in `src/` changed):
+
+- the server image: healthy, not root, app files read-only, no `.env`, source or dev tools, Stockfish 19 ready at its lower priority;
+- a wrong `STOCKFISH_PATH`: the engine code reports the engine as unavailable and keeps running;
+- `docker compose stop`: the full shutdown log, exit code 0;
+- the migrate image on a temporary database: all 14 migrations, a second run with nothing to do, and exit code 1 for a failing migration, an unreachable database and `USE_TEST_DATABASE=true`;
+- a game between two players and a bot game through the container, with the frontend.

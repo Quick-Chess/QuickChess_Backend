@@ -16,17 +16,19 @@ The game server of **QuickChess**: two people play a timed chess game in the bro
 
 ## Commands
 
-| Command                                 | What it does                                                                   |
-| --------------------------------------- | ------------------------------------------------------------------------------ |
-| `npm ci`                                | Install (Node 22+)                                                             |
-| `npm run dev`                           | Start with reload (`tsx watch src/server.ts`) on `PORT` (3000)                 |
-| `npm run check`                         | Everything CI checks except the build: typecheck, lint, format check, tests    |
-| `npm test` / `npm test -- tests/unit/x` | Jest (ESM, `--experimental-vm-modules`); a path or `-t "name"` narrows it      |
-| `npm run build` / `npm start`           | Compile to `dist/` (`tsconfig.build.json`) / run it                            |
-| `npm run lint:fix` / `npm run format`   | Fix lint / format with Prettier                                                |
-| `npm run db:generate`                   | After editing `src/db/schema/`: generate a migration in `drizzle/` (commit it) |
-| `npm run db:migrate`                    | Apply migrations (your own Postgres only; never the shared test DB)            |
-| `npm run db:cleanup-test`               | The nightly test-DB cleanup (run by a workflow, not by hand)                   |
+| Command                                   | What it does                                                                   |
+| ----------------------------------------- | ------------------------------------------------------------------------------ |
+| `npm ci`                                  | Install (Node 22+)                                                             |
+| `npm run dev`                             | Start with reload (`tsx watch src/server.ts`) on `PORT` (3000)                 |
+| `npm run check`                           | Everything CI checks except the build: typecheck, lint, format check, tests    |
+| `npm test` / `npm test -- tests/unit/x`   | Jest (ESM, `--experimental-vm-modules`); a path or `-t "name"` narrows it      |
+| `npm run build` / `npm start`             | Compile to `dist/` (`tsconfig.build.json`) / run it                            |
+| `npm run lint:fix` / `npm run format`     | Fix lint / format with Prettier                                                |
+| `npm run db:generate`                     | After editing `src/db/schema/`: generate a migration in `drizzle/` (commit it) |
+| `npm run db:migrate`                      | Apply migrations (your own Postgres only; never the shared test DB)            |
+| `npm run db:cleanup-test`                 | The nightly test-DB cleanup (run by a workflow, not by hand)                   |
+| `docker compose up --build`               | Run the server in a container with `.env` (#236; production still uses pm2)    |
+| `docker compose run --build --rm migrate` | `db:migrate` in a container (same rule: never the shared test DB)              |
 
 **Setup:** `cp .env.example .env`, keep `USE_TEST_DATABASE=true`, set `BETTER_AUTH_SECRET` (32+ random characters) and the default admin (`ADMIN_USERNAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`: created at startup if missing), `npm run dev`. The frontend dev server (port 5173) proxies `/api` and `/ws` here.
 
@@ -96,6 +98,7 @@ tests/             unit/ (mirrors src/) and integration/ (HTTP via supertest, re
 - Sign-in and sign-up are limited per IP address (#5: `RATE_LIMIT_SIGN_IN`, `RATE_LIMIT_SIGN_UP`; better-auth's limiter, in memory), read from nginx's `X-Real-IP`. Locally there is no such header, so every client shares one count: a restart resets it.
 - `GET /games/:id` is for the game's players only: anyone else, admins included, gets `404 GAME_NOT_FOUND` (#188). Joining a waiting game is open to anyone signed in with the link.
 - A finished game whose id is already saved is stored under a new id (#89).
+- Docker builds read only what `.dockerignore` lets in (an allowlist): a new file the build needs must be added there. A new Stockfish version changes only `scripts/install-stockfish.sh` ([docs/architecture.md](docs/architecture.md#docker)).
 - Windows: `tsx watch` can outlive its terminal and keep port 3000 busy; find the PID before starting another server.
 
 ## Workflow
