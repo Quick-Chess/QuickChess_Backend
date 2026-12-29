@@ -1,0 +1,230 @@
+# Bot strength calibration (GitHub issue #148): plays each bot level against Stockfish anchors
+# with fastchess and reports each level's measured Elo. Run by hand only (Actions → Bot
+# calibration → Run workflow): it takes hours of runner time and changes nothing by itself. The
+# results go into docs/bot-strength.md and BOT_LEVELS in a pull request.
+#
+# Each pairing ("L4-A1350": level 4 against Stockfish at UCI_Elo 1350; "L2-L3": level 2 against
+# level 3) is split into `shards` jobs that run at the same time, so no job nears GitHub's 6-hour
+# limit. The bot side moves exactly as on the server, styles included
+# (scripts/calibration/character-uci.ts). The last job merges the games and writes the report
+# (scripts/calibration/summarize.ts) to the run's summary; the PGNs are kept as artifacts.
+#
+# Downloads, each refused unless its SHA-256 matches: the pinned Stockfish
+# (scripts/install-stockfish.sh, as on the server), fastchess and the 8moves_v3 opening book.
+
+name: Bot calibration
+
+on:
+  workflow_dispatch:
+    inputs:
+      pairings:
+        description: 'Pairings, comma-separated: L<level>-A<anchor UCI_Elo> or L<level>-L<level>'
+        default: 'L7-A2400,L6-A2000,L5-A1650,L4-A1350,L3-A1320,L2-L3,L1-L2'
+        required: true
+      games:
+        description: 'Games per pairing (even; a multiple of 2 × shards)'
+        default: '500'
+        required: true
+      shards:
+        description: 'Jobs per pairing, run at the same time'
+        default: '2'
+        required: true
+      concurrency:
+        description: 'Games at once in each job (the runner has 4 cores)'
+        default: '4'
+        required: true
+      tc:
+        description: 'Time control for both sides (Stockfish calibrated UCI_Elo at 60+0.6)'
+        default: '60+0.6'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bot-calibration
+  cancel-in-progress: false
+
+env:
+  FASTCHESS_URL: https://github.com/Disservin/fastchess/releases/download/v1.8.3-alpha/fastchess-linux-x86-64.tar
+  FASTCHESS_SHA256: 7ab4879eda78de88f210d87c04c65f9ea274d20e18d4f1745c6a3ddd8ef35d7e
+  # official-stockfish/books, pinned to a commit.
+  BOOK_URL: https://raw.githubusercontent.com/official-stockfish/books/37751b08db745aa02babfa74056dd1168b9da803/8moves_v3.pgn.zip
+  BOOK_SHA256: 7e1e9dd118b4bb97d8a8b5b8a790c86e21f8509d59a27d2883767d94477be02e
+
+jobs:
+  plan:
+    name: Plan the jobs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      rounds: ${{ steps.plan.outputs.rounds }}
+    steps:
+      - name: Check the inputs and list the jobs
+        id: plan
+        env:
+          PAIRINGS: ${{ inputs.pairings }}
+          GAMES: ${{ inputs.games }}
+          SHARDS: ${{ inputs.shards }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          TC: ${{ inputs.tc }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "$GAMES" =~ ^[1-9][0-9]*$ ]] || fail "games must be a whole number"
+          [[ "$SHARDS" =~ ^[1-9][0-9]?$ ]] || fail "shards must be 1–99"
+          [[ "$CONCURRENCY" =~ ^[1-8]$ ]] || fail "concurrency must be 1–8"
+          [[ "$TC" =~ ^[0-9]+(\.[0-9]+)?(\+[0-9]+(\.[0-9]+)?)?$ ]] || fail "tc must look like 60+0.6"
+          (( GAMES % (2 * SHARDS) == 0 )) || fail "games must be a multiple of 2 × shards"
+          include=()
+          IFS=',' read -ra list <<< "$PAIRINGS"
+          for pairing in "${list[@]}"; do
+            pairing=$(echo "$pairing" | tr -d '[:space:]')
+            [[ "$pairing" =~ ^L[1-7]-(A[0-9]{4}|L[1-7])$ ]] || fail "\"$pairing\" is not L<level>-A<Elo> or L<level>-L<level>"
+            if [[ "$pairing" =~ -A([0-9]{4})$ ]]; then
+              (( BASH_REMATCH[1] >= 1320 && BASH_REMATCH[1] <= 3190 )) || fail "$pairing: Stockfish's UCI_Elo is 1320–3190"
+            fi
+            for shard in $(seq 1 "$SHARDS"); do
+              include+=("{\"pairing\":\"$pairing\",\"shard\":$shard}")
+            done
+          done
+          (( ${#include[@]} > 0 )) || fail "no pairings"
+          matrix="{\"include\":[$(IFS=,; echo "${include[*]}")]}"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "rounds=$(( GAMES / 2 / SHARDS ))" >> "$GITHUB_OUTPUT"
+          echo "Jobs: $matrix"
+
+  play:
+    name: ${{ matrix.pairing }} (shard ${{ matrix.shard }})
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install the pinned Stockfish (as on the server)
+        id: stockfish
+        run: |
+          path=$(bash scripts/install-stockfish.sh --prefix "$RUNNER_TEMP/stockfish" | tail -n 1)
+          echo "Installed: $path"
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+
+      - name: Download fastchess and the opening book (checksums checked)
+        id: tools
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL -o fastchess.tar "$FASTCHESS_URL"
+          echo "$FASTCHESS_SHA256  fastchess.tar" | sha256sum -c -
+          tar -xf fastchess.tar
+          curl -fsSL -o book.zip "$BOOK_URL"
+          echo "$BOOK_SHA256  book.zip" | sha256sum -c -
+          unzip -q book.zip
+          echo "fastchess=$RUNNER_TEMP/fastchess-linux-x86-64/fastchess" >> "$GITHUB_OUTPUT"
+          echo "book=$RUNNER_TEMP/8moves_v3.pgn" >> "$GITHUB_OUTPUT"
+
+      - name: Play
+        env:
+          PAIRING: ${{ matrix.pairing }}
+          SHARD: ${{ matrix.shard }}
+          ROUNDS: ${{ needs.plan.outputs.rounds }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          TC: ${{ inputs.tc }}
+          STOCKFISH: ${{ steps.stockfish.outputs.path }}
+          FASTCHESS: ${{ steps.tools.outputs.fastchess }}
+          BOOK: ${{ steps.tools.outputs.book }}
+        run: |
+          # One small launcher per level: fastchess starts it as the engine.
+          bot() {
+            local level=$1 launcher="$RUNNER_TEMP/bot-L$1.sh"
+            printf '#!/usr/bin/env bash\ncd %q\nSTOCKFISH_PATH=%q exec node --import tsx scripts/calibration/character-uci.ts --level %s\n' \
+              "$GITHUB_WORKSPACE" "$STOCKFISH" "$level" > "$launcher"
+            chmod +x "$launcher"
+            echo "-engine cmd=$launcher name=L$level"
+          }
+          level=${PAIRING:1:1}
+          opponent=${PAIRING#*-}
+          engines=$(bot "$level")
+          if [[ $opponent == A* ]]; then
+            elo=${opponent:1}
+            engines+=" -engine cmd=$STOCKFISH name=SF$elo option.UCI_LimitStrength=true option.UCI_Elo=$elo option.Threads=1 option.Hash=16"
+          else
+            engines+=" $(bot "${opponent:1}")"
+          fi
+          mkdir -p "out/$PAIRING"
+          # Word splitting of $engines is intended: the paths have no spaces.
+          # shellcheck disable=SC2086
+          "$FASTCHESS" $engines \
+            -each tc="$TC" proto=uci \
+            -openings file="$BOOK" format=pgn order=random \
+            -srand "$(( 148000 + SHARD ))" \
+            -repeat -rounds "$ROUNDS" -concurrency "$CONCURRENCY" \
+            -draw movenumber=40 movecount=8 score=10 \
+            -resign movecount=3 score=1000 twosided=true \
+            -maxmoves 200 \
+            -recover \
+            -pgnout file="out/$PAIRING/shard-$SHARD.pgn" \
+            -ratinginterval 50 | tee "out/$PAIRING/shard-$SHARD.log"
+
+      - name: Keep the games
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: games-${{ matrix.pairing }}-${{ matrix.shard }}
+          path: out/
+          retention-days: 90
+
+  report:
+    name: Report
+    needs: play
+    if: always() && needs.play.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: games-*
+          path: games
+          merge-multiple: true
+
+      - name: Summarize
+        env:
+          PAIRINGS: ${{ inputs.pairings }}
+          GAMES: ${{ inputs.games }}
+          TC: ${{ inputs.tc }}
+        run: |
+          {
+            echo "## Bot calibration"
+            echo
+            echo "Pairings: \`$PAIRINGS\`, $GAMES games each, tc $TC."
+            echo
+            npx tsx scripts/calibration/summarize.ts games
+          } | tee report.md >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calibration-report
+          path: |
+            report.md
+            games/
+          retention-days: 90

@@ -3449,3 +3449,49 @@ malformed moves, promotion suffixes, agreement with `isLegalUciMove`, an invalid
 plies checked in under 300 ms. `uci.test.ts`: the error names the right move, a needless suffix and
 a move after mate are refused, and a 300-ply game is built quickly with every move sent. With the
 old check, the 300-ply test fails.
+
+## Step 121 — The bot calibration workflow (GitHub issue #254, part of #148)
+
+**Why:** the bot levels' ≈Elo values are estimates. #148 measures them against Stockfish anchors with fastchess. This step adds the tooling. The results and the adjusted `BOT_LEVELS` follow in their own pull request, once a run has finished.
+
+**Decided (with the maintainer, 29 Dec 2026):**
+
+- **On GitHub Actions, by hand** (`bot-calibration.yml`, `workflow_dispatch` only): never on the production server, and not on a developer machine for hours. The repository is public, so the runner time is free.
+- **500 games per pairing.** Each pairing is split over 2 jobs (`shards`) that run at the same time, so no job nears the 6-hour limit. All inputs can be changed per run: pairings, games, shards, games at once, and time control.
+- **The bot plays as on the server, styles included.** `scripts/calibration/character-uci.ts` is a small UCI engine built from the server's own code: `resolveBotStrength`, `searchLimitsFor`, MultiPV, `chooseStyledMove` and `UciEngine`. It imports the modules directly, not `engine/index.ts`, which loads the server's settings.
+- **Anchors and chain:**
+  - levels 4–7 play Stockfish at `UCI_Elo` 1350 / 1650 / 2000 / 2400;
+  - levels 1–3 are chained: 3 against 1320, 2 against 3, 1 against 2.
+- **Time control:** 60+0.6, where Stockfish's `UCI_Elo` is calibrated.
+- **Opening book:** `8moves_v3`, balanced.
+- **Downloads pinned by SHA-256:**
+  - fastchess v1.8.3-alpha (Linux x86-64);
+  - the book, at commit `37751b0` of `official-stockfish/books`;
+  - Stockfish, as on the server (`install-stockfish.sh`).
+- **The report counts losses on time.** A smoke run showed what happens when the bot's per-move overhead outgrows its clock. The quadratic move check (#252) caused that; with it fixed, losses on time should stay near 0, and the column makes it visible if they don't.
+
+**Tests:** `tests/unit/scripts/calibration.test.ts` (58 tests):
+
+- the adapter on the fake engine:
+  - the handshake;
+  - each level's settings;
+  - the depth limit for levels 1–3;
+  - MultiPV for styled characters;
+  - the same move as `chooseStyledMove` with the same seed;
+  - the tolerance respected;
+  - deterministic;
+  - the clock budget from `wtime`/`btime`;
+  - `position fen`;
+  - a new game id per `ucinewgame`;
+  - the score in the info line;
+  - an engine failure;
+- the Elo maths:
+  - parsing pairings;
+  - counting results and losses on time from PGN;
+  - the Elo difference and its margin;
+  - chains in any order;
+  - averaging several pairings;
+  - unreachable chains and loops;
+  - the report.
+
+**Checked by hand:** short local fastchess matches with the real Stockfish 19: level 4 against the 1350 anchor, and level 1 against level 2.
