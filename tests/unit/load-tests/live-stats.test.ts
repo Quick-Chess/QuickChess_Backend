@@ -4,6 +4,8 @@
  */
 import { describe, expect, it } from '@jest/globals';
 import {
+  dashboardUrls,
+  isEveryNetwork,
   LiveStats,
   parseK6Line,
   parseThreshold,
@@ -427,5 +429,44 @@ describe('serverEvents', () => {
       'critical: The database is not answering',
     ]);
     expect(texts(ok(0, { databaseUp: false }), ok(10_000, { databaseUp: false }))).toEqual([]);
+  });
+});
+
+describe('dashboardUrls (#269)', () => {
+  const interfaces = {
+    'Wi-Fi': [
+      { address: 'fe80::1', family: 'IPv6', internal: false },
+      { address: '192.168.1.3', family: 'IPv4', internal: false },
+    ],
+    Ethernet: [{ address: '10.0.0.7', family: 4, internal: false }],
+    Loopback: [{ address: '127.0.0.1', family: 'IPv4', internal: true }],
+    Down: undefined,
+  };
+
+  it('this computer only, by default', () => {
+    expect(dashboardUrls('127.0.0.1', 5680, interfaces)).toEqual(['http://127.0.0.1:5680']);
+  });
+
+  it('every network: this computer, then each IPv4 address on the network', () => {
+    expect(dashboardUrls('0.0.0.0', 5680, interfaces)).toEqual([
+      'http://127.0.0.1:5680',
+      'http://192.168.1.3:5680',
+      'http://10.0.0.7:5680',
+    ]);
+  });
+
+  it('one chosen address, IPv6 in brackets', () => {
+    expect(dashboardUrls('192.168.1.3', 5681, interfaces)).toEqual(['http://192.168.1.3:5681']);
+    expect(dashboardUrls('::1', 5680, interfaces)).toEqual(['http://[::1]:5680']);
+  });
+
+  it('no network: only this computer', () => {
+    expect(dashboardUrls('::', 5680, {})).toEqual(['http://127.0.0.1:5680']);
+  });
+
+  it('isEveryNetwork', () => {
+    expect(isEveryNetwork('0.0.0.0')).toBe(true);
+    expect(isEveryNetwork('::')).toBe(true);
+    expect(isEveryNetwork('127.0.0.1')).toBe(false);
   });
 });

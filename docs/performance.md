@@ -186,6 +186,12 @@ npx tsx scripts/load/dashboard.ts load-tests/scenarios/human-games.ts
 The settings are the same as for `k6 run` (from the environment; anything after the scenario
 goes to k6 as it is). `K6` defaults to `k6` on the PATH, `DASHBOARD_PORT` to 5680.
 
+**From another device on the same Wi-Fi (#269):** add `DASHBOARD_HOST=0.0.0.0`. The script then
+prints the page's address on the network (e.g. `http://192.168.1.3:5680`) to open on a laptop or
+phone; the first time, Windows may ask to let Node.js through its firewall on private networks.
+Anyone on that network can read the page: it only reads, with no password or sign-in cookie.
+The default, `127.0.0.1`, keeps it to this computer.
+
 - **What players feel:** p50, p95 and p99 every 5 s of each scenario metric
   (`move_round_trip`, `bot_answer`, `pair_time`, …) with the threshold's limit drawn.
 - **Load and problems:** virtual users, moves and requests per second, games, failed steps,

@@ -10,6 +10,8 @@
  *
  *   K6              the k6 program (default: k6, on the PATH)
  *   DASHBOARD_PORT  the page's port (default 5680)
+ *   DASHBOARD_HOST  where it listens: 127.0.0.1, this computer only (the default), or 0.0.0.0,
+ *                   every device on the same network too (#269)
  *
  * How it works:
  * - k6 runs with `--out json=-`: every measurement as one JSON line on its output, grouped here
@@ -21,7 +23,9 @@
  * - When k6 ends, the final page is saved in load-tests/results/ to open later, and the page
  *   keeps being served until Ctrl+C.
  *
- * The page listens only on 127.0.0.1, so nobody else on the network can read it.
+ * By default the page listens only on 127.0.0.1, so nobody else on the network can read it. With
+ * DASHBOARD_HOST=0.0.0.0 anyone on the same network can: the page and its feed only read, and
+ * hold no password or sign-in cookie.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -31,6 +35,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { accountName, DEFAULT_PREFIX } from '../../load-tests/lib/accounts.js';
 import {
+  dashboardUrls,
+  isEveryNetwork,
   LiveStats,
   parseK6Line,
   parseThreshold,
@@ -53,6 +59,8 @@ if (!scenario) {
 
 const K6 = process.env.K6 ?? 'k6';
 const PORT = Number(process.env.DASHBOARD_PORT ?? 5680);
+const HOST = process.env.DASHBOARD_HOST?.trim() || '127.0.0.1';
+const URLS = dashboardUrls(HOST, PORT, os.networkInterfaces());
 const BASE_URL = (process.env.BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
 const ORIGIN = process.env.ORIGIN ?? 'http://localhost:5173';
 const PREFIX = process.env.LOADTEST_PREFIX ?? DEFAULT_PREFIX;
@@ -144,8 +152,14 @@ server.on('error', (error: NodeJS.ErrnoException) => {
 
 let k6: ChildProcess | undefined;
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Live dashboard: http://127.0.0.1:${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Live dashboard: ${URLS[0]}`);
+  if (isEveryNetwork(HOST)) {
+    for (const url of URLS.slice(1)) console.log(`  on this network: ${url}`);
+    console.log(
+      '  Anyone on this network can read it (DASHBOARD_HOST). It only reads, no password.',
+    );
+  }
   k6 = startK6();
 });
 
@@ -210,7 +224,7 @@ function startK6(): ChildProcess {
       void readServer().finally(() => {
         push();
         saveFinalPage();
-        console.log(`\nThe dashboard is still at http://127.0.0.1:${PORT}. Ctrl+C to stop.`);
+        console.log(`\nThe dashboard is still at ${URLS.join(' and ')}. Ctrl+C to stop.`);
       });
     }, 1000);
   });
