@@ -19,28 +19,19 @@ and bot games stay off.
 
 ## The test
 
-`scripts/load/bot-load.ts` plays two phases of real games against a server:
+The k6 load tests ([performance.md](performance.md), GitHub issue #257) replace the first
+script, `scripts/load/bot-load.ts` (#63). That script stopped working when taking a seat moved
+to the WebSocket (#222) and was removed. Compare two runs on a **production-like instance** (the
+same EC2 type) with `BOT_GAMES_ENABLED=true`:
 
-1. **Baseline:** 4 games between throwaway accounts, a move every 1.5 s each.
-2. **Loaded:** the same, plus 3 games against the computer at level 8 (the pool full).
+1. **Baseline:** scenario A alone, `load-tests/scenarios/human-games.ts` with `PROFILE=load`.
+2. **Loaded:** the same games plus bot games at once: `load-tests/scenarios/soak.ts` with
+   `SOAK_MINUTES=15`, `HUMAN_GAMES` as in step 1, `BOT_GAMES` = `MAX_BOT_GAMES` and
+   `LEVELS=8` (the longest think).
 
-It reports the human move round trip (sent → the server's new state) as p50, p95 and p99 for
-each phase, and the computer's answer time.
-
-**Target:** the p95 human move round trip rises by **under 50 ms** with the bot games running.
-
-Run it against a **production-like instance**: the same EC2 type, its own database and
-`BOT_GAMES_ENABLED=true`. Never run it against production, because it signs up accounts and
-plays real games.
-
-```bash
-npx tsx scripts/load/bot-load.ts --api http://<host>:3000 --origin <a CORS_ORIGINS entry> --out results.json
-# meanwhile, on that server:
-top -b -d 5 | grep -E 'node|stockfish'
-```
-
-Options: `--human-games`, `--bot-games`, `--bot-level`, `--seconds` (each phase, default 120),
-`--move-every-ms`, `--target-ms`. The command exits with 0 when the target is met, 1 when not.
+**Target:** the p95 `move_round_trip` of the games between people rises by **under 50 ms**
+with the bot games running. Scenario B on its own (`bot-games.ts`, stress) finds how many bot
+games the engine pool answers in time (`bot_answer`).
 
 **When the target isn't met,** lower `BOT_MAX_MOVETIME_MS` or `MAX_BOT_GAMES` and run it again.
 The decision is to keep the current server size (#16). Record each run below.
