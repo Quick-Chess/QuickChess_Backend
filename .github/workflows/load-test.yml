@@ -9,6 +9,9 @@
 #   variable LOADTEST_ORIGIN    an origin in the server's CORS_ORIGINS (used when origin is empty)
 #   variable LOADTEST_COUNT     how many accounts exist (loadtest-001 …)
 #
+# The report is in the run's summary; the artifact also has dashboard.html, the k6 web dashboard
+# (graphs over the run, #260).
+#
 # Download, refused unless its SHA-256 matches: the pinned k6 release.
 
 name: Load test
@@ -113,6 +116,11 @@ jobs:
           ORIGIN: ${{ inputs.origin || vars.LOADTEST_ORIGIN }}
           LOADTEST_COUNT: ${{ vars.LOADTEST_COUNT }}
           LOADTEST_PASSWORD: ${{ secrets.LOADTEST_PASSWORD }}
+          # The k6 web dashboard (#260): graphs over the whole run, saved as one HTML page at the end
+          # (nobody can open the runner during the run). A point every 10 s.
+          K6_WEB_DASHBOARD: 'true'
+          K6_WEB_DASHBOARD_EXPORT: load-tests/results/dashboard.html
+          K6_WEB_DASHBOARD_PERIOD: 10s
         run: |
           set -euo pipefail
           if [ -z "$BASE_URL" ] || [ -z "$ORIGIN" ]; then
@@ -142,12 +150,18 @@ jobs:
           else
             echo "No report: the run stopped before k6 finished." >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [ -f load-tests/results/dashboard.html ]; then
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "The graphs: download the artifact below and open \`dashboard.html\`." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Keep the report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: load-test-${{ inputs.scenario }}-${{ inputs.profile }}
-          path: load-tests/results/summary.*
+          path: |
+            load-tests/results/summary.*
+            load-tests/results/dashboard.html
           if-no-files-found: ignore
           retention-days: 90
