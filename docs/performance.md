@@ -85,8 +85,9 @@ Other settings: `THINK_MIN_MS`, `THINK_MAX_MS`, `PLIES` (moves per game), `LEVEL
 
 ## The load-test accounts
 
-Every VU owns **two accounts**, so a test with N users at its peak needs **2 × N accounts**
-(scenario C: one more user for the host). They are `loadtest-001`, `loadtest-002`, …, all with
+Every VU owns **two accounts**, so a test with N users at its peak needs **2 × N + 1 accounts**
+(scenario C: one more user for the host). The last account (`loadtest-<LOADTEST_COUNT>`) is never
+played with: [the live dashboard](#the-live-dashboard) signs in with it. They are `loadtest-001`, `loadtest-002`, …, all with
 one password. Each account may have one game at a time, and a sign-in ends the account's other
 sessions, so **never run two load tests at once** (the workflow allows one at a time).
 
@@ -142,6 +143,37 @@ k6 run --env BASE_URL=https://<api> --env ORIGIN=https://<origin> --env LOADTEST
 The report is printed and written to `load-tests/results/summary.md` and `summary.json`
 (git-ignored). Against a local server (`npm run dev`), the defaults need only
 `LOADTEST_PASSWORD` and `LOADTEST_COUNT`.
+
+### The live dashboard
+
+`scripts/load/dashboard.ts` (#264) runs k6 and draws the run as it happens, at
+http://127.0.0.1:5680, with the server's own numbers beside it. Nothing to install: one page,
+no libraries.
+
+```bash
+export LOADTEST_PASSWORD='<the password>' K6=<path to k6> BASE_URL=https://<api> \
+  ORIGIN=https://<origin> LOADTEST_COUNT=1000 PROFILE=stress
+npx tsx scripts/load/dashboard.ts load-tests/scenarios/human-games.ts
+```
+
+The settings are the same as for `k6 run` (from the environment; anything after the scenario
+goes to k6 as it is). `K6` defaults to `k6` on the PATH, `DASHBOARD_PORT` to 5680.
+
+- **What players feel:** p50, p95 and p99 every 5 s of each scenario metric
+  (`move_round_trip`, `bot_answer`, `pair_time`, …) with the threshold's limit drawn.
+- **Load and problems:** virtual users, moves and requests per second, games, failed steps,
+  refusals, server error messages; tables by step, refusal reason, error code, endpoint and bot
+  level.
+- **The server:** every 10 s, `/insights/summary` read as the last account: CPU and memory
+  (from #262; older servers show none), swap, event-loop delay, database time, connections,
+  live games and the server's own request times. And this computer's CPU: near 100 % means k6
+  is the bottleneck, not the server.
+- **Events:** a restart, the server not answering, swap rising, CPU at 90 %, memory under
+  100 MB, a threshold crossed, k6's warnings.
+
+When k6 finishes, the page is saved with all its numbers as
+`load-tests/results/live-dashboard-<scenario>-<profile>-<time>.html` (git-ignored): it opens
+without the script. The script keeps serving until Ctrl+C; Ctrl+C during the run stops k6 first.
 
 ### The order of runs (issue #258)
 

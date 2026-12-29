@@ -505,7 +505,8 @@ export async function matchmake(): Promise<void> {
  * by the limit per address (counted in `refused`), anything else a failure.
  */
 export function signInOnce(): void {
-  const account = 1 + Math.floor(random() * ACCOUNT_COUNT);
+  // Never the last account: the live dashboard's (#264).
+  const account = 1 + Math.floor(random() * Math.max(1, ACCOUNT_COUNT - 1));
   const response = request(
     'POST',
     '/api/auth/sign-in/username',

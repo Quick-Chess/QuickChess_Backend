@@ -1,0 +1,1371 @@
+<!doctype html>
+<!--
+  The live load-test dashboard (GitHub issue #264), served by scripts/load/dashboard.ts. Live
+  updates arrive as Server-Sent Events from /events; a page saved after the run carries them in
+  window.__SNAPSHOT__ instead (the line below is replaced). No libraries: the charts are SVG.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>QuickChess load test</title>
+    <!--SNAPSHOT-->
+    <style>
+      :root {
+        color-scheme: light;
+        --plane: #f9f9f9;
+        --surface: #ffffff;
+        --ink: #191919;
+        --ink-2: #666666;
+        --grid: #e7e7e7;
+        --axis: #c2c2c2;
+        --ring: rgba(11, 11, 11, 0.1);
+        --s1: #257de0;
+        --s2: #f47230;
+        --s3: #00b894;
+        --s4: #f2a600;
+        --q50: #84b9f3;
+        --q95: #257de0;
+        --q99: #0f4a96;
+        --good: #0aac23;
+        --warning: #fbb315;
+        --serious: #f18a59;
+        --critical: #dc3c3d;
+        --good-ink: #006c10;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --plane: #0b0b0b;
+        --surface: #191919;
+        --ink: #efefef;
+        --ink-2: #9c9c9c;
+        --grid: #303030;
+        --axis: #474747;
+        --ring: rgba(255, 255, 255, 0.1);
+        --s1: #338ced;
+        --s2: #e76624;
+        --s3: #00a888;
+        --s4: #d28e05;
+        --q50: #1b64be;
+        --q95: #338ced;
+        --q99: #9dc8f7;
+        --good-ink: #53c556;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--plane);
+        color: var(--ink);
+        font:
+          14px/1.45 system-ui,
+          -apple-system,
+          'Segoe UI',
+          sans-serif;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        align-items: center;
+        padding: 12px 24px;
+        background: var(--surface);
+        border-bottom: 1px solid var(--ring);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 17px;
+        font-weight: 600;
+      }
+      .muted {
+        color: var(--ink-2);
+      }
+      .pill {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+        padding: 2px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--ring);
+        font-weight: 600;
+        font-size: 13px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        display: inline-block;
+      }
+      .spacer {
+        flex: 1;
+      }
+      button {
+        font: inherit;
+        color: var(--ink);
+        background: var(--surface);
+        border: 1px solid var(--ring);
+        border-radius: 6px;
+        padding: 3px 10px;
+        cursor: pointer;
+      }
+      button:focus-visible,
+      .chart svg:focus-visible {
+        outline: 2px solid var(--s1);
+        outline-offset: 2px;
+      }
+      main {
+        padding: 20px 24px 48px;
+        max-width: 1600px;
+        margin: 0 auto;
+      }
+      h2 {
+        font-size: 15px;
+        font-weight: 600;
+        margin: 28px 0 10px;
+      }
+      h2 .muted {
+        font-weight: 400;
+        font-size: 13px;
+      }
+      .tiles {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+        gap: 12px;
+      }
+      .tile,
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--ring);
+        border-radius: 10px;
+      }
+      .tile {
+        padding: 12px 14px;
+      }
+      .tile .label {
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      .tile .value {
+        font-size: 26px;
+        font-weight: 600;
+        margin-top: 2px;
+      }
+      .tile .sub {
+        color: var(--ink-2);
+        font-size: 12px;
+        min-height: 18px;
+      }
+      .status {
+        font-size: 12px;
+        font-weight: 600;
+        display: inline-flex;
+        gap: 4px;
+        align-items: center;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 520px), 1fr));
+        gap: 12px;
+      }
+      .card {
+        padding: 12px 14px 8px;
+        min-width: 0;
+      }
+      .card-head {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+      }
+      .card-head h3 {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .card-head .spacer {
+        flex: 1;
+      }
+      .card-head button {
+        font-size: 12px;
+        padding: 1px 8px;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 14px;
+        margin: 4px 0 2px;
+        color: var(--ink-2);
+        font-size: 12px;
+      }
+      .legend span {
+        display: inline-flex;
+        gap: 6px;
+        align-items: center;
+      }
+      .swatch {
+        width: 14px;
+        height: 3px;
+        border-radius: 2px;
+        display: inline-block;
+      }
+      .chart {
+        position: relative;
+      }
+      .chart svg {
+        display: block;
+        width: 100%;
+        overflow: visible;
+      }
+      .chart text {
+        fill: var(--ink-2);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+      }
+      .tooltip {
+        position: absolute;
+        pointer-events: none;
+        background: var(--surface);
+        border: 1px solid var(--ring);
+        border-radius: 8px;
+        padding: 6px 9px;
+        font-size: 12px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+        white-space: nowrap;
+        z-index: 3;
+      }
+      .tooltip b {
+        font-weight: 600;
+      }
+      .empty {
+        color: var(--ink-2);
+        font-size: 13px;
+        padding: 36px 0;
+        text-align: center;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        text-align: right;
+        padding: 5px 8px;
+        border-bottom: 1px solid var(--grid);
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      th {
+        color: var(--ink-2);
+        font-weight: 500;
+      }
+      .table-wrap {
+        max-height: 260px;
+        overflow: auto;
+      }
+      .events {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 320px;
+        overflow: auto;
+      }
+      .events li {
+        display: grid;
+        grid-template-columns: 70px 92px 1fr;
+        gap: 8px;
+        padding: 6px 4px;
+        border-bottom: 1px solid var(--grid);
+        font-size: 13px;
+      }
+      .notice {
+        margin: 12px 0 0;
+        color: var(--ink-2);
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>QuickChess load test</h1>
+      <span id="run" class="muted"></span>
+      <span id="status" class="pill"></span>
+      <span id="elapsed" class="muted"></span>
+      <span class="spacer"></span>
+      <span id="live" class="muted"></span>
+      <button id="theme" type="button">Dark</button>
+    </header>
+    <main>
+      <section class="tiles" id="tiles" aria-label="Now"></section>
+
+      <h2>Load</h2>
+      <div class="grid" id="load"></div>
+
+      <h2>
+        What players feel
+        <span class="muted">· p50 / p95 / p99 every 5 s, limit from the scenario's threshold</span>
+      </h2>
+      <div class="grid" id="experience"></div>
+      <p class="notice" id="not-measured"></p>
+
+      <h2>Problems</h2>
+      <div class="grid" id="problems"></div>
+      <div class="grid" id="breakdowns" style="margin-top: 12px"></div>
+
+      <h2>The server <span class="muted" id="server-note"></span></h2>
+      <div class="grid" id="server"></div>
+
+      <h2>Events</h2>
+      <div class="card"><ul class="events" id="events"></ul></div>
+
+      <h2>The whole run</h2>
+      <div class="card"><div class="table-wrap" style="max-height: none" id="totals"></div></div>
+    </main>
+
+    <script>
+      'use strict';
+
+      // ── State ────────────────────────────────────────────────────────────────
+      const state = {
+        meta: null,
+        buckets: new Map(),
+        totals: null,
+        thresholds: {},
+        server: [],
+        local: [],
+        events: [],
+        connected: false,
+      };
+
+      // ── Theme (follows the computer, the button overrides) ─────────────────────
+      const root = document.documentElement;
+      const stored = localStorage.getItem('qc-load-theme');
+      const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
+      setTheme(stored ?? (prefersDark ? 'dark' : 'light'));
+      function setTheme(theme) {
+        root.dataset.theme = theme;
+        document.getElementById('theme').textContent = theme === 'dark' ? 'Light' : 'Dark';
+        document
+          .getElementById('theme')
+          .setAttribute('aria-label', `Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`);
+      }
+      document.getElementById('theme').addEventListener('click', () => {
+        const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        localStorage.setItem('qc-load-theme', next);
+        setTheme(next);
+        render();
+      });
+      const css = (name) => getComputedStyle(root).getPropertyValue(name).trim();
+
+      // ── Formatting ────────────────────────────────────────────────────────────
+      const fmtMs = (v) =>
+        v == null || Number.isNaN(v)
+          ? '–'
+          : v >= 10000
+            ? `${(v / 1000).toFixed(1)} s`
+            : v >= 1000
+              ? `${(v / 1000).toFixed(2)} s`
+              : `${v >= 100 ? Math.round(v) : v.toFixed(v >= 10 ? 0 : 1)} ms`;
+      const fmtNum = (v, digits = 1) =>
+        v == null || Number.isNaN(v)
+          ? '–'
+          : Number.isInteger(v)
+            ? v.toLocaleString()
+            : v.toLocaleString(undefined, { maximumFractionDigits: digits });
+      const fmtPct = (v) =>
+        v == null || Number.isNaN(v) ? '–' : `${v < 10 ? v.toFixed(2) : v.toFixed(1)} %`;
+      const fmtMb = (v) => (v == null ? '–' : `${Math.round(v).toLocaleString()} MB`);
+      const fmtClock = (t) =>
+        new Date(t).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      function fmtElapsed(ms) {
+        const s = Math.max(0, Math.round(ms / 1000));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const sec = String(s % 60).padStart(2, '0');
+        return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
+      }
+      const el = (tag, attrs = {}, ...children) => {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(attrs)) {
+          if (key === 'class') node.className = value;
+          else if (key === 'style') node.style.cssText = value;
+          else node.setAttribute(key, value);
+        }
+        for (const child of children) node.append(child);
+        return node;
+      };
+      const STATUS = {
+        good: { icon: '✓', label: 'OK', color: '--good' },
+        info: { icon: 'ℹ', label: 'Info', color: '--s1' },
+        warning: { icon: '▲', label: 'Warning', color: '--warning' },
+        critical: { icon: '✕', label: 'Critical', color: '--critical' },
+      };
+      const statusBadge = (level) => {
+        const s = STATUS[level];
+        return el(
+          'span',
+          { class: 'status' },
+          el('span', { class: 'dot', style: `background:var(${s.color})` }),
+          `${s.icon} ${s.label}`,
+        );
+      };
+
+      // ── Data → series ──────────────────────────────────────────────────────────
+      const bucketSeconds = () => (state.meta?.bucketMs ?? 5000) / 1000;
+      function completeBuckets() {
+        const list = [...state.buckets.values()].sort((a, b) => a.t - b.t);
+        if (state.meta?.status !== 'running') return list;
+        const cutoff = Date.now() - (state.meta?.bucketMs ?? 5000) - 1500;
+        return list.filter((b) => b.t <= cutoff);
+      }
+      const trend = (metric, stat) => (b) => b.trends[metric]?.[stat];
+      const perSecond = (metric) => (b) => (b.counters[metric] ?? 0) / bucketSeconds();
+      const ratePct = (metric) => (b) => {
+        const r = b.rates[metric];
+        return r && r.total > 0 ? (r.fails / r.total) * 100 : undefined;
+      };
+      const has = (metric) =>
+        !!state.totals &&
+        (state.totals.trends[metric] ||
+          state.totals.counters[metric] !== undefined ||
+          state.totals.rates[metric]);
+
+      function thresholdOf(metric, stat) {
+        for (const expression of state.thresholds[metric] ?? []) {
+          const m = /^\s*(p\((\d+)\)|med|rate)\s*(<=|<)\s*([\d.]+)\s*$/.exec(expression);
+          if (!m) continue;
+          const s = m[1] === 'med' ? 'p50' : m[1] === 'rate' ? 'rate' : `p${m[2]}`;
+          if (s === stat) return Number(m[4]);
+        }
+        return undefined;
+      }
+
+      // ── The line chart ─────────────────────────────────────────────────────────
+      const HEIGHT = 190;
+      const PAD = { top: 10, right: 64, bottom: 24, left: 52 };
+
+      function niceTicks(max, count = 4, minStep = 0) {
+        if (!(max > 0)) return [0, 1];
+        const raw = Math.max(max / count, minStep);
+        const power = 10 ** Math.floor(Math.log10(raw));
+        const step = [1, 2, 2.5, 5, 10].map((f) => f * power).find((s) => s >= raw) ?? raw;
+        const ticks = [];
+        for (let v = 0; v <= max + step * 0.001; v += step) ticks.push(Number(v.toPrecision(12)));
+        if (ticks.at(-1) < max) ticks.push(Number((ticks.at(-1) + step).toPrecision(12)));
+        return ticks;
+      }
+
+      /**
+       * A card with a line chart: series [{ label, color (css var), points: [[t, v]] }], one
+       * y axis (one unit), an optional limit line, hover / keyboard crosshair, a table view.
+       */
+      function chartCard(container, spec) {
+        const id = spec.id;
+        let card = container.querySelector(`[data-chart="${id}"]`);
+        if (!card) {
+          card = el('div', { class: 'card', 'data-chart': id });
+          const toggle = el('button', { type: 'button', 'aria-pressed': 'false' }, 'Table');
+          toggle.addEventListener('click', () => {
+            card.dataset.table = card.dataset.table === '1' ? '' : '1';
+            toggle.setAttribute('aria-pressed', card.dataset.table === '1' ? 'true' : 'false');
+            toggle.textContent = card.dataset.table === '1' ? 'Chart' : 'Table';
+            drawChart(card, card.spec);
+          });
+          card.append(
+            el(
+              'div',
+              { class: 'card-head' },
+              el('h3', {}, spec.title),
+              el('span', { class: 'muted', style: 'font-size:12px' }, spec.unitLabel ?? ''),
+              el('span', { class: 'spacer' }),
+              toggle,
+            ),
+            el('div', { class: 'legend' }),
+            el('div', { class: 'chart' }),
+          );
+          container.append(card);
+        }
+        card.spec = spec;
+        drawChart(card, spec);
+      }
+
+      function drawChart(card, spec) {
+        const legend = card.querySelector('.legend');
+        const box = card.querySelector('.chart');
+        legend.replaceChildren(
+          ...(spec.series.length > 1 || spec.limit !== undefined
+            ? [
+                ...spec.series.map((s) =>
+                  el(
+                    'span',
+                    {},
+                    el('span', { class: 'swatch', style: `background:var(${s.color})` }),
+                    s.label,
+                  ),
+                ),
+                ...(spec.limit !== undefined
+                  ? [
+                      el(
+                        'span',
+                        {},
+                        el('span', {
+                          class: 'swatch',
+                          style: 'background:var(--critical);height:1px',
+                        }),
+                        `limit ${spec.format(spec.limit)}`,
+                      ),
+                    ]
+                  : []),
+              ]
+            : []),
+        );
+        const points = spec.series.flatMap((s) =>
+          s.points.filter((p) => p[1] != null && !Number.isNaN(p[1])),
+        );
+        if (points.length === 0) {
+          box.replaceChildren(el('div', { class: 'empty' }, spec.empty ?? 'No data yet'));
+          return;
+        }
+        if (card.dataset.table === '1') {
+          box.replaceChildren(tableView(spec));
+          return;
+        }
+        const width = Math.max(280, box.clientWidth || card.clientWidth - 28);
+        // The first bucket starts up to 5 s before the run: the axis starts with whichever is first.
+        const start = Math.min(state.meta?.startedAt ?? Infinity, ...points.map((p) => p[0]));
+        const end = Math.max(
+          state.meta?.endedAt ?? Date.now(),
+          start + 60_000,
+          ...points.map((p) => p[0]),
+        );
+        const maxValue = Math.max(...points.map((p) => p[1]), spec.limit ?? 0, spec.minMax ?? 0);
+        // A percentage stays on 0–100 % unless a value goes over it.
+        let ticks =
+          spec.minMax !== undefined && maxValue <= spec.minMax
+            ? niceTicks(spec.minMax)
+            : niceTicks(maxValue * 1.05);
+        // Counts drawn as whole numbers: no axis reading 0, 1, 1, 2.
+        if (new Set(ticks.map(spec.format)).size < ticks.length)
+          ticks = niceTicks(ticks.at(-1), 4, 1);
+        const yMax = ticks.at(-1);
+        const x = (t) => PAD.left + ((t - start) / (end - start)) * (width - PAD.left - PAD.right);
+        const y = (v) => PAD.top + (1 - v / yMax) * (HEIGHT - PAD.top - PAD.bottom);
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', `0 0 ${width} ${HEIGHT}`);
+        svg.setAttribute('height', HEIGHT);
+        svg.setAttribute('tabindex', '0');
+        svg.setAttribute('role', 'img');
+        svg.setAttribute(
+          'aria-label',
+          `${spec.title}. Use the left and right arrow keys to read values, or the Table button.`,
+        );
+        const add = (tag, attrs, text) => {
+          const node = document.createElementNS(ns, tag);
+          for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+          if (text !== undefined) node.textContent = text;
+          svg.append(node);
+          return node;
+        };
+        for (const tick of ticks) {
+          add('line', {
+            x1: PAD.left,
+            x2: width - PAD.right,
+            y1: y(tick),
+            y2: y(tick),
+            stroke: css(tick === 0 ? '--axis' : '--grid'),
+            'stroke-width': 1,
+          });
+          add('text', { x: PAD.left - 6, y: y(tick) + 4, 'text-anchor': 'end' }, spec.format(tick));
+        }
+        const span = end - start;
+        const stepMs =
+          [10, 30, 60, 120, 300, 600, 900, 1800, 3600]
+            .map((s) => s * 1000)
+            .find((s) => span / s <= 7) ?? 7200_000;
+        for (let t = 0; t <= span; t += stepMs) {
+          add('text', { x: x(start + t), y: HEIGHT - 6, 'text-anchor': 'middle' }, fmtElapsed(t));
+        }
+        if (spec.limit !== undefined) {
+          add('line', {
+            x1: PAD.left,
+            x2: width - PAD.right,
+            y1: y(spec.limit),
+            y2: y(spec.limit),
+            stroke: css('--critical'),
+            'stroke-width': 1,
+          });
+        }
+        const endLabels = [];
+        for (const s of spec.series) {
+          let d = '';
+          let open = false;
+          let last;
+          for (const [t, v] of s.points) {
+            if (v == null || Number.isNaN(v)) {
+              open = false;
+              continue;
+            }
+            d += `${open ? 'L' : 'M'}${x(t).toFixed(1)},${y(v).toFixed(1)}`;
+            open = true;
+            last = [t, v];
+          }
+          add('path', {
+            d,
+            fill: 'none',
+            stroke: css(s.color),
+            'stroke-width': 2,
+            'stroke-linejoin': 'round',
+            'stroke-linecap': 'round',
+          });
+          if (last)
+            endLabels.push({
+              dotY: y(last[1]),
+              y: y(last[1]),
+              x: x(last[0]),
+              text: spec.series.length > 1 ? s.label : spec.format(last[1]),
+              color: s.color,
+            });
+        }
+        // Direct labels at the line ends, nudged apart so they never overlap.
+        // Nudged apart so they never overlap, and kept above the time axis: the dots stay on the
+        // values, only the text moves.
+        endLabels.sort((a, b) => a.y - b.y);
+        for (let i = 1; i < endLabels.length; i++)
+          endLabels[i].y = Math.max(endLabels[i].y, endLabels[i - 1].y + 13);
+        const lowest = HEIGHT - PAD.bottom - 4;
+        const overflow = (endLabels.at(-1)?.y ?? 0) - lowest;
+        if (overflow > 0) for (const label of endLabels) label.y -= overflow;
+        if (spec.series.length <= 4) {
+          for (const label of endLabels) {
+            add('circle', {
+              cx: label.x,
+              cy: label.dotY,
+              r: 3,
+              fill: css(label.color),
+              stroke: css('--surface'),
+              'stroke-width': 2,
+            });
+            add('text', { x: label.x + 7, y: label.y + 4, style: `fill:var(--ink)` }, label.text);
+          }
+        }
+        // Hover and keyboard: the nearest time, every series' value.
+        const times = [...new Set(spec.series.flatMap((s) => s.points.map((p) => p[0])))].sort(
+          (a, b) => a - b,
+        );
+        const cross = add('line', {
+          y1: PAD.top,
+          y2: HEIGHT - PAD.bottom,
+          stroke: css('--axis'),
+          'stroke-width': 1,
+          visibility: 'hidden',
+        });
+        const tip = el('div', { class: 'tooltip', style: 'display:none' });
+        const hit = add('rect', {
+          x: PAD.left,
+          y: 0,
+          width: width - PAD.left - PAD.right,
+          height: HEIGHT,
+          fill: 'transparent',
+        });
+        let index = -1;
+        const show = (i) => {
+          if (i < 0 || i >= times.length) return;
+          index = i;
+          const t = times[i];
+          cross.setAttribute('x1', x(t));
+          cross.setAttribute('x2', x(t));
+          cross.setAttribute('visibility', 'visible');
+          tip.replaceChildren(
+            el('div', { class: 'muted' }, `${fmtClock(t)} · +${fmtElapsed(t - start)}`),
+            ...spec.series.map((s) => {
+              const p = s.points.find((q) => q[0] === t);
+              return el(
+                'div',
+                {},
+                el('span', {
+                  class: 'swatch',
+                  style: `background:var(${s.color});margin-right:6px`,
+                }),
+                `${s.label}: `,
+                el('b', {}, spec.format(p?.[1])),
+              );
+            }),
+          );
+          tip.style.display = 'block';
+          const left = (x(t) / width) * box.clientWidth;
+          tip.style.left = `${Math.min(left + 12, box.clientWidth - tip.offsetWidth - 4)}px`;
+          tip.style.top = '8px';
+        };
+        const hide = () => {
+          cross.setAttribute('visibility', 'hidden');
+          tip.style.display = 'none';
+          index = -1;
+        };
+        hit.addEventListener('mousemove', (event) => {
+          const rect = svg.getBoundingClientRect();
+          const px = ((event.clientX - rect.left) / rect.width) * width;
+          const t = start + ((px - PAD.left) / (width - PAD.left - PAD.right)) * (end - start);
+          let best = 0;
+          for (let i = 1; i < times.length; i++)
+            if (Math.abs(times[i] - t) < Math.abs(times[best] - t)) best = i;
+          show(best);
+        });
+        hit.addEventListener('mouseleave', hide);
+        svg.addEventListener('keydown', (event) => {
+          if (event.key === 'ArrowLeft')
+            show(index < 0 ? times.length - 1 : Math.max(0, index - 1));
+          else if (event.key === 'ArrowRight')
+            show(index < 0 ? times.length - 1 : Math.min(times.length - 1, index + 1));
+          else if (event.key === 'Escape') hide();
+          else return;
+          event.preventDefault();
+        });
+        svg.addEventListener('blur', hide);
+        box.replaceChildren(svg, tip);
+      }
+
+      function tableView(spec) {
+        const times = [...new Set(spec.series.flatMap((s) => s.points.map((p) => p[0])))]
+          .sort((a, b) => b - a)
+          .slice(0, 120);
+        const start = state.meta?.startedAt ?? times.at(-1);
+        return el(
+          'div',
+          { class: 'table-wrap' },
+          el(
+            'table',
+            {},
+            el(
+              'thead',
+              {},
+              el('tr', {}, el('th', {}, 'Time'), ...spec.series.map((s) => el('th', {}, s.label))),
+            ),
+            el(
+              'tbody',
+              {},
+              ...times.map((t) =>
+                el(
+                  'tr',
+                  {},
+                  el('td', {}, `+${fmtElapsed(t - start)} (${fmtClock(t)})`),
+                  ...spec.series.map((s) =>
+                    el('td', {}, spec.format(s.points.find((p) => p[0] === t)?.[1])),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      // ── Sections ───────────────────────────────────────────────────────────────
+      const series = (buckets, label, color, value) => ({
+        label,
+        color,
+        points: buckets.map((b) => [b.t, value(b)]),
+      });
+      const quantiles = (buckets, metric) => [
+        series(buckets, 'p50', '--q50', trend(metric, 'p50')),
+        series(buckets, 'p95', '--q95', trend(metric, 'p95')),
+        series(buckets, 'p99', '--q99', trend(metric, 'p99')),
+      ];
+
+      const EXPERIENCE = [
+        ['move_round_trip', 'Move round trip', 'a move sent → the mover’s new state'],
+        ['move_delivered', 'Move delivered', 'a move sent → the opponent’s new state'],
+        ['bot_answer', 'Bot answer', 'our move confirmed → the bot’s move (think time included)'],
+        ['pair_time', 'Time to pair', 'Play pressed → the game started'],
+        ['reconnect_time', 'Reconnect', 'a new connection → its game state'],
+        ['ws_connect', 'WebSocket connect', 'opened → authenticated'],
+        ['sign_in_time', 'Sign-in', 'one sign-in request'],
+        ['http_req_duration', 'HTTP requests', 'every API request'],
+      ];
+
+      function renderSections() {
+        const b = completeBuckets();
+        // Load
+        const load = document.getElementById('load');
+        chartCard(load, {
+          id: 'vus',
+          title: 'Virtual users',
+          unitLabel: 'running now',
+          format: (v) => fmtNum(v, 0),
+          series: [series(b, 'Virtual users', '--s1', (x) => x.gauges.vus)],
+        });
+        chartCard(load, {
+          id: 'throughput',
+          title: 'Throughput',
+          unitLabel: 'per second',
+          format: (v) => fmtNum(v),
+          series: [
+            series(
+              b,
+              'Moves',
+              '--s1',
+              (x) => (x.trends.move_round_trip?.count ?? 0) / bucketSeconds(),
+            ),
+            series(b, 'HTTP requests', '--s2', perSecond('http_reqs')),
+            series(b, 'WebSocket messages in', '--s3', perSecond('ws_msgs_received')),
+          ],
+        });
+        chartCard(load, {
+          id: 'games',
+          title: 'Games and iterations',
+          unitLabel: 'per minute',
+          format: (v) => fmtNum(v),
+          series: [
+            series(
+              b,
+              'Games played',
+              '--s1',
+              (x) => ((x.counters.games_played ?? 0) * 60) / bucketSeconds(),
+            ),
+            series(
+              b,
+              'Iterations',
+              '--s2',
+              (x) => ((x.counters.iterations ?? 0) * 60) / bucketSeconds(),
+            ),
+          ],
+        });
+
+        // What players feel
+        const experience = document.getElementById('experience');
+        const missing = [];
+        for (const [metric, title, meaning] of EXPERIENCE) {
+          if (!has(metric)) {
+            missing.push(title);
+            experience.querySelector(`[data-chart="${metric}"]`)?.remove();
+            continue;
+          }
+          const limit =
+            thresholdOf(metric, 'p95') ?? thresholdOf(metric, 'p99') ?? thresholdOf(metric, 'p50');
+          chartCard(experience, {
+            id: metric,
+            title,
+            unitLabel: meaning,
+            format: fmtMs,
+            limit,
+            series: quantiles(b, metric),
+          });
+        }
+        document.getElementById('not-measured').textContent = missing.length
+          ? `Not measured in this scenario: ${missing.join(', ')}.`
+          : '';
+
+        // Problems
+        const problems = document.getElementById('problems');
+        chartCard(problems, {
+          id: 'failed',
+          title: 'Failed steps',
+          unitLabel: '% of the script’s steps',
+          format: fmtPct,
+          limit:
+            thresholdOf('failed_actions', 'rate') !== undefined
+              ? thresholdOf('failed_actions', 'rate') * 100
+              : undefined,
+          series: [
+            series(b, 'Failed steps', '--s1', ratePct('failed_actions')),
+            series(b, 'HTTP failures', '--s2', ratePct('http_req_failed')),
+          ],
+        });
+        chartCard(problems, {
+          id: 'refused',
+          title: 'Refusals and server errors',
+          unitLabel: 'per second',
+          format: (v) => fmtNum(v, 2),
+          series: [
+            series(b, 'Refused by a limit', '--s1', perSecond('refused')),
+            series(b, 'Server error messages', '--s2', perSecond('app_errors')),
+          ],
+        });
+        renderBreakdowns();
+
+        // Server
+        renderServer();
+      }
+
+      function breakdownCard(container, id, title, head, rows, empty) {
+        let card = container.querySelector(`[data-table="${id}"]`);
+        if (!card) {
+          card = el('div', { class: 'card', 'data-table': id });
+          container.append(card);
+        }
+        card.replaceChildren(
+          el('div', { class: 'card-head' }, el('h3', {}, title)),
+          rows.length === 0
+            ? el('div', { class: 'empty', style: 'padding:16px 0' }, empty)
+            : el(
+                'div',
+                { class: 'table-wrap' },
+                el(
+                  'table',
+                  {},
+                  el('thead', {}, el('tr', {}, ...head.map((h) => el('th', {}, h)))),
+                  el(
+                    'tbody',
+                    {},
+                    ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', {}, String(c))))),
+                  ),
+                ),
+              ),
+        );
+      }
+
+      function renderBreakdowns() {
+        const t = state.totals;
+        if (!t) return;
+        const box = document.getElementById('breakdowns');
+        const failed = Object.entries(t.ratesBy.failed_actions ?? {}).sort(
+          (a, b) => b[1].fails - a[1].fails || b[1].total - a[1].total,
+        );
+        breakdownCard(
+          box,
+          'by-step',
+          'Steps',
+          ['Step', 'Failed', 'Done', 'Failed %'],
+          failed.map(([k, r]) => [
+            k,
+            fmtNum(r.fails),
+            fmtNum(r.total),
+            fmtPct((r.fails / r.total) * 100),
+          ]),
+          'No steps yet',
+        );
+        const refused = Object.entries(t.countsBy.refused ?? {}).sort((a, b) => b[1] - a[1]);
+        breakdownCard(
+          box,
+          'by-reason',
+          'Refused by a limit',
+          ['Reason', 'Times'],
+          refused.map(([k, n]) => [k, fmtNum(n)]),
+          'Nothing refused',
+        );
+        const errors = Object.entries(t.countsBy.app_errors ?? {}).sort((a, b) => b[1] - a[1]);
+        breakdownCard(
+          box,
+          'by-code',
+          'Server error messages',
+          ['Code', 'Times'],
+          errors.map(([k, n]) => [k, fmtNum(n)]),
+          'No error messages',
+        );
+        const endpoints = Object.entries(t.trendsBy.http_req_duration ?? {}).sort(
+          (a, b) => b[1].count - a[1].count,
+        );
+        breakdownCard(
+          box,
+          'by-endpoint',
+          'Endpoints',
+          ['Endpoint', 'Requests', 'p50', 'p95', 'p99', 'Failed %'],
+          endpoints.map(([k, s]) => {
+            const r = t.ratesBy.http_req_failed?.[k];
+            return [
+              k,
+              fmtNum(s.count),
+              fmtMs(s.p50),
+              fmtMs(s.p95),
+              fmtMs(s.p99),
+              r ? fmtPct((r.fails / r.total) * 100) : '–',
+            ];
+          }),
+          'No requests yet',
+        );
+        const levels = Object.entries(t.trendsBy.bot_answer ?? {}).sort(
+          (a, b) => Number(a[0]) - Number(b[0]),
+        );
+        if (levels.length > 0) {
+          breakdownCard(
+            box,
+            'by-level',
+            'Bot answer by level',
+            ['Level', 'Moves', 'p50', 'p95', 'p99'],
+            levels.map(([k, s]) => [k, fmtNum(s.count), fmtMs(s.p50), fmtMs(s.p95), fmtMs(s.p99)]),
+            '',
+          );
+        }
+      }
+
+      function renderServer() {
+        const box = document.getElementById('server');
+        const s = state.server;
+        const note = document.getElementById('server-note');
+        if (!state.meta?.monitorAccount) {
+          note.textContent =
+            '· no numbers: set LOADTEST_PASSWORD and LOADTEST_COUNT to read /insights/summary';
+        } else {
+          note.textContent = `· /insights/summary every 10 s as ${state.meta.monitorAccount}${s.length && s.at(-1).cpuMachine == null && s.at(-1).ok ? ' · this server has no CPU numbers yet (#262)' : ''}`;
+        }
+        const line = (label, color, key) => ({
+          label,
+          color,
+          points: s.map((x) => [x.t, x.ok ? x[key] : null]),
+        });
+        chartCard(box, {
+          id: 'cpu',
+          title: 'Server CPU',
+          unitLabel: '% of all cores',
+          format: fmtPct,
+          minMax: 100,
+          series: [
+            line('Machine', '--s1', 'cpuMachine'),
+            line('QuickChess process', '--s2', 'cpuProcess'),
+          ],
+          empty: 'No server numbers yet',
+        });
+        chartCard(box, {
+          id: 'memory',
+          title: 'Server memory',
+          unitLabel: 'MB',
+          format: fmtMb,
+          series: [
+            line('Available', '--s1', 'memoryAvailableMb'),
+            line('Swap used', '--s2', 'swapUsedMb'),
+            line('Process (RSS)', '--s3', 'rssMb'),
+            line('Heap used', '--s4', 'heapUsedMb'),
+          ],
+          empty: 'No server numbers yet',
+        });
+        chartCard(box, {
+          id: 'loop',
+          title: 'Event-loop delay',
+          unitLabel: 'how late the server runs its work (1-minute window)',
+          format: fmtMs,
+          series: [
+            line('p50', '--q50', 'eventLoopP50Ms'),
+            line('p99', '--q95', 'eventLoopP99Ms'),
+            line('max', '--q99', 'eventLoopMaxMs'),
+          ],
+          empty: 'No server numbers yet',
+        });
+        chartCard(box, {
+          id: 'server-times',
+          title: 'Server response times',
+          unitLabel: 'ms',
+          format: fmtMs,
+          series: [
+            line('Requests p95 (server’s view)', '--s1', 'serverP95Ms'),
+            line('Database query', '--s2', 'databaseMs'),
+            line('/insights answer (from here)', '--s3', 'answerMs'),
+          ],
+          empty: 'No server numbers yet',
+        });
+        chartCard(box, {
+          id: 'connections',
+          title: 'Connections and games',
+          unitLabel: 'now',
+          format: (v) => fmtNum(v, 0),
+          series: [
+            line('WebSocket connections', '--s1', 'connections'),
+            line('Live games', '--s2', 'liveGames'),
+            line('Waiting games', '--s3', 'waitingGames'),
+            line('Players online', '--s4', 'playersOnline'),
+          ],
+          empty: 'No server numbers yet',
+        });
+        chartCard(box, {
+          id: 'traffic',
+          title: 'Server traffic',
+          unitLabel: 'requests per minute (server’s view)',
+          format: (v) => fmtNum(v, 0),
+          series: [line('Requests per minute', '--s1', 'requestsPerMinute')],
+          empty: 'No server numbers yet',
+        });
+        chartCard(box, {
+          id: 'local',
+          title: 'This computer (k6)',
+          unitLabel: '% CPU: near 100 means k6 itself is the bottleneck',
+          format: fmtPct,
+          minMax: 100,
+          series: [{ label: 'CPU', color: '--s1', points: state.local.map((x) => [x.t, x.cpu]) }],
+        });
+      }
+
+      // ── Header, tiles, events, totals ─────────────────────────────────────────
+      function tile(label, value, sub, level) {
+        return el(
+          'div',
+          { class: 'tile' },
+          el('div', { class: 'label' }, label),
+          el('div', { class: 'value' }, value),
+          el('div', { class: 'sub' }, ...(level ? [statusBadge(level), ' '] : []), sub ?? ''),
+        );
+      }
+
+      function renderTop() {
+        const m = state.meta;
+        if (!m) return;
+        document.title = `${m.status === 'running' ? '● ' : ''}${m.scenario} · QuickChess load test`;
+        document.getElementById('run').textContent =
+          `${m.scenario} · ${m.profile}${m.target ? ` · target ${m.target}` : ''} · ${m.baseUrl}`;
+        const pill = document.getElementById('status');
+        const look =
+          m.status === 'running'
+            ? ['--s1', 'Running']
+            : m.exitCode === 0
+              ? ['--good', '✓ Finished: thresholds passed']
+              : m.exitCode === 99
+                ? ['--warning', '▲ Finished: a threshold failed']
+                : ['--critical', `✕ Stopped (exit ${m.exitCode ?? '?'})`];
+        pill.replaceChildren(
+          el('span', { class: 'dot', style: `background:var(${look[0]})` }),
+          look[1],
+        );
+        document.getElementById('elapsed').textContent =
+          `${fmtElapsed((m.endedAt ?? Date.now()) - m.startedAt)} · started ${fmtClock(m.startedAt)}`;
+        document.getElementById('live').textContent = window.__SNAPSHOT__
+          ? 'Saved page'
+          : state.connected
+            ? 'Live · updates every 2 s'
+            : 'Reconnecting…';
+
+        const b = completeBuckets();
+        const lastB = b.at(-1);
+        const recent = b.slice(-6);
+        const sum = (f) => recent.reduce((total, x) => total + (f(x) ?? 0), 0);
+        const t = state.totals;
+        const s = state.server.filter((x) => x.ok).at(-1);
+        const tiles = [];
+        tiles.push(
+          tile(
+            'Virtual users',
+            fmtNum(lastB?.gauges.vus ?? 0, 0),
+            `max ${fmtNum(t?.gauges.vus_max ?? 0, 0)}`,
+          ),
+        );
+        // The latest 5 s that has the metric, within the last 30 s.
+        const latest = (metric, stat) =>
+          [...recent].reverse().find((x) => x.trends[metric])?.trends[metric][stat];
+        const move = latest('move_round_trip', 'p95');
+        const moveLimit = thresholdOf('move_round_trip', 'p95');
+        if (has('move_round_trip'))
+          tiles.push(
+            tile(
+              'Move round trip p95',
+              fmtMs(move),
+              'latest 5 s',
+              moveLimit !== undefined && move !== undefined
+                ? move < moveLimit
+                  ? 'good'
+                  : 'critical'
+                : undefined,
+            ),
+          );
+        const bot = latest('bot_answer', 'p95');
+        if (has('bot_answer')) tiles.push(tile('Bot answer p95', fmtMs(bot), 'latest 5 s'));
+        const fails = sum((x) => x.rates.failed_actions?.fails);
+        const total = sum((x) => x.rates.failed_actions?.total);
+        const failPct = total > 0 ? (fails / total) * 100 : undefined;
+        const allRate = t?.rates.failed_actions;
+        tiles.push(
+          tile(
+            'Failed steps',
+            fmtPct(failPct),
+            `last 30 s · run ${allRate ? fmtPct((allRate.fails / allRate.total) * 100) : '–'}`,
+            failPct === undefined ? undefined : failPct < 1 ? 'good' : 'critical',
+          ),
+        );
+        tiles.push(
+          tile(
+            'Games played',
+            fmtNum(t?.counters.games_played ?? 0, 0),
+            `refused ${fmtNum(t?.counters.refused ?? 0, 0)}`,
+          ),
+        );
+        tiles.push(
+          tile(
+            'Server CPU',
+            s?.cpuMachine != null ? fmtPct(s.cpuMachine) : '–',
+            s?.loadAverage1m !== undefined ? `load ${s.loadAverage1m}` : 'machine',
+            s?.cpuMachine != null
+              ? s.cpuMachine >= 90
+                ? 'critical'
+                : s.cpuMachine >= 70
+                  ? 'warning'
+                  : undefined
+              : undefined,
+          ),
+        );
+        tiles.push(
+          tile(
+            'Server memory free',
+            s?.memoryAvailableMb !== undefined ? fmtMb(s.memoryAvailableMb) : '–',
+            s?.swapUsedMb != null ? `swap ${fmtMb(s.swapUsedMb)}` : '',
+            s?.memoryAvailableMb !== undefined
+              ? s.memoryAvailableMb < 100
+                ? 'critical'
+                : s.memoryAvailableMb < 200
+                  ? 'warning'
+                  : undefined
+              : undefined,
+          ),
+        );
+        tiles.push(
+          tile(
+            'Event-loop p99',
+            s ? fmtMs(s.eventLoopP99Ms) : '–',
+            s
+              ? `${fmtNum(s.connections ?? 0, 0)} connections · ${fmtNum(s.liveGames ?? 0, 0)} games`
+              : '',
+          ),
+        );
+        const lastServer = state.server.at(-1);
+        if (lastServer && !lastServer.ok)
+          tiles.unshift(tile('Server', 'Not answering', fmtClock(lastServer.t), 'critical'));
+        document.getElementById('tiles').replaceChildren(...tiles);
+
+        const list = document.getElementById('events');
+        list.replaceChildren(
+          ...(state.events.length === 0
+            ? [
+                el(
+                  'li',
+                  {},
+                  el('span', { class: 'muted' }, ''),
+                  el('span', {}, ''),
+                  el(
+                    'span',
+                    { class: 'muted' },
+                    'Nothing yet: restarts, swap, thresholds and the scripts’ warnings show up here',
+                  ),
+                ),
+              ]
+            : []),
+          ...[...state.events]
+            .reverse()
+            .map((e) =>
+              el(
+                'li',
+                {},
+                el('span', { class: 'muted' }, `+${fmtElapsed(e.t - m.startedAt)}`),
+                statusBadge(e.level),
+                el('span', {}, e.text),
+              ),
+            ),
+        );
+      }
+
+      function renderTotals() {
+        const t = state.totals;
+        if (!t) return;
+        const rows = [];
+        // Every trend in these scenarios is a time.
+        for (const [name, s] of Object.entries(t.trends).sort())
+          rows.push([
+            name,
+            'trend',
+            fmtMs(s.p50),
+            fmtMs(s.p95),
+            fmtMs(s.p99),
+            fmtMs(s.max),
+            fmtNum(s.count),
+          ]);
+        for (const [name, n] of Object.entries(t.counters).sort())
+          rows.push([name, 'counter', '', '', '', '', fmtNum(n)]);
+        for (const [name, r] of Object.entries(t.rates).sort())
+          rows.push([
+            name,
+            'rate',
+            fmtPct((r.fails / r.total) * 100),
+            '',
+            '',
+            '',
+            `${fmtNum(r.fails)} of ${fmtNum(r.total)}`,
+          ]);
+        const thresholdRows = Object.entries(state.thresholds).map(
+          ([metric, list]) => `${metric}: ${list.join(', ')}`,
+        );
+        document
+          .getElementById('totals')
+          .replaceChildren(
+            el(
+              'table',
+              {},
+              el(
+                'thead',
+                {},
+                el(
+                  'tr',
+                  {},
+                  ...['Metric', 'Kind', 'p50 / rate', 'p95', 'p99', 'max', 'count'].map((h) =>
+                    el('th', {}, h),
+                  ),
+                ),
+              ),
+              el('tbody', {}, ...rows.map((r) => el('tr', {}, ...r.map((c) => el('td', {}, c))))),
+            ),
+            el(
+              'p',
+              { class: 'notice' },
+              thresholdRows.length ? `Thresholds: ${thresholdRows.join(' · ')}` : '',
+            ),
+          );
+      }
+
+      // ── Rendering, at most every second ─────────────────────────────────────────
+      let pending = false;
+      function render() {
+        if (pending) return;
+        pending = true;
+        setTimeout(() => {
+          pending = false;
+          renderTop();
+          renderSections();
+          renderTotals();
+        }, 250);
+      }
+      addEventListener('resize', render);
+      setInterval(() => state.meta?.status === 'running' && render(), 2000);
+
+      // ── Data in ───────────────────────────────────────────────────────────────
+      function load(snapshot) {
+        state.meta = snapshot.meta;
+        state.buckets = new Map(snapshot.buckets.map((b) => [b.t, b]));
+        state.totals = snapshot.totals;
+        state.thresholds = snapshot.thresholds;
+        state.server = snapshot.server;
+        state.local = snapshot.local;
+        state.events = snapshot.events;
+        render();
+      }
+
+      if (window.__SNAPSHOT__) {
+        load(window.__SNAPSHOT__);
+      } else {
+        const source = new EventSource('/events');
+        source.addEventListener('init', (e) => {
+          state.connected = true;
+          load(JSON.parse(e.data));
+        });
+        source.addEventListener('buckets', (e) => {
+          for (const b of JSON.parse(e.data)) state.buckets.set(b.t, b);
+          render();
+        });
+        source.addEventListener('totals', (e) => ((state.totals = JSON.parse(e.data)), render()));
+        source.addEventListener('thresholds', (e) => (state.thresholds = JSON.parse(e.data)));
+        source.addEventListener('meta', (e) => ((state.meta = JSON.parse(e.data)), render()));
+        source.addEventListener('server', (e) => (state.server.push(JSON.parse(e.data)), render()));
+        source.addEventListener('local', (e) => (state.local.push(JSON.parse(e.data)), render()));
+        source.addEventListener('event', (e) => (state.events.push(JSON.parse(e.data)), render()));
+        source.onerror = () => {
+          state.connected = false;
+          renderTop();
+        };
+        source.onopen = () => {
+          state.connected = true;
+        };
+      }
+    </script>
+  </body>
+</html>
