@@ -214,6 +214,10 @@ All variables are documented in [`.env.example`](.env.example) and validated at 
 | `ADMIN_USERNAME`                | `admin`                                                               | the admin's username                           | The default admin (#133), created at startup if no account has this username or email. Reserved names are allowed                      |
 | `ADMIN_EMAIL`                   | a fake email                                                          | the admin's real email                         | The default admin's email                                                                                                              |
 | `ADMIN_PASSWORD`                | a password used nowhere else                                          | a strong, unique password                      | The default admin's password when it is created (8+ characters). Changing it later doesn't change an existing admin's password         |
+| `AWS_REGION`                    | not set                                                               | the SES region, e.g. `ap-south-1`              | Optional (#134). With any of these four missing, emails are logged, not sent                                                           |
+| `AWS_ACCESS_KEY_ID`             | not set                                                               | the sending IAM user's key                     | Optional. An IAM access key allowed only `ses:SendEmail`; SES's SMTP credentials don't work                                            |
+| `AWS_SECRET_ACCESS_KEY`         | not set                                                               | that key's secret                              | Optional. Only in `.env`                                                                                                               |
+| `MAIL_FROM`                     | not set                                                               | `no-reply@quadtekk.in`                         | Optional. The sender: an address of a domain verified in SES                                                                           |
 
 **Optional:**
 

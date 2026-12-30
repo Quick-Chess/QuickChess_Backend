@@ -10,8 +10,8 @@
  * server at startup, naming it. .env.example lists them all.
  *
  * Exception: the WebSocket limits (WS_*, MAX_SPECTATORS_PER_GAME), the sign-in limits
- * (RATE_LIMIT_*) and the chess engine
- * settings (BOT_*, STOCKFISH_PATH) are optional, with defaults in the schema below (user's
+ * (RATE_LIMIT_*), the email settings (AWS_*, MAIL_FROM: no defaults, email is off without them)
+ * and the chess engine settings (BOT_*, STOCKFISH_PATH) are optional, with defaults in the schema below (user's
  * choice: they are tuning values that rarely differ between machines, and a server without
  * Stockfish simply has no bot games). A
  * value that is set must still be valid.
@@ -199,6 +199,16 @@ const envSchema = z.object({
   ADMIN_USERNAME: z.string().trim().min(1),
   ADMIN_EMAIL: z.string().trim().min(1),
   ADMIN_PASSWORD: z.string().min(1),
+
+  // Email through AWS SES (GitHub issue #134, services/email.service.ts). No defaults, and never
+  // a reason not to start: with any of the four missing, emails are logged, not sent.
+  // The region where the sender's domain is verified in SES, e.g. ap-south-1.
+  AWS_REGION: z.string().trim().optional(),
+  // An IAM user's access key allowed to ses:SendEmail (not SES's SMTP credentials).
+  AWS_ACCESS_KEY_ID: z.string().trim().optional(),
+  AWS_SECRET_ACCESS_KEY: z.string().trim().optional(),
+  // The sender: an address of a domain verified in SES.
+  MAIL_FROM: z.string().trim().optional(),
 });
 
 /**

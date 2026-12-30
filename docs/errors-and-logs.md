@@ -65,6 +65,8 @@ real message is **never** sent to the client; it is logged with its stack trace.
 | 413    | `PAYLOAD_TOO_LARGE`    | Body over 100 kb                                                                                                                                                                                                                                 |
 | 415    | `UNSUPPORTED_ENCODING` | Body is compressed in a way the server can't read                                                                                                                                                                                                |
 | 500    | `INTERNAL_ERROR`       | A bug or an unexpected failure                                                                                                                                                                                                                   |
+| 502    | `EMAIL_NOT_SENT`       | `POST /admin/test-email`: SES refused the email or could not be reached; the message is its own reason (admins only, #134)                                                                                                                       |
+| 502    | `EMAIL_RESULT_UNKNOWN` | `POST /admin/test-email`: SES did not answer within 15 seconds, so the email may or may not have been sent (#134)                                                                                                                                |
 | 503    | `TOO_MANY_LIVE_GAMES`  | Creating a game (`POST /games` or `POST /games/bot`, #175) while the server holds `MAX_LIVE_GAMES` games                                                                                                                                         |
 | 503    | `BOT_UNAVAILABLE`      | `POST /games/bot` while bot games are off (`BOT_GAMES_ENABLED`) or the engine can't run (#62)                                                                                                                                                    |
 | 503    | `BOT_BUSY`             | `POST /games/bot` at `MAX_BOT_GAMES` bot games; `Retry-After: 30` (#62)                                                                                                                                                                          |
@@ -171,6 +173,11 @@ server goes on).
   `games`, `error`, with `gameId`: a game that would be computer against computer was stopped as
   it started, and removed; the request gets `500 INTERNAL_ERROR`), and `a game without one real
 player was not saved` (service `game-records`, `error`, with `gameId`). Either one is a bug.
+- Email (#134), service `email`: `sending email` and `email accepted by SES` (`info`, with
+  `messageId`), `email not sent` (`error`, with SES's `reason`), `email result unknown: no answer from SES in
+time` (`error`: it may have been sent) and `email not sent: AWS_* or
+MAIL_FROM missing in .env` (`warn`). Each has the email's `type` and the `userId`, never the
+  address, the subject or a link.
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
 - Secrets are hidden automatically: fields named `password`, `accessToken`,

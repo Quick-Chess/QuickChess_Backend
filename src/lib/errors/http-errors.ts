@@ -97,6 +97,13 @@ export class TooManyRequestsError extends AppError {
   }
 }
 
+/** 502 — an outside service this server called refused the request or could not be reached. */
+export class BadGatewayError extends AppError {
+  constructor(message = 'Bad gateway', options: AppErrorOptions = {}) {
+    super(message, 502, { code: 'BAD_GATEWAY', ...options });
+  }
+}
+
 export class ServiceUnavailableError extends AppError {
   constructor(message = 'Service unavailable', options: AppErrorOptions = {}) {
     super(message, 503, { code: 'SERVICE_UNAVAILABLE', ...options });

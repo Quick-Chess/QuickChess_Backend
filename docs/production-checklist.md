@@ -70,6 +70,51 @@ Things to verify on a production server. Deploys are automatic on every merge to
 - [ ] **No DEV-ONLY code**: search for `DEV-ONLY` and remove anything marked with it (none
       today).
 
+## Email
+
+Emails go out through AWS SES (GitHub issue #134). Without these settings the server runs, and
+emails are logged, not sent.
+
+- [ ] **Domain:** in the SES console, in the region you will use, _Identities_ → _Create
+      identity_ → _Domain_ → `<domain>`, with Easy DKIM. Add the three CNAME records it shows
+      to the domain's DNS and wait for **Verified**.
+- [ ] **SPF and DMARC:** SES's own bounce domain already passes SPF. Add a DMARC record: TXT,
+      name `_dmarc`, value `v=DMARC1; p=none;` (skip it if the domain has one).
+- [ ] **Out of the sandbox:** _Account dashboard_ → _Request production access_. Until AWS
+      approves it, SES sends only to addresses verified in _Identities_, so not to players.
+- [ ] **Send-only key:** an IAM user used for nothing else, without console access, whose only
+      policy is the one below. A leaked key can then only send email, and only
+      from that address (the one in `MAIL_FROM`). Create its access key
+      (_Security credentials_ → _Create access key_), not SES's SMTP credentials.
+
+      ```json
+      {
+        "Version": "2012-10-17",
+        "Statement": [
+          {
+            "Effect": "Allow",
+            "Action": "ses:SendEmail",
+            "Resource": [
+              "arn:aws:ses:<region>:<account-id>:identity/<domain>",
+              "arn:aws:ses:<region>:<account-id>:configuration-set/<name>"
+            ],
+            "Condition": { "StringEquals": { "ses:FromAddress": "no-reply@<domain>" } }
+          }
+        ]
+      }
+      ```
+
+      `configuration-set/<name>`: the domain's default configuration set (_Identities_ →
+      `<domain>` → _Configuration set_), which SES uses for every email, so the key needs it
+      too. Leave the line out if there is none. Keep open and click tracking off in it: click
+      tracking rewrites the links in emails.
+
+- [ ] **`.env`:** `AWS_REGION` (where the domain is verified), `AWS_ACCESS_KEY_ID`,
+      `AWS_SECRET_ACCESS_KEY`, `MAIL_FROM=no-reply@<domain>`, then restart the server.
+- [ ] **Check:** signed in as the admin, `POST /admin/test-email` with `{ "to", "subject",
+"message" }` answers `sent: true`, and the email arrives (look in spam too). A refusal
+      shows SES's reason ([errors-and-logs.md](errors-and-logs.md)).
+
 ## Games against the computer
 
 Bot games (epic #16) need Stockfish on the server. They stay off (`BOT_GAMES_ENABLED=false`)

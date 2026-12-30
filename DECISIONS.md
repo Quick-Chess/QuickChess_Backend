@@ -3540,3 +3540,39 @@ the server's log.
   account, which the scenarios no longer use (a sign-in would end a player's session).
 - Saved as one HTML file with its numbers when k6 ends. Local only: a runner on Actions cannot
   be reached while it runs (#261 keeps k6's page there).
+
+## Step 125 — Email through AWS SES (GitHub issue #134)
+
+**Context:** email verification (#18) and password reset (#20) need the server to send email.
+#134 planned Resend. The project already runs on AWS (EC2, Amplify).
+
+**Decision:**
+
+- **AWS SES instead of Resend:** the domain is verified there and sending works; no account with
+  another company. The cost: a new SES account sends only to verified addresses until AWS
+  approves production access.
+- **The SDK (`@aws-sdk/client-sesv2`), not SMTP:** no mail library, and a refusal comes back
+  with a named reason.
+- **One function**, `sendEmail` (`services/email.service.ts`), for every email. The content comes
+  from `lib/email/email-templates.ts`: verify email, reset password, email changed, account
+  deleted. Simple HTML built with the text from the same content; the full designs are #139.
+- **Settings are optional, without defaults:** `AWS_REGION`, `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `MAIL_FROM`. With any missing, the server starts, and an email is
+  logged, not sent, without an error: contributors have no keys. Rejected: refusing to start, and
+  answering `503`.
+- **Logs** hold the email's type and the user's id, never the address, the subject or a link: log
+  entries are saved in the database. SES's refusals can name the address, so it is taken out of
+  the thrown error too (better-auth logs that one itself).
+- **No answer within 15 seconds** is `EMAIL_RESULT_UNKNOWN`, not `EMAIL_NOT_SENT`: SES may have
+  accepted the email.
+- **`POST /admin/test-email`**, admins only: checks the settings on any server. It shows SES's own
+  reason (`502 EMAIL_NOT_SENT`), which players must never see. A public route would let anyone
+  send email from the domain.
+
+**Not done here:** nothing sends the four emails yet (#18, #20 and #15 do, with the setting for the
+website's address if they need it); bounces and complaints are only visible in the SES console.
+
+**Tests:** `email.service.test.ts` (SES faked: what is sent, each setting missing, a refusal, a timeout,
+no private data in the logs), `email-templates.test.ts`, the route in `admin.test.ts` and
+`test-email.test.ts`. The test setup
+blanks the four settings, so tests never use a developer's keys.

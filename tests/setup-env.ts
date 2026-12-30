@@ -33,6 +33,11 @@ Object.assign(process.env, {
   ADMIN_USERNAME: 'admin',
   ADMIN_EMAIL: 'admin@example.com',
   ADMIN_PASSWORD: 'test-only-admin-password',
+  // Blank = missing, so a developer's real keys in .env can't be used: tests never send email.
+  AWS_REGION: '',
+  AWS_ACCESS_KEY_ID: '',
+  AWS_SECRET_ACCESS_KEY: '',
+  MAIL_FROM: '',
 });
 
 // Keep test output clean: the app's log lines are not printed. Logger behavior is tested

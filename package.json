@@ -54,6 +54,7 @@
     "typescript-eslint": "^8.73.0"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "^3.1199.0",
     "bcrypt": "^6.0.0",
     "better-auth": "^1.7.31",
     "chess.js": "^1.4.0",

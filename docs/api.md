@@ -508,17 +508,18 @@ every request** (not the 5-minute cookie cache), so a signed-out or banned admin
 once (GitHub issue #8): no session → `401 ADMIN_LOGIN_REQUIRED`; a session whose account isn't an
 admin → `403 NOT_AN_ADMIN`. Unknown `/admin/…` paths also answer one of those before `404`.
 
-| Method + URL                               | Success                                                                                      |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
-| `GET /admin/session`                       | `200 { username, role }`: which screen to show (with the 401 / 403 above)                    |
-| `GET /admin/live`                          | `200 { serverStartedAt, games, playersInGames, spectators, bots }` from this server's memory |
-| `GET /admin/bots?range=7d\|30d&utcOffset`  | `200 { range, from, totals, byOpponent, perDay }`: saved bot games (#95)                     |
-| `GET /admin/logs`                          | `200 { entries, hasMore }`, newest first                                                     |
-| `GET /admin/logs/summary`                  | `200` totals, time buckets, by service, problems, endpoints                                  |
-| `GET /admin/users`                         | `200 { users, total, page, pageSize }`, newest accounts first                                |
-| `POST /admin/users/:username/ban`          | `200 { user }`: banned and signed out everywhere                                             |
-| `POST /admin/users/:username/unban`        | `200 { user }`                                                                               |
-| `POST /admin/users/:username/end-sessions` | `204`: signed out everywhere (not banned)                                                    |
+| Method + URL                                        | Success                                                                                                                                          |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /admin/session`                                | `200 { username, role }`: which screen to show (with the 401 / 403 above)                                                                        |
+| `GET /admin/live`                                   | `200 { serverStartedAt, games, playersInGames, spectators, bots }` from this server's memory                                                     |
+| `GET /admin/bots?range=7d\|30d&utcOffset`           | `200 { range, from, totals, byOpponent, perDay }`: saved bot games (#95)                                                                         |
+| `GET /admin/logs`                                   | `200 { entries, hasMore }`, newest first                                                                                                         |
+| `GET /admin/logs/summary`                           | `200` totals, time buckets, by service, problems, endpoints                                                                                      |
+| `GET /admin/users`                                  | `200 { users, total, page, pageSize }`, newest accounts first                                                                                    |
+| `POST /admin/users/:username/ban`                   | `200 { user }`: banned and signed out everywhere                                                                                                 |
+| `POST /admin/users/:username/unban`                 | `200 { user }`                                                                                                                                   |
+| `POST /admin/users/:username/end-sessions`          | `204`: signed out everywhere (not banned)                                                                                                        |
+| `POST /admin/test-email` `{ to, subject, message }` | `200 { sent }`: one email through SES, to check its settings (#134); `sent: false` when they are missing; `502 EMAIL_NOT_SENT` with SES's reason |
 
 **Bot monitoring (#95).** `/health/ready`'s `engine` is `off` (bot games switched off), `ready`,
 `degraded` (a process restarted in the last minute) or `unavailable` (bot creation answers
