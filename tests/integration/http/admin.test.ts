@@ -653,3 +653,41 @@ describe('POST /admin/users/:username/end-sessions', () => {
     expect(sessionsOf(chief)).toHaveLength(1);
   });
 });
+
+describe('POST /admin/test-email (#134)', () => {
+  const body = { to: 'someone@example.com', subject: 'Test', message: 'Hi' };
+
+  it('without the email settings → 200, not sent', async () => {
+    const admin = await createTestAdmin();
+    const res = await request(app).post('/admin/test-email').set('Cookie', admin.cookie).send(body);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ sent: false });
+  });
+
+  it('a player → 403 NOT_AN_ADMIN', async () => {
+    const player = await createTestPlayer();
+    const res = await request(app)
+      .post('/admin/test-email')
+      .set('Cookie', player.cookie)
+      .send(body);
+
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('NOT_AN_ADMIN');
+  });
+
+  it.each([
+    ['to', { ...body, to: 'not-an-address' }],
+    ['subject', { ...body, subject: ' ' }],
+    ['message', { to: body.to, subject: body.subject }],
+  ])('a wrong %s → 400 naming it', async (field, wrong) => {
+    const admin = await createTestAdmin();
+    const res = await request(app)
+      .post('/admin/test-email')
+      .set('Cookie', admin.cookie)
+      .send(wrong);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details).toEqual([expect.objectContaining({ path: field })]);
+  });
+});

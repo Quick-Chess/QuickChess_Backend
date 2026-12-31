@@ -26,6 +26,19 @@ export const botStatsSchema = z.object({
   utcOffset: z.coerce.number().int().min(-840).max(840).default(0),
 });
 
+/** POST /admin/test-email { to, subject, message } */
+export const testEmailSchema = z.object({
+  to: z.string().trim().pipe(z.email('Must be an email address')),
+  // A subject is one line: line breaks become spaces.
+  subject: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    .transform((value) => value.replace(/\s*[\r\n]+\s*/g, ' ')),
+  message: z.string().trim().min(1).max(10_000),
+});
+
 // ── Users (GitHub issue #133) ────────────────────────────────────────────────
 
 /** GET /admin/users?search&page&pageSize: newest accounts first. */

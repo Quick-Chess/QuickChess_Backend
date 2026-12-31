@@ -4,11 +4,13 @@
  * (/api/auth), like players (GitHub issue #133).
  */
 import type { RequestHandler } from 'express';
+import { buildTestEmail } from '../lib/email/email-templates.js';
 import { getAdmin } from '../middlewares/require-admin.js';
 import * as adminUsersService from '../services/admin-users.service.js';
 import { readBotLiveStats } from '../services/bot-monitoring.js';
 import { getPendingBotSearches } from '../services/bot-player.service.js';
 import { getBotStats } from '../services/bot-stats.service.js';
+import { sendEmail } from '../services/email.service.js';
 import { gameManager } from '../services/game-manager.js';
 import { countPlayersInGames } from '../websocket/connections.js';
 import * as logsDashboardService from '../services/logs-dashboard.service.js';
@@ -17,6 +19,7 @@ import {
   botStatsSchema,
   logFiltersSchema,
   logListSchema,
+  testEmailSchema,
   userListSchema,
   usernameParamSchema,
 } from '../validators/admin.validators.js';
@@ -57,6 +60,15 @@ export const getLiveStatsHandler: RequestHandler = async (_req, res) => {
 export const getBotGameStatsHandler: RequestHandler = async (req, res) => {
   const { range, utcOffset } = botStatsSchema.parse(req.query);
   res.json(await getBotStats(range, utcOffset));
+};
+
+/**
+ * POST /admin/test-email { to, subject, message } → 200 { sent }: checks the SES settings
+ * (#134). sent: false when they are missing in .env.
+ */
+export const sendTestEmailHandler: RequestHandler = async (req, res) => {
+  const { to, subject, message } = testEmailSchema.parse(req.body);
+  res.json({ sent: await sendEmail({ to, userId: null, ...buildTestEmail(subject, message) }) });
 };
 
 // ── Users (GitHub issue #133) ────────────────────────────────────────────────
