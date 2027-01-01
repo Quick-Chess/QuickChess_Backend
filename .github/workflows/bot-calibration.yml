@@ -19,7 +19,7 @@ on:
     inputs:
       pairings:
         description: 'Pairings, comma-separated: L<level>-A<anchor UCI_Elo> or L<level>-L<level>'
-        default: 'L7-A2400,L6-A2000,L5-A1650,L4-A1350,L3-A1320,L2-L3,L1-L2'
+        default: 'L7-A2400,L6-A2100,L5-A1800,L4-A1500,L3-A1320,L2-L3,L1-L2'
         required: true
       games:
         description: 'Games per pairing (even; a multiple of 2 × shards)'

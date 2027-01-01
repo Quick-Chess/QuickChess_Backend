@@ -20,9 +20,9 @@ import {
   searchLimitsFor,
   type BotStrength,
 } from '../../src/engine/strength.js';
-import { chooseStyledMove, hashSeed, STYLE_MULTI_PV } from '../../src/engine/style.js';
+import { chooseBotMove, hashSeed, isStyled, STYLE_MULTI_PV } from '../../src/engine/style.js';
 import type { Engine, EngineLine } from '../../src/engine/types.js';
-import { describeUciMoves } from '../../src/game/chess-rules.js';
+import { describeUciMoves, legalUciMoves } from '../../src/game/chess-rules.js';
 import { STARTING_FEN } from '../../src/game/types.js';
 
 export interface CharacterPlayerOptions {
@@ -122,10 +122,7 @@ export class CharacterPlayer {
     const strength = await this.ensureStrength();
     const clock = clockFor(args, this.sideToMove());
     const limits = searchLimitsFor(strength, clock, this.options.maxMovetimeMs);
-    const styled =
-      this.character.style !== 'balanced' && this.character.toleranceCp > 0
-        ? this.character
-        : undefined;
+    const styled = isStyled(this.character) ? this.character : undefined;
     const result = await this.options.engine.bestMove({
       fen: this.fen,
       moves: this.moves,
@@ -134,17 +131,18 @@ export class CharacterPlayer {
       priority: 'move',
       gameId: this.gameId,
     });
-    const move = styled
-      ? chooseStyledMove({
-          anchor: result.uciMove,
-          lines: result.lines,
-          style: styled.style,
-          toleranceCp: styled.toleranceCp,
-          describe: (candidates) => describeUciMoves(this.fen, this.moves, candidates),
-          seed: hashSeed(`${this.gameId}:${this.moves.length}`),
-        })
-      : result.uciMove;
-    const line = result.lines.find((candidate) => candidate.uciMove === move) ?? result.lines[0];
+    const move = chooseBotMove({
+      anchor: result.uciMove,
+      lines: result.lines,
+      styled,
+      mistakeChance: strength.mistakeChance,
+      describe: (candidates) => describeUciMoves(this.fen, this.moves, candidates),
+      legalMoves: () => legalUciMoves(this.fen, this.moves),
+      seed: hashSeed(`${this.gameId}:${this.moves.length}`),
+    });
+    // The played move's own score, for fastchess's adjudication. A deliberate mistake (levels 1–3)
+    // has no line and so no score: none is reported rather than the engine's best move's.
+    const line = result.lines.find((candidate) => candidate.uciMove === move);
     return [...(line ? [infoLine(line, move)] : []), `bestmove ${move}`];
   }
 

@@ -132,7 +132,7 @@ describe('a bot game over the WebSocket', () => {
       game: {
         status: 'active',
         black: { name: 'Stockfish · Level 1' },
-        bot: { color: 'black', name: 'Stockfish · Level 1', level: 1, elo: 400 },
+        bot: { color: 'black', name: 'Stockfish · Level 1', level: 1, elo: 600 },
         takebacks: 0,
       },
     });

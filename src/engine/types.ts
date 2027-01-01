@@ -113,6 +113,11 @@ export interface EngineStatus {
 }
 
 export interface Engine {
+  /**
+   * True for a scripted engine (the fake: tests and the end-to-end tests): the bot plays its moves
+   * exactly as given, never a deliberate mistake of levels 1–3 instead (#148).
+   */
+  readonly scripted?: boolean;
   /** The best move (and lines) for a position. Rejects with one of the errors below. */
   bestMove(request: SearchRequest): Promise<SearchResult>;
   /** A short search that returns only the evaluation (draw answers, #61). */

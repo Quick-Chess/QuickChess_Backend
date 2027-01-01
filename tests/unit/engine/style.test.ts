@@ -2,8 +2,11 @@
 import { describe, expect, it } from '@jest/globals';
 import type { BotStyle } from '../../../src/engine/characters.js';
 import {
+  chooseBotMove,
   chooseStyledMove,
+  deliberateMistake,
   hashSeed,
+  isStyled,
   seededRandom,
   styleWeight,
   type StyleChoice,
@@ -146,5 +149,108 @@ describe('seeds', () => {
       expect(value).toBeGreaterThanOrEqual(0);
       expect(value).toBeLessThan(1);
     }
+  });
+});
+
+describe('deliberateMistake (#148): levels 1–3 sometimes play a random legal move', () => {
+  const LEGAL = ['a2a3', 'b2b3', 'c2c3', 'd2d3', 'e2e3', 'f2f3', 'g2g3', 'h2h3'];
+  const legal = () => LEGAL;
+
+  it.each([undefined, 0, -0.5, Number.NaN])('never with chance %p', (chance) => {
+    for (let seed = 0; seed < 200; seed += 1) {
+      expect(deliberateMistake(chance, legal, seed)).toBeUndefined();
+    }
+  });
+
+  it('always with chance 1, and only legal moves', () => {
+    for (let seed = 0; seed < 200; seed += 1) {
+      expect(LEGAL).toContain(deliberateMistake(1, legal, seed));
+    }
+  });
+
+  it('about as often as the chance says, over many positions', () => {
+    for (const chance of [0.04, 0.12, 0.25]) {
+      let mistakes = 0;
+      for (let seed = 0; seed < 5_000; seed += 1) {
+        if (deliberateMistake(chance, legal, hashSeed(`game:${seed}`)) !== undefined) mistakes += 1;
+      }
+      expect(mistakes / 5_000).toBeGreaterThan(chance * 0.8);
+      expect(mistakes / 5_000).toBeLessThan(chance * 1.2);
+    }
+  });
+
+  it('spreads its picks over the legal moves', () => {
+    const picked = new Set<string>();
+    for (let seed = 0; seed < 500; seed += 1) picked.add(deliberateMistake(1, legal, seed)!);
+    expect(picked.size).toBe(LEGAL.length);
+  });
+
+  it('the same seed gives the same answer; the legal moves are asked for only when it happens', () => {
+    let asked = 0;
+    const counting = () => {
+      asked += 1;
+      return LEGAL;
+    };
+    const results = Array.from({ length: 100 }, (_, seed) =>
+      deliberateMistake(0.25, counting, seed),
+    );
+    expect(asked).toBe(results.filter((move) => move !== undefined).length);
+    expect(Array.from({ length: 100 }, (_, seed) => deliberateMistake(0.25, legal, seed))).toEqual(
+      results,
+    );
+  });
+
+  it('no legal move (never expected): no mistake', () => {
+    expect(deliberateMistake(1, () => [], 7)).toBeUndefined();
+  });
+});
+
+describe('chooseBotMove: a mistake, else the style, else the engine', () => {
+  const LINES = [line(1, 'e2e4', { evalCp: 30 }), line(2, 'd2d4', { evalCp: 28 })];
+  const base = {
+    anchor: 'e2e4',
+    lines: LINES,
+    describe: (candidates: readonly string[]) => candidates.map(quiet),
+    legalMoves: () => ['h2h3'],
+  };
+
+  it('a mistake wins over the style and the engine', () => {
+    expect(
+      chooseBotMove({
+        ...base,
+        styled: { style: 'positional', toleranceCp: 30 },
+        mistakeChance: 1,
+        seed: 1,
+      }),
+    ).toBe('h2h3');
+  });
+
+  it('no mistake and no style: the engine’s move', () => {
+    for (let seed = 0; seed < 50; seed += 1) {
+      expect(chooseBotMove({ ...base, styled: undefined, mistakeChance: undefined, seed })).toBe(
+        'e2e4',
+      );
+    }
+  });
+
+  it('no mistake: exactly chooseStyledMove’s pick', () => {
+    for (let seed = 0; seed < 50; seed += 1) {
+      const styled = { style: 'positional' as const, toleranceCp: 30 };
+      expect(chooseBotMove({ ...base, styled, mistakeChance: 0, seed })).toBe(
+        chooseStyledMove({ ...base, ...styled, seed }),
+      );
+    }
+  });
+});
+
+describe('isStyled', () => {
+  it.each([
+    ['aggressive', 60, true],
+    ['positional', 30, true],
+    ['aggressive', 0, false],
+    ['balanced', 50, false],
+    ['balanced', 0, false],
+  ] as const)('%s with %p cp → %p', (style, toleranceCp, expected) => {
+    expect(isStyled({ style, toleranceCp })).toBe(expected);
   });
 });

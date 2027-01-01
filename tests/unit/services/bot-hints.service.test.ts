@@ -33,7 +33,8 @@ const savedRow = (gameId: string) => savedGames().find((saved) => saved.game.id 
 jest.setTimeout(15_000);
 
 const LIMITS = { eloRange: { min: 1320, max: 3190 }, maxMovetimeMs: 1_500 };
-const LEVEL_1 = resolveBotStrength({ level: 1 }, LIMITS);
+// Level 1's settings without its deliberate mistakes: the simulated engine's moves are played.
+const { mistakeChance: _mistakes, ...LEVEL_1 } = resolveBotStrength({ level: 1 }, LIMITS);
 
 const newPlayer = (): Player => {
   const playerId = randomUUID();

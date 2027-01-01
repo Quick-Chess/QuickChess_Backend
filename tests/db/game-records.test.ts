@@ -174,7 +174,7 @@ describe('bot games (GitHub issue #60)', () => {
       black_name: 'Stockfish · Level 5',
       bot_color: 'black',
       bot_level: 5,
-      bot_elo: 1650,
+      bot_elo: 1800,
       bot_movetime_ms: 400,
       engine_version: 'Stockfish 17',
       takeback_count: 0,
@@ -185,7 +185,7 @@ describe('bot games (GitHub issue #60)', () => {
       color: 'black',
       name: 'Stockfish · Level 5',
       level: 5,
-      elo: 1650,
+      elo: 1800,
       characterId: null,
     };
     expect(await getPastGame(alice, game.gameId)).toMatchObject({

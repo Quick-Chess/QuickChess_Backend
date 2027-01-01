@@ -37,11 +37,11 @@
 import { env } from '../config/env.js';
 import { findCharacter, type BotCharacter } from '../engine/characters.js';
 import { getEngine } from '../engine/index.js';
-import { chooseStyledMove, hashSeed, STYLE_MULTI_PV } from '../engine/style.js';
+import { chooseBotMove, hashSeed, isStyled, STYLE_MULTI_PV } from '../engine/style.js';
 import { humanPaceDelayMs, searchLimitsFor } from '../engine/strength.js';
 import { EngineAbortedError, EngineError, type SearchResult } from '../engine/types.js';
 import { BOT_PLAYER_ID, botMoveToken, isBotTurn } from '../game/bot.js';
-import { describeUciMoves } from '../game/chess-rules.js';
+import { describeUciMoves, legalUciMoves } from '../game/chess-rules.js';
 import { getRemainingMs } from '../game/clock.js';
 import {
   STARTING_FEN,
@@ -193,16 +193,16 @@ async function playBotMove(game: Game): Promise<void> {
       logger.info('bot move dropped: the game moved on', { gameId, token });
       return;
     }
-    const uciMove = styled
-      ? chooseStyledMove({
-          anchor: result.uciMove,
-          lines: result.lines,
-          style: styled.style,
-          toleranceCp: styled.toleranceCp,
-          describe: (candidates) => describeUciMoves(STARTING_FEN, moves, candidates),
-          seed: hashSeed(`${gameId}:${token}`),
-        })
-      : result.uciMove;
+    const uciMove = chooseBotMove({
+      anchor: result.uciMove,
+      lines: result.lines,
+      styled,
+      // A scripted engine's moves are played as given (the tests' lines).
+      mistakeChance: engine.scripted ? undefined : bot.strength.mistakeChance,
+      describe: (candidates) => describeUciMoves(STARTING_FEN, moves, candidates),
+      legalMoves: () => legalUciMoves(STARTING_FEN, moves),
+      seed: hashSeed(`${gameId}:${token}`),
+    });
     playOrReport(game, uciMove);
   } catch (error) {
     const wasCurrent = bot.moveSearch === search;
@@ -245,9 +245,7 @@ function logSearch(game: Game, result: SearchResult, queued: number): void {
 /** The game's character, if it plays with a style (a style other than balanced, some tolerance). */
 function styledCharacterOf(characterId: string | null): BotCharacter | undefined {
   const character = findCharacter(characterId);
-  return character && character.style !== 'balanced' && character.toleranceCp > 0
-    ? character
-    : undefined;
+  return character && isStyled(character) ? character : undefined;
 }
 
 /** Play the engine's move through gameManager.makeMove; an illegal one is an engine failure. */

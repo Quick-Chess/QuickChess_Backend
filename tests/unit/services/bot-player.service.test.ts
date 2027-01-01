@@ -17,7 +17,7 @@ import {
   type SearchRequest,
 } from '../../../src/engine/index.js';
 import { BOT_PLAYER_ID, botMoveToken } from '../../../src/game/bot.js';
-import { describeUciMoves } from '../../../src/game/chess-rules.js';
+import { describeUciMoves, legalUciMoves } from '../../../src/game/chess-rules.js';
 import { STARTING_FEN, type Game, type Player } from '../../../src/game/types.js';
 import { emitGameUpdated } from '../../../src/services/game-events.js';
 import {
@@ -106,9 +106,8 @@ describe('the bot plays its side', () => {
     expect(engine.requests[0]).toMatchObject({
       fen: STARTING_FEN,
       moves: [],
-      movetimeMs: 50,
-      depth: 1,
-      strength: { skillLevel: 0 },
+      movetimeMs: 150,
+      strength: { elo: 1320 },
       priority: 'move',
       gameId: game.gameId,
     } satisfies Partial<SearchRequest>);
@@ -166,8 +165,8 @@ describe('the bot plays its side', () => {
       blackName: 'Stockfish · Level 1',
       botColor: 'black',
       botLevel: 1,
-      botElo: 400,
-      botMovetimeMs: 50,
+      botElo: 600,
+      botMovetimeMs: 150,
       engineVersion: 'Fake engine',
       botCharacterId: null,
       takebackCount: 0,
@@ -183,7 +182,7 @@ describe('the bot plays its side', () => {
       color: 'black',
       name: 'Stockfish · Level 1',
       level: 1,
-      elo: 400,
+      elo: 600,
       characterId: null,
     };
     const page = await listPastGames(player, { result: 'all', page: 1 });
@@ -278,6 +277,7 @@ describe('engine failures (#61): one retry, then the game is aborted', () => {
         asked += 1;
         return { uciMove: 'e2e5', lines: [], searchMs: 1, waitedMs: 0 };
       },
+      scripted: true, // its illegal move is played as given, never swapped for a mistake
       evaluate: async () => ({}),
       status: () => engine.status(),
       warmUp: () => engine.warmUp(),
@@ -464,7 +464,7 @@ describe('characters play with their style (GitHub issue #141)', () => {
     expect(game.white?.name).toBe('Pip · Level 1');
 
     await eventually(() => game.moves.length === 1);
-    expect(engine.requests[0]).toMatchObject({ multiPv: 4, strength: { skillLevel: 0 } });
+    expect(engine.requests[0]).toMatchObject({ multiPv: 4, strength: { elo: 1320 } });
 
     const pip = findCharacter('pip')!;
     const expected = chooseStyledMove({
@@ -496,6 +496,48 @@ describe('characters play with their style (GitHub issue #141)', () => {
     }
     expect(firstMoves.size).toBeGreaterThan(1);
     for (const move of firstMoves) expect(['a2a3', 'b1c3', 'g1f3']).toContain(move);
+  });
+
+  // Each bot move waits the human pace (400 ms), so these use few games: a chance of 1 makes
+  // every move a mistake (level 1's own chance is in strength.test.ts).
+  const ALWAYS_WRONG = { ...LEVEL_1, mistakeChance: 1 };
+  const ON_LINE = ['a2a3', 'b1c3', 'g1f3'];
+
+  it('deliberate mistakes (#148): with a real engine, a legal move outside the engine’s lines', async () => {
+    engine = new FakeEngine({ lines: () => OPENING_LINES, scripted: false });
+    useEngine(engine);
+    const played: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const game = gameManager.createBotGame(newPlayer(), 'black', ALWAYS_WRONG, null);
+      await eventually(() => game.moves.length === 1);
+      played.push(toUci(game.moves[0]!));
+      gameManager.resign(game.gameId, game.black!.playerId);
+    }
+    for (const move of played) expect(legalUciMoves(STARTING_FEN, [])).toContain(move);
+    expect(played.some((move) => !ON_LINE.includes(move))).toBe(true);
+  });
+
+  it('no deliberate mistakes at level 4, even with a real engine', async () => {
+    engine = new FakeEngine({ lines: () => OPENING_LINES, scripted: false });
+    useEngine(engine);
+    const level4 = resolveBotStrength({ level: 4 }, LIMITS);
+    for (let i = 0; i < 5; i++) {
+      const game = gameManager.createBotGame(newPlayer(), 'black', level4, null);
+      await eventually(() => game.moves.length === 1);
+      expect(ON_LINE).toContain(toUci(game.moves[0]!));
+      gameManager.resign(game.gameId, game.black!.playerId);
+    }
+  });
+
+  it('a scripted engine (the tests’ fake) is never swapped for a mistake', async () => {
+    engine = new FakeEngine({ lines: () => OPENING_LINES });
+    useEngine(engine);
+    for (let i = 0; i < 5; i++) {
+      const game = gameManager.createBotGame(newPlayer(), 'black', ALWAYS_WRONG, null);
+      await eventually(() => game.moves.length === 1);
+      expect(toUci(game.moves[0]!)).toBe('a2a3');
+      gameManager.resign(game.gameId, game.black!.playerId);
+    }
   });
 
   it('level 7 (Orion), the custom strength and games without a character play the engine’s choice, one line', async () => {
@@ -532,7 +574,7 @@ describe('characters play with their style (GitHub issue #141)', () => {
       color: 'white',
       name: 'Pip · Level 1',
       level: 1,
-      elo: 400,
+      elo: 600,
       characterId: 'pip',
     });
   });

@@ -432,7 +432,7 @@ describe('the lobby, past games and stats (opponent filters)', () => {
           color: 'black',
           name: 'Ferris · Level 4',
           level: 4,
-          elo: 1350,
+          elo: 1500,
           characterId: 'ferris',
         },
       }),

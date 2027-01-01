@@ -117,3 +117,66 @@ export function chooseStyledMove({
   }
   return anchor;
 }
+
+/** Mixed into the seed so the mistake's draws are independent of the style's. */
+const MISTAKE_SALT = 0x9e3779b9;
+const MISTAKE_PICK_SALT = 0x85ebca6b;
+
+/**
+ * A deliberate mistake (#148, levels 1–3): with probability `chance`, a random legal move instead
+ * of the engine's; otherwise undefined. Seeded like the style, so the same game, position and
+ * chance always give the same answer. It may happen to be a good move: a beginner's moves are
+ * random, not always bad.
+ */
+export function deliberateMistake(
+  chance: number | undefined,
+  legalMoves: () => readonly string[],
+  seed: number,
+): string | undefined {
+  if (chance === undefined || !(chance > 0)) return undefined;
+  if (seededRandom((seed ^ MISTAKE_SALT) >>> 0) >= chance) return undefined;
+  const legal = legalMoves();
+  if (legal.length === 0) return undefined;
+  const index = Math.floor(seededRandom((seed ^ MISTAKE_PICK_SALT) >>> 0) * legal.length);
+  return legal[Math.min(index, legal.length - 1)];
+}
+
+export interface BotMoveChoice {
+  /** The engine's `bestmove`. */
+  anchor: string;
+  /** The engine's best lines. */
+  lines: readonly EngineLine[];
+  /** The character's style and tolerance when it is styled (see isStyled); else the engine's move. */
+  styled: { style: BotStyle; toleranceCp: number } | undefined;
+  /** The level's mistakeChance; undefined = never. */
+  mistakeChance: number | undefined;
+  /** Describes candidate moves (chess-rules.describeUciMoves). */
+  describe: (candidates: readonly string[]) => MoveFeatures[] | null;
+  /** The legal moves in the position (chess-rules.legalUciMoves). */
+  legalMoves: () => readonly string[];
+  seed: number;
+}
+
+/**
+ * The move a bot plays (the server and the calibration both call this, so the measured strength is
+ * the played one): a deliberate mistake when the level's chance says so, else the styled choice
+ * among the engine's lines, else the engine's own move.
+ */
+export function chooseBotMove(choice: BotMoveChoice): string {
+  const mistake = deliberateMistake(choice.mistakeChance, choice.legalMoves, choice.seed);
+  if (mistake !== undefined) return mistake;
+  if (!choice.styled) return choice.anchor;
+  return chooseStyledMove({
+    anchor: choice.anchor,
+    lines: choice.lines,
+    style: choice.styled.style,
+    toleranceCp: choice.styled.toleranceCp,
+    describe: choice.describe,
+    seed: choice.seed,
+  });
+}
+
+/** Whether a character picks among the engine's lines (and so asks for STYLE_MULTI_PV of them). */
+export function isStyled(character: { style: BotStyle; toleranceCp: number }): boolean {
+  return character.style !== 'balanced' && character.toleranceCp > 0;
+}
