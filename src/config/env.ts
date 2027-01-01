@@ -82,6 +82,9 @@ const envSchema = z.object({
   // address.
   RATE_LIMIT_SIGN_IN: z.coerce.number().int().min(1).default(10),
   RATE_LIMIT_SIGN_UP: z.coerce.number().int().min(1).default(5),
+  // Codes entered to verify an email, right or wrong, per minute (#18). The end-to-end tests verify
+  // every account from one address, so they set it high.
+  RATE_LIMIT_VERIFY_EMAIL: z.coerce.number().int().min(1).default(3),
 
   // The chess engine for bot games (GitHub issue #59, src/engine/). All optional: without
   // STOCKFISH_PATH the engine is unavailable and the server runs as before.
@@ -209,6 +212,14 @@ const envSchema = z.object({
   AWS_SECRET_ACCESS_KEY: z.string().trim().optional(),
   // The sender: an address of a domain verified in SES.
   MAIL_FROM: z.string().trim().optional(),
+  // The end-to-end tests and contributors, who have no inbox to read the code from (GitHub issue
+  // #18): every email verification code is this one instead of a random one. Allowed only with
+  // USE_TEST_DATABASE=true (checked below), so production can't run with it.
+  TEST_VERIFICATION_CODE: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Must be 6 digits')
+    .optional(),
 });
 
 /**
@@ -282,6 +293,13 @@ export function parseEnv(source: NodeJS.ProcessEnv): Readonly<Env> {
   if (resolved.BOT_FAKE_LINE.length > 0 && resolved.BOT_ENGINE !== 'fake') {
     throw new Error(
       'Invalid environment configuration:\n✖ BOT_FAKE_LINE needs BOT_ENGINE=fake (end-to-end tests only).',
+    );
+  }
+  // Everyone would know the code: never on a server with real players.
+  if (resolved.TEST_VERIFICATION_CODE !== undefined && resolved.databaseTarget !== 'test') {
+    throw new Error(
+      'Invalid environment configuration:\n✖ TEST_VERIFICATION_CODE is allowed only with ' +
+        'USE_TEST_DATABASE=true (development and the end-to-end tests).',
     );
   }
   return Object.freeze(resolved);

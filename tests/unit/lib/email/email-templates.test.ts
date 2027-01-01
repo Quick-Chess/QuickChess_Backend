@@ -1,4 +1,4 @@
-/** The emails' content (GitHub issue #134): links, how long they work, and HTML escaping. */
+/** The emails' content (GitHub issue #134): the code, links, how long they work, HTML escaping. */
 import { describe, expect, it } from '@jest/globals';
 import {
   buildAccountDeletedEmail,
@@ -10,14 +10,22 @@ import {
 
 const LINK = 'https://chess.example.com/page?token=abc&next=1';
 
-describe.each([
-  ['verify-email', buildVerifyEmail],
-  ['reset-password', buildResetPasswordEmail],
-])('%s', (type, build) => {
-  it('has the link and how long it works, in the text and the HTML', () => {
-    const email = build({ username: 'alice', link: LINK, validForHours: 24 });
+it('verify-email has the code and how long it works, in the text and the HTML (#18)', () => {
+  const email = buildVerifyEmail({ code: '012345', validForMinutes: 10 });
 
-    expect(email.type).toBe(type);
+  expect(email.type).toBe('verify-email');
+  for (const content of [email.text, email.html]) {
+    expect(content).toContain('012345');
+    expect(content).toContain('works for 10 minutes');
+  }
+  expect(email.subject).not.toContain('012345'); // subjects show on a locked phone
+});
+
+describe('reset-password', () => {
+  it('has the link and how long it works, in the text and the HTML', () => {
+    const email = buildResetPasswordEmail({ username: 'alice', link: LINK, validForHours: 24 });
+
+    expect(email.type).toBe('reset-password');
     expect(email.text).toContain(LINK);
     expect(email.html).toContain(`href="${LINK.replace('&', '&amp;')}"`);
     for (const content of [email.text, email.html]) {
@@ -28,7 +36,7 @@ describe.each([
   });
 
   it('says "1 hour", not "1 hours"', () => {
-    const { text } = build({ username: 'alice', link: LINK, validForHours: 1 });
+    const { text } = buildResetPasswordEmail({ username: 'alice', link: LINK, validForHours: 1 });
     expect(text).toContain('works for 1 hour.');
   });
 });

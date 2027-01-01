@@ -19,6 +19,8 @@
  *                                                 can't sign in, and banning ends their sessions
  *   limits                                        its rate limiter, per IP address (#5): sign-in
  *                                                 and sign-up attempts (see rateLimit below)
+ *   verified emails                               its email OTP plugin (GitHub issue #18): no session
+ *                                                 until the 6-digit code sent by email is entered
  *   deleting an account                           its delete-user route (GitHub issue #17), with
  *                                                 our checks and steps (see user.deleteUser below)
  *
@@ -26,17 +28,20 @@
  * process.env itself and pick some defaults from NODE_ENV (its rate limit, its origin check), and
  * this project reads settings only through config/env.ts and behaves the same everywhere.
  */
+import { createHmac } from 'node:crypto';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
-import { admin, username } from 'better-auth/plugins';
+import { admin, emailOTP, username } from 'better-auth/plugins';
 import { env } from '../config/env.js';
 import { getDb, type Database } from '../db/client.js';
 import { accounts, sessions, users, verifications } from '../db/schema/index.js';
 import { hashPassword, verifyPassword } from '../lib/auth/password.js';
+import { buildVerifyEmail } from '../lib/email/email-templates.js';
 import { buildFieldIssues } from '../lib/errors/index.js';
 import { logger } from '../lib/logger/index.js';
 import { deleteBotGamesOf, findDeletionRefusal } from '../services/account-deletion.service.js';
+import { sendEmail } from '../services/email.service.js';
 import {
   announceSessionEnd,
   emitSessionEnded,
@@ -83,7 +88,11 @@ const PATHS_ANSWERING_WITH_TOKEN = new Set([
   '/sign-up/email',
   '/sign-in/email',
   '/sign-in/username',
+  '/email-otp/verify-email',
 ]);
+
+/** Sign-in, by email or username: refused with EMAIL_NOT_VERIFIED until the email is verified. */
+const SIGN_IN_PATHS = new Set(['/sign-in/email', '/sign-in/username']);
 
 /** The session fields get-session doesn't send to browsers: the token and the ids. */
 const SESSION_FIELDS_NOT_SENT = ['token', 'id', 'userId'];
@@ -134,6 +143,34 @@ const ADMIN_PLUGIN_PATHS = [
   '/admin/stop-impersonating',
   '/admin/has-permission',
 ];
+
+/**
+ * The routes for verifying an email that QuickChess doesn't use (GitHub issue #18), answered with
+ * 404. Only /email-otp/verify-email and /email-otp/send-verification-otp (Resend) are on. The rest:
+ * verifying by link, signing in with a code instead of the password, and changing the email or the
+ * password with a code.
+ */
+const UNUSED_VERIFICATION_PATHS = [
+  '/send-verification-email',
+  '/verify-email',
+  '/email-otp/check-verification-otp',
+  '/sign-in/email-otp',
+  '/email-otp/request-password-reset',
+  '/forget-password/email-otp',
+  '/email-otp/reset-password',
+  '/email-otp/request-email-change',
+  '/email-otp/change-email',
+];
+
+/** How long an emailed code works. */
+const CODE_VALID_MINUTES = 10;
+
+/**
+ * What the database keeps of a code. A plain hash of 6 digits is found by trying all million of
+ * them; with the server's secret in it, a copy of the database alone isn't enough.
+ */
+const hashCode = (code: string) =>
+  Promise.resolve(createHmac('sha256', env.BETTER_AUTH_SECRET).update(code).digest('base64url'));
 
 /** "Your account is suspended until 2 Jan 2027: cheating" — the sign-in refusal of a banned user. */
 export function describeBan({
@@ -221,6 +258,7 @@ export function createAuth(database: AuthDatabase) {
       '/change-password',
       '/delete-user/callback',
       ...ADMIN_PLUGIN_PATHS,
+      ...UNUSED_VERIFICATION_PATHS,
     ],
 
     database,
@@ -257,6 +295,17 @@ export function createAuth(database: AuthDatabase) {
     //   connections (ws-server.ts). better-auth runs the delete hook for every deleted row, one
     //   by one also when it deletes several at once.
     databaseHooks: {
+      user: {
+        update: {
+          // Verifying the email also records when (GitHub issue #18), in the same write.
+          before: (data) =>
+            Promise.resolve(
+              data.emailVerified === true
+                ? { data: { ...data, verifiedAt: new Date() } }
+                : undefined,
+            ),
+        },
+      },
       session: {
         create: {
           after: async (session, context) => {
@@ -307,6 +356,10 @@ export function createAuth(database: AuthDatabase) {
     // Before it, beforeDelete deletes the account's games against the computer (#232): a deletion
     // that then fails leaves the account without them, and a retry completes it.
     user: {
+      // users.verified_at (GitHub issue #18): set by the server only, never sent to browsers.
+      additionalFields: {
+        verifiedAt: { type: 'date', required: false, input: false, returned: false },
+      },
       deleteUser: {
         enabled: true,
         beforeDelete: async (user) => {
@@ -334,6 +387,16 @@ export function createAuth(database: AuthDatabase) {
         hash: hashPassword,
         verify: ({ hash, password }) => verifyPassword(password, hash),
       },
+      // No session before the email is verified (GitHub issue #18): sign-up creates the account
+      // without one, and sign-in answers 403 EMAIL_NOT_VERIFIED.
+      requireEmailVerification: true,
+    },
+    // A code is sent by the server itself after sign-up and after a sign-in with the right password
+    // to an unverified account. The right code verifies the email and signs the player in.
+    emailVerification: {
+      sendOnSignUp: true,
+      sendOnSignIn: true,
+      autoSignInAfterVerification: true,
     },
 
     plugins: [
@@ -355,6 +418,27 @@ export function createAuth(database: AuthDatabase) {
       admin({
         bannedUserMessage: (user) => describeBan(user),
       }),
+      // The 6-digit code that verifies an email (GitHub issue #18), instead of better-auth's link.
+      // A new code replaces the one before. Its own defaults limit the tries: 3 wrong ones per
+      // code, then 403 TOO_MANY_ATTEMPTS and a new code is needed.
+      emailOTP({
+        overrideDefaultEmailVerification: true,
+        otpLength: 6,
+        expiresIn: CODE_VALID_MINUTES * 60,
+        storeOTP: { hash: hashCode },
+        // The end-to-end tests have no inbox, so their code is fixed. Not set: a random one.
+        generateOTP: () => env.TEST_VERIFICATION_CODE,
+        // If SES refuses the email, better-auth logs it and answers as usual: the account exists,
+        // and Resend sends another.
+        sendVerificationOTP: async ({ email, otp }, ctx) => {
+          const found = await ctx?.context.internalAdapter.findUserByEmail(email);
+          await sendEmail({
+            ...buildVerifyEmail({ code: otp, validForMinutes: CODE_VALID_MINUTES }),
+            to: email,
+            userId: found?.user.id ?? null,
+          });
+        },
+      }),
     ],
 
     hooks: {
@@ -369,8 +453,26 @@ export function createAuth(database: AuthDatabase) {
           if (token) announceSessionEnd(token, 'signed_out');
           return;
         }
-        if (!PATHS_WITH_PASSWORD.has(ctx.path)) return;
         const body: Record<string, unknown> = ctx.body ?? {};
+
+        // Resend (GitHub issue #18). The route also sends codes for signing in and for a new
+        // password, which QuickChess doesn't use. A verified account gets none: verifying signs
+        // in, so the code would be a way in without the password. Answered like any other, so it
+        // doesn't tell who has an account.
+        if (ctx.path === '/email-otp/send-verification-otp') {
+          if (body.type !== 'email-verification') {
+            throw new APIError('BAD_REQUEST', {
+              code: 'VALIDATION_ERROR',
+              message: 'type must be email-verification',
+            });
+          }
+          if (typeof body.email !== 'string') return; // the route refuses it
+          const found = await ctx.context.internalAdapter.findUserByEmail(body.email.toLowerCase());
+          if (found?.user.emailVerified) return ctx.json({ success: true });
+          return;
+        }
+
+        if (!PATHS_WITH_PASSWORD.has(ctx.path)) return;
 
         // bcrypt uses only the first 72 BYTES; better-auth counts characters, so a long password
         // in another alphabet would be cut without anyone knowing. Refused.
@@ -401,6 +503,15 @@ export function createAuth(database: AuthDatabase) {
             });
           }
           const { username: name, email } = result.data;
+          // With requireEmailVerification, better-auth answers a sign-up with a used email as if
+          // it had worked, and the player would wait for a code that never comes. Refused with the
+          // error it gives otherwise (GitHub issue #18).
+          if (await ctx.context.internalAdapter.findUserByEmail(email)) {
+            throw new APIError('UNPROCESSABLE_ENTITY', {
+              code: 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL',
+              message: 'User already exists. Use another email.',
+            });
+          }
           // better-auth requires a name; QuickChess shows the username. displayUsername is set
           // to it too, so nobody can pick e.g. "Admin (official)" there, and no image is taken.
           Object.assign(body, { username: name, email, name, displayUsername: name });
@@ -411,6 +522,25 @@ export function createAuth(database: AuthDatabase) {
       // (Set-Cookie headers) are untouched.
       after: createAuthMiddleware(async (ctx) => {
         const returned: unknown = ctx.context.returned;
+        // Sign-in with the right password to an unverified account (GitHub issue #18): the answer
+        // also names the email. The verify page needs it, and a player who signed in with the
+        // username hasn't given it.
+        if (
+          SIGN_IN_PATHS.has(ctx.path) &&
+          returned instanceof APIError &&
+          returned.body?.code === 'EMAIL_NOT_VERIFIED'
+        ) {
+          const { email, username: name } = (ctx.body ?? {}) as Record<string, unknown>;
+          const user = await ctx.context.adapter.findOne<{ email: string }>({
+            model: 'user',
+            where: [
+              typeof name === 'string'
+                ? { field: 'username', value: normalizeUsername(name) }
+                : { field: 'email', value: String(email).toLowerCase() },
+            ],
+          });
+          throw new APIError('FORBIDDEN', { ...returned.body, details: { email: user?.email } });
+        }
         if (PATHS_ANSWERING_WITH_TOKEN.has(ctx.path)) {
           if (returned && typeof returned === 'object') Reflect.deleteProperty(returned, 'token');
           // And the user without its id (no ids to the frontend).
@@ -442,12 +572,15 @@ export function createAuth(database: AuthDatabase) {
     //   every route      100, window 10 s (its default)
     //   /sign-in/…       RATE_LIMIT_SIGN_IN, window 15 min, each sign-in route counted on its own
     //   /sign-up/…       RATE_LIMIT_SIGN_UP, window 1 hour
+    //   entering a code  RATE_LIMIT_VERIFY_EMAIL, window 1 minute (#18)
+    //   Resend           3, window 1 minute (its default)
     rateLimit: {
       enabled: true,
       storage: 'memory',
       customRules: {
         '/sign-in/*': { window: 15 * 60, max: env.RATE_LIMIT_SIGN_IN },
         '/sign-up/*': { window: 60 * 60, max: env.RATE_LIMIT_SIGN_UP },
+        '/email-otp/verify-email': { window: 60, max: env.RATE_LIMIT_VERIFY_EMAIL },
       },
     },
     telemetry: { enabled: false },

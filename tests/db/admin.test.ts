@@ -13,7 +13,7 @@ import { hashPassword } from '../../src/lib/auth/password.js';
 import { ensureDefaultAdmin } from '../../src/services/default-admin.service.js';
 import { type EndedSession, onSessionEnded } from '../../src/services/session-events.js';
 import { request } from '../support/request.js';
-import { testAuth } from '../support/test-auth.js';
+import { markEmailVerified, testAuth } from '../support/test-auth.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
 let database: TestDatabase;
@@ -47,11 +47,14 @@ function readCookies(res: Response): string {
 const signIn = (username: string, password = PASSWORD) =>
   request(app).post('/api/auth/sign-in/username').send({ username, password });
 
+/** A new account, verified and signed in. */
 async function signUp(username: string) {
   await request(app)
     .post('/api/auth/sign-up/email')
     .send({ username, email: `${username}@example.com`, password: PASSWORD })
     .expect(200);
+  await markEmailVerified(`${username}@example.com`);
+  await signIn(username).expect(200);
 }
 
 /** The default admin, created as at startup, signed in. */

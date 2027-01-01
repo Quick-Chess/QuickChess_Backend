@@ -41,8 +41,8 @@ async function loadEmailService(
   // Imported after the reset: the copy of the SDK the service gets.
   const { SESv2Client } = await import('@aws-sdk/client-sesv2');
   const send = jest.spyOn(SESv2Client.prototype, 'send').mockImplementation(answer as never);
-  const { sendEmail } = await import('../../../src/services/email.service.js');
-  return { sendEmail, send };
+  const service = await import('../../../src/services/email.service.js');
+  return { ...service, send };
 }
 
 const allLogs = () =>
@@ -50,6 +50,16 @@ const allLogs = () =>
 
 beforeEach(() => {
   jest.clearAllMocks();
+});
+
+describe('isEmailConfigured', () => {
+  it('true only with all four settings', async () => {
+    expect((await loadEmailService(SETTINGS)).isEmailConfigured()).toBe(true);
+    for (const name of Object.keys(SETTINGS)) {
+      const { isEmailConfigured } = await loadEmailService({ ...SETTINGS, [name]: undefined });
+      expect(isEmailConfigured()).toBe(false);
+    }
+  });
 });
 
 describe('sendEmail', () => {

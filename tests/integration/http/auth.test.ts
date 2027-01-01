@@ -7,7 +7,8 @@
  *
  * better-auth runs on its in-memory adapter (tests/support/test-auth.ts). bcrypt is slow on
  * purpose (~0.2 s per hash), so these tests sign up as few users as possible; createTestPlayer
- * makes a session without it.
+ * makes a session without it. Verifying the email (#18) has its own file, email-verification.test.ts;
+ * here markEmailVerified stands in for it.
  */
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { Response } from 'supertest';
@@ -16,7 +17,13 @@ import { takeSeat } from '../../support/join.js';
 import { createApp } from '../../../src/app.js';
 import { getAuth } from '../../../src/auth/auth.js';
 import { createTestPlayer } from '../../support/players.js';
-import { authStore, clearUsers, storedSessions, testAuth } from '../../support/test-auth.js';
+import {
+  authStore,
+  clearUsers,
+  markEmailVerified,
+  storedSessions,
+  testAuth,
+} from '../../support/test-auth.js';
 import { DAY_MS, MINUTE_MS, moveClockBy } from '../../support/clock.js';
 import { gameManager } from '../../../src/services/game-manager.js';
 
@@ -68,18 +75,17 @@ function tokenOnly(cookie: string): string {
 }
 
 describe('POST /api/auth/sign-up/email', () => {
-  it('creates the account (lowercased), returns the user and sets the session cookies', async () => {
+  it('creates the account (lowercased) and returns the user, with no session yet (#18)', async () => {
     const res = await signUp(alice);
 
     expect(res.status).toBe(200);
-    expect(res.body.user).toMatchObject({ username: 'alice_1', email: 'alice@example.com' });
-    expect(sessionCookie(res)).toMatch(/^qc\.session_token=[^;]+; qc\.session_data=/);
-    const tokenCookie = setCookies(res).find((cookie) => cookie.startsWith('qc.session_token='))!;
-    expect(tokenCookie).toMatch(/Max-Age=604800/); // 7 days
-    expect(tokenCookie).toMatch(/HttpOnly/);
-    expect(tokenCookie).toMatch(/Secure/);
-    expect(tokenCookie).toMatch(/SameSite=Lax/);
-    expect(tokenCookie).toMatch(/Path=\//);
+    expect(res.body.user).toMatchObject({
+      username: 'alice_1',
+      email: 'alice@example.com',
+      emailVerified: false,
+    });
+    expect(sessionCookie(res)).toBe('');
+    expect(storedSessions()).toEqual([]);
   });
 
   it('never returns the password; stores only a bcrypt hash', async () => {
@@ -124,6 +130,19 @@ describe('POST /api/auth/sign-up/email', () => {
 describe('POST /api/auth/sign-in/username and /sign-in/email', () => {
   beforeEach(async () => {
     await signUp(alice);
+    await markEmailVerified('alice@example.com');
+  });
+
+  it('sets the session cookies: 7 days, out of reach of page code and other sites', async () => {
+    const res = await signIn('username', { username: 'alice_1', password: alice.password });
+
+    expect(sessionCookie(res)).toMatch(/^qc\.session_token=[^;]+; qc\.session_data=/);
+    const tokenCookie = setCookies(res).find((cookie) => cookie.startsWith('qc.session_token='))!;
+    expect(tokenCookie).toMatch(/Max-Age=604800/); // 7 days
+    expect(tokenCookie).toMatch(/HttpOnly/);
+    expect(tokenCookie).toMatch(/Secure/);
+    expect(tokenCookie).toMatch(/SameSite=Lax/);
+    expect(tokenCookie).toMatch(/Path=\//);
   });
 
   it.each([
@@ -157,6 +176,7 @@ describe('POST /api/auth/sign-in/username and /sign-in/email', () => {
   // PR #163 review: a username may contain "@" without being an email address.
   it('a username with "@" (not an email address) signs in by username', async () => {
     await signUp({ username: 'dan@1', email: 'dan@example.com', password: alice.password });
+    await markEmailVerified('dan@example.com');
 
     const res = await signIn('username', { username: 'dan@1', password: alice.password });
 
@@ -201,9 +221,10 @@ describe('the old /auth/* URLs (removed in GitHub issue #161)', () => {
 describe('/api/auth (better-auth): no session token or ids in the answers', () => {
   const bob = { username: 'bob', email: 'bob@example.com', password: 'correct horse' };
 
-  it('sign-up, sign-in by username and by email: { user } without id, no token, cookies set', async () => {
-    const answers = [
-      await request(app).post('/api/auth/sign-up/email').send(bob),
+  it('sign-up, sign-in by username and by email: { user } without id, no token', async () => {
+    const signedUp = await request(app).post('/api/auth/sign-up/email').send(bob);
+    await markEmailVerified(bob.email);
+    const signIns = [
       await request(app)
         .post('/api/auth/sign-in/username')
         .send({ username: 'bob', password: bob.password }),
@@ -212,16 +233,18 @@ describe('/api/auth (better-auth): no session token or ids in the answers', () =
         .send({ email: 'bob@example.com', password: bob.password }),
     ];
 
-    for (const res of answers) {
+    for (const res of [signedUp, ...signIns]) {
       expect(res.status).toBe(200);
       expect(res.body).not.toHaveProperty('token');
       expect(res.body.user).toMatchObject({ username: 'bob', email: 'bob@example.com' });
       expect(res.body.user).not.toHaveProperty('id');
       expect(JSON.stringify(res.body)).not.toContain(authStore.user[0]!.id as string);
+    }
+    for (const res of signIns) {
       expect(sessionCookie(res)).toMatch(/^qc\.session_token=[^;]+; qc\.session_data=/);
     }
     // The cookie of a better-auth sign-in works on the app's routes.
-    const me = await request(app).get('/me').set('Cookie', sessionCookie(answers[1]!));
+    const me = await request(app).get('/me').set('Cookie', sessionCookie(signIns[1]!));
     expect(me.body).toEqual({ user: expect.objectContaining({ username: 'bob' }) });
   });
 
@@ -294,13 +317,18 @@ describe('/api/auth (better-auth): no session token or ids in the answers', () =
 
 describe('GET /me (requirePlayer)', () => {
   it('returns the account the session cookie belongs to', async () => {
-    const signedUp = await signUp(alice);
+    const player = await createTestPlayer('alice');
 
-    const res = await request(app).get('/me').set('Cookie', sessionCookie(signedUp));
+    const res = await request(app).get('/me').set('Cookie', player.cookie);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
-      user: { username: 'alice_1', email: 'alice@example.com', createdAt: expect.any(String) },
+      user: {
+        username: 'alice',
+        email: 'alice@example.com',
+        emailVerified: true,
+        createdAt: expect.any(String),
+      },
     });
   });
 

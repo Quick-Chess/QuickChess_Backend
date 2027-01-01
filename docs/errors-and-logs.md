@@ -75,20 +75,22 @@ real message is **never** sent to the client; it is logged with its stack trace.
 `{ "code": "…", "message": "…" }` (no `error` wrapper, no `requestId`); the frontend reads them
 from FE #123 on. Its own codes include `INVALID_USERNAME_OR_PASSWORD` /
 `INVALID_EMAIL_OR_PASSWORD` (401), `USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL` (422),
-`USERNAME_IS_ALREADY_TAKEN` and `PASSWORD_TOO_SHORT` (400), `INVALID_ORIGIN` (403, a cookie
+`USERNAME_IS_ALREADY_TAKEN` and `PASSWORD_TOO_SHORT` (400), for an email verification code (#18)
+`INVALID_OTP` and `OTP_EXPIRED` (400) and `TOO_MANY_ATTEMPTS` (403, after 3 wrong tries), `INVALID_ORIGIN` (403, a cookie
 request from a page other than the website). Over its limits per IP address (#5: sign-in,
-sign-up, any route) it answers `429` with only `{ "message": "Too many requests. Please try
+sign-up, entering or resending a code, any route) it answers `429` with only `{ "message": "Too many requests. Please try
 again later." }` and the header `X-Retry-After`: its limiter answers before any hook, so it
 can't be given a `code`. The request log has its warning line (with the `ip`), and the Insights
 numbers count it like every 429. A body over 100 kB gets ours, `413 PAYLOAD_TOO_LARGE` in the standard
 shape (it is refused before better-auth). Ours, from the hook in `src/auth/auth.ts`:
 
-| Status | Code                      | When                                                                                                                                                                     |
-| ------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 400    | `PASSWORD_TOO_LONG`       | A password over 72 bytes (bcrypt would ignore the rest): sign-up, sign-in, change, reset or verify password (`password`, `newPassword`, `currentPassword`)               |
-| 400    | `VALIDATION_ERROR`        | Sign-up breaks a sign-up rule (`auth.validators.ts`) or uses a reserved username; `message` is the first problem, `details` lists each one as `{ path, message }` (#172) |
-| 403    | `ADMIN_CANNOT_BE_DELETED` | `POST /api/auth/delete-user` by an admin account (#17)                                                                                                                   |
-| 409    | `GAME_IN_PROGRESS`        | `POST /api/auth/delete-user` while the player has a game, waiting or being played (#17); `details: { gameId, status }`, as on our routes                                 |
+| Status | Code                      | When                                                                                                                                                                                                                                |
+| ------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 400    | `PASSWORD_TOO_LONG`       | A password over 72 bytes (bcrypt would ignore the rest): sign-up, sign-in, change, reset or verify password (`password`, `newPassword`, `currentPassword`)                                                                          |
+| 400    | `VALIDATION_ERROR`        | Sign-up breaks a sign-up rule (`auth.validators.ts`) or uses a reserved username, or a Resend whose `type` isn't `email-verification` (#18); `message` is the first problem, `details` lists each one as `{ path, message }` (#172) |
+| 403    | `EMAIL_NOT_VERIFIED`      | Sign-in with the right password before the email is verified (#18); `details: { email }`; a new code was sent. better-auth's code, our `details`                                                                                    |
+| 403    | `ADMIN_CANNOT_BE_DELETED` | `POST /api/auth/delete-user` by an admin account (#17)                                                                                                                                                                              |
+| 409    | `GAME_IN_PROGRESS`        | `POST /api/auth/delete-user` while the player has a game, waiting or being played (#17); `details: { gameId, status }`, as on our routes                                                                                            |
 
 better-auth's own log lines go to the `auth` service; their extra arguments are laid out as
 top-level fields (`src/auth/log-context.ts`) so the usual redaction applies.
@@ -178,6 +180,9 @@ player was not saved` (service `game-records`, `error`, with `gameId`). Either o
 time` (`error`: it may have been sent) and `email not sent: AWS_* or
 MAIL_FROM missing in .env` (`warn`). Each has the email's `type` and the `userId`, never the
   address, the subject or a link.
+- Email verification (#18), service `server`: `new players cannot finish signing up: AWS_* or
+MAIL_FROM missing in .env, so no verification code is sent` (`error`, at startup). When SES refuses a code,
+  the `email` line above says why, and the player can use Resend.
 - Use the logger in your own code: `logger.info('game started', { gameId })`. The request ID is
   added automatically.
 - Secrets are hidden automatically: fields named `password`, `accessToken`,

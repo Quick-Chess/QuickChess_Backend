@@ -17,6 +17,7 @@ import {
 import { gameManager } from '../../src/services/game-manager.js';
 import { finishedGame, moveRows } from '../support/db-rows.js';
 import { request } from '../support/request.js';
+import { markEmailVerified } from '../support/test-auth.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
 let database: TestDatabase;
@@ -46,11 +47,17 @@ interface SignedUp {
   cookie: string;
 }
 
-/** Sign up through better-auth; the session cookie and the account's id. */
+/** Sign up and in through better-auth; the session cookie and the account's id. */
 async function signUp(name: string): Promise<SignedUp> {
-  const res = await request(app)
+  const email = `${name}@example.com`;
+  await request(app)
     .post('/api/auth/sign-up/email')
-    .send({ username: name, name, email: `${name}@example.com`, password: 'password123' });
+    .send({ username: name, name, email, password: 'password123' })
+    .expect(200);
+  await markEmailVerified(email);
+  const res = await request(app)
+    .post('/api/auth/sign-in/username')
+    .send({ username: name, password: 'password123' });
   expect(res.status).toBe(200);
   const cookie = ([] as string[])
     .concat(res.headers['set-cookie'] ?? [])

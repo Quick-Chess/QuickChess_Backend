@@ -36,7 +36,12 @@ describe('readPlayerSession', () => {
 
     expect(session).toEqual({
       player: { playerId: alice.playerId, name: 'alice' },
-      user: { username: 'alice', email: 'alice@example.com', createdAt: expect.anything() },
+      user: {
+        username: 'alice',
+        email: 'alice@example.com',
+        emailVerified: true,
+        createdAt: expect.anything(),
+      },
       sessionId: alice.sessionId,
       role: 'user', // the admin plugin's (#133)
       setCookies: expect.any(Array),

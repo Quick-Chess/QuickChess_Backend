@@ -8,7 +8,7 @@
  */
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { makeSignature } from 'better-auth/crypto';
-import { createAuth, type Auth } from '../../src/auth/auth.js';
+import { createAuth, getAuth, type Auth } from '../../src/auth/auth.js';
 import { env } from '../../src/config/env.js';
 
 /** One row of better-auth's in-memory store. */
@@ -34,6 +34,9 @@ export interface StoredUser {
   id: string;
   username: string;
   email: string;
+  emailVerified: boolean;
+  /** When the email was verified (GitHub issue #18). */
+  verifiedAt?: Date | null;
   createdAt: Date;
   /** The admin plugin's fields (GitHub issue #133). */
   role?: string;
@@ -50,6 +53,17 @@ export function storedUsers(): StoredUser[] {
 /** The stored sessions. */
 export function storedSessions(): { id: string; userId: string; expiresAt: Date }[] {
   return authStore.session as unknown as { id: string; userId: string; expiresAt: Date }[];
+}
+
+/**
+ * Mark a signed-up account's email as verified, so it can sign in, for tests that aren't about the
+ * code (that is email-verification.test.ts). On the instance in use: memory, or PGlite in tests/db.
+ */
+export async function markEmailVerified(email: string): Promise<void> {
+  const { internalAdapter } = await getAuth().$context;
+  const found = await internalAdapter.findUserByEmail(email);
+  if (!found) throw new Error('no account with this email');
+  await internalAdapter.updateUser(found.user.id, { emailVerified: true });
 }
 
 /**
@@ -71,7 +85,7 @@ export async function createUserWithSession(
       displayUsername: username,
       name: username,
       email: `${username}@example.com`,
-      emailVerified: false,
+      emailVerified: true, // only a verified account has a session (GitHub issue #18)
       role, // the admin plugin's field (GitHub issue #133)
     },
     { method: 'email-password' },

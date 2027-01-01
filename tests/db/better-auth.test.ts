@@ -31,6 +31,7 @@ import { setLogListener, type LogDetails } from '../../src/lib/logger/index.js';
 import { type EndedSession, onSessionEnded } from '../../src/services/session-events.js';
 import { DAY_MS, moveClockBy } from '../support/clock.js';
 import { request } from '../support/request.js';
+import { markEmailVerified } from '../support/test-auth.js';
 import { useTestDatabase, type TestDatabase } from '../support/test-database.js';
 
 let database: TestDatabase;
@@ -62,10 +63,10 @@ function readSessionCookie(response: { headers: Record<string, unknown> }): stri
   return cookies.find((cookie) => cookie.startsWith('qc.session_token='))?.split(';')[0];
 }
 
-/** A user with a bcrypt password, written the way better-auth stores one. */
+/** A user with a bcrypt password and a verified email, written the way better-auth stores one. */
 async function insertPasswordUser(username: string, email: string, password: string) {
   const [user] = await database.query<{ id: string }>(
-    'insert into users (username, email, name) values ($1, $2, $1) returning id',
+    'insert into users (username, email, name, email_verified) values ($1, $2, $1, true) returning id',
     [username, email],
   );
   await database.query(
@@ -79,7 +80,7 @@ const count = async (table: string) =>
   (await database.query<{ n: number }>(`select count(*)::int as n from ${table}`))[0]!.n;
 
 describe('sign-up', () => {
-  it('creates the user, its password account (bcrypt) and a session; sets the cookie', async () => {
+  it('creates the user, its password account (bcrypt) and a hashed code; no session yet (#18)', async () => {
     const response = await signUp({
       username: '  Dan-1 ',
       email: 'Dan@Example.com',
@@ -87,7 +88,7 @@ describe('sign-up', () => {
     });
 
     expect(response.status).toBe(200);
-    expect(readSessionCookie(response)).toBeDefined();
+    expect(readSessionCookie(response)).toBeUndefined();
     const [user] = await database.query<Record<string, unknown>>('select * from users');
     // Trimmed and lowercase; name = the username (none was sent).
     expect(user).toMatchObject({
@@ -96,6 +97,7 @@ describe('sign-up', () => {
       name: 'dan-1',
       display_username: 'dan-1',
       email_verified: false,
+      verified_at: null,
     });
     expect(user!.id).toMatch(/^[0-9a-f-]{36}$/); // a UUID, like every user id
     const accounts = await database.query<Record<string, unknown>>('select * from accounts');
@@ -107,7 +109,11 @@ describe('sign-up', () => {
       }),
     ]);
     expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/); // bcrypt, 12 rounds
-    expect(await count('sessions')).toBe(1);
+    expect(await count('sessions')).toBe(0);
+    const codes = await database.query<Record<string, unknown>>('select * from verifications');
+    expect(codes).toHaveLength(1);
+    expect(codes[0]!.identifier).toContain('dan@example.com');
+    expect(codes[0]!.value).not.toMatch(/^\d{6}/); // never the code itself
   });
 
   it.each(['guest_123', 'Admin', 'the_quickchess_team', 'api'])(
@@ -447,15 +453,17 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
   it('sign-up and sign-in write the expected rows: bcrypt in accounts, one session', async () => {
     const signedUp = await signUp({ ...dan, name: dan.username });
     expect(signedUp.status).toBe(200);
+    await markEmailVerified(dan.email);
     const signedIn = await signInWithEmail('DAN@example.com', dan.password);
     expect(signedIn.status).toBe(200);
 
     const [user] = await database.query<Record<string, unknown>>('select * from users');
-    expect(user).toMatchObject({ username: 'dan-1', name: 'dan-1' });
+    expect(user).toMatchObject({ username: 'dan-1', name: 'dan-1', email_verified: true });
+    expect(user!.verified_at).toBeInstanceOf(Date); // set with email_verified (GitHub issue #18)
     const accounts = await database.query<Record<string, unknown>>('select * from accounts');
     expect(accounts).toEqual([expect.objectContaining({ provider_id: 'credential' })]);
     expect(accounts[0]!.password).toMatch(/^\$2b\$12\$/);
-    expect(await count('sessions')).toBe(1); // the sign-in replaced the sign-up's session (one device)
+    expect(await count('sessions')).toBe(1);
   });
 
   it('two sign-ups at once: the unique index keeps one user; the loser gets 422 FAILED_TO_CREATE_USER', async () => {
@@ -489,7 +497,8 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
   it('sign-out when the session row cannot be deleted: still 200, cookies removed, error logged (#137)', async () => {
     // better-auth's own behaviour (sign-out.mjs): it logs the failed delete and removes the
     // cookies anyway, as the old /auth/logout did. Pinned so an upgrade that changes it fails here.
-    const cookie = readSessionCookie(await signUp({ ...dan, name: dan.username }))!;
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
     const { adapter } = await getAuth().$context;
     const remove = adapter.delete.bind(adapter);
     const spy = jest.spyOn(adapter, 'delete').mockImplementation(async (query) => {
@@ -527,7 +536,8 @@ describe('sessions on the real tables (GitHub issue #131)', () => {
   });
 
   it('impersonated_by exists for the admin plugin but stays empty: impersonation is off (#133, #137)', async () => {
-    const cookie = readSessionCookie(await signUp({ ...dan, name: dan.username }))!;
+    await insertPasswordUser('dan-1', 'dan@example.com', 'password123');
+    const cookie = readSessionCookie(await signInWithUsername('dan-1', 'password123'))!;
 
     const [session] = await database.query<Record<string, unknown>>('select * from sessions');
     expect(session).toHaveProperty('impersonated_by', null);

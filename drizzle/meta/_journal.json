@@ -99,6 +99,13 @@
       "when": 1798319436532,
       "tag": "0013_public_games",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798750419474,
+      "tag": "0014_email_verified_at",
+      "breakpoints": true
     }
   ]
 }

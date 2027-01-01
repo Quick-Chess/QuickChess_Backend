@@ -88,7 +88,10 @@ export async function ensureDefaultAdmin(): Promise<DefaultAdminResult> {
         displayUsername: username,
         name: username,
         email,
-        emailVerified: false,
+        // Verified from the start (GitHub issue #18): the address comes from .env, and an
+        // unverified account can't sign in.
+        emailVerified: true,
+        verifiedAt: new Date(),
         role: ADMIN_ROLE,
       },
       // How it was created, as better-auth's own admin route says it.

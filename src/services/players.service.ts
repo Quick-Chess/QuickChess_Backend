@@ -62,6 +62,7 @@ export function whyNotSignedIn(
 export interface PublicUser {
   username: string;
   email: string;
+  emailVerified: boolean;
   createdAt: Date;
 }
 
@@ -122,7 +123,12 @@ export async function readPlayerSession(
   const name = user.username ?? user.name;
   return {
     player: { playerId: user.id, name },
-    user: { username: name, email: user.email, createdAt: user.createdAt },
+    user: {
+      username: name,
+      email: user.email,
+      emailVerified: user.emailVerified,
+      createdAt: user.createdAt,
+    },
     role: user.role ?? 'user',
     sessionId: session.id,
     setCookies: responseHeaders.getSetCookie(),
