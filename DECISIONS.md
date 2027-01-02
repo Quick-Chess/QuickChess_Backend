@@ -3644,18 +3644,14 @@ addresses that work. Since Step 125 the server can send email.
 - **Always on, no switch.** A server without the email settings logs an error at startup. _Not
   taken:_ requiring it only when those settings are there: one missing key would silently turn it
   off in production.
-- **`TEST_VERIFICATION_CODE`** makes every code a known one, for the end-to-end tests and
-  contributors, who have no inbox. The server refuses to start with it unless
-  `USE_TEST_DATABASE=true`. _Not taken:_ a fake email server.
-- **Accounts from before this** are marked verified with `verified_at = created_at`, by SQL the
-  maintainer runs around the deploy, or they couldn't sign in without a code:
-
-  ```sql
-  -- just before the deploy
-  UPDATE users SET email_verified = true WHERE email_verified = false;
-  -- after it (the migration adds the column)
-  UPDATE users SET verified_at = created_at WHERE email_verified = true AND verified_at IS NULL;
-  ```
+- **On the test database every code is `123456`**, for the end-to-end tests and contributors, who have
+  no inbox. It is a constant next to that database's URL (`src/db/test_db.config.ts`), used only with
+  `USE_TEST_DATABASE=true`; on any other database codes are random. _Not taken:_ an env variable the
+  server refuses to start with outside the test database (set by mistake in production, it would take
+  the site down at the next restart); a fake email server.
+- **Accounts from before this** are deleted from production by the maintainer, by hand, just before
+  the deploy; their players sign up again. The restart creates the default admin again, verified.
+  _Not taken:_ marking them verified, though nobody checked their addresses.
 
 **Not done here:** `scripts/load/create-accounts.ts` can't verify its accounts
 ([performance.md](docs/performance.md)); sign-in and sign-up limits still count successes too.

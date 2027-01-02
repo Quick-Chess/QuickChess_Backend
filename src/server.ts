@@ -68,7 +68,7 @@ async function start(): Promise<void> {
   });
   // The dashboard's account (ADMIN_* in .env, GitHub issue #133), if it doesn't exist yet.
   await ensureDefaultAdmin();
-  if (!isEmailConfigured() && !env.TEST_VERIFICATION_CODE) {
+  if (!isEmailConfigured() && !env.testVerificationCode) {
     logger.error(
       'new players cannot finish signing up: AWS_* or MAIL_FROM missing in .env, so no ' +
         'verification code is sent',

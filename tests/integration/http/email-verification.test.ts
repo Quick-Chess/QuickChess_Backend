@@ -31,7 +31,7 @@ let store: {
   verification: { value: string }[];
 };
 
-async function loadApp(settings: { TEST_VERIFICATION_CODE?: string } = {}): Promise<void> {
+async function loadApp(settings: { testVerificationCode?: string } = {}): Promise<void> {
   jest.resetModules();
   jest.unstable_mockModule('../../../src/config/env.js', () => ({
     env: { ...realEnv, ...settings },
@@ -268,8 +268,8 @@ describe('signing in before the email is verified', () => {
 });
 
 describe('the rest', () => {
-  it('TEST_VERIFICATION_CODE is every code (the end-to-end tests)', async () => {
-    await loadApp({ TEST_VERIFICATION_CODE: '123456' });
+  it('on the test database every code is the fixed one (the end-to-end tests)', async () => {
+    await loadApp({ testVerificationCode: '123456' });
     await signUp().expect(200);
 
     expect(lastCode()).toBe('123456');

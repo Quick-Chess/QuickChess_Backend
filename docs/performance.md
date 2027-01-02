@@ -101,8 +101,8 @@ LOADTEST_PASSWORD='<the password>' npx tsx scripts/load/create-accounts.ts \
 
 > **Not on production for now:** since #18 a new account must enter a code sent to its email. The
 > script doesn't do that, so the accounts it creates can't sign in, and the codes go to
-> `@example.com` addresses, which bounce. Accounts created before #18 keep working once marked
-> verified.
+> `@example.com` addresses, which bounce. Load-test accounts created before
+> #18 are deleted with the others when #18 is deployed.
 
 It prints only the usernames. Accounts already there are skipped, so it can be run again with a
 larger `--count`. Their games are saved like any other: delete the accounts before copying this

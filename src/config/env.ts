@@ -29,7 +29,7 @@
  */
 import dotenv from 'dotenv';
 import { z } from 'zod';
-import { TEST_DB_CONNECTION_URL } from '../db/test_db.config.js';
+import { TEST_DB_CONNECTION_URL, TEST_VERIFICATION_CODE } from '../db/test_db.config.js';
 
 // ── 1. Load the file ─────────────────────────────────────────────────────────
 // A variable already set (by the shell, the server, or tests/setup-env.ts) is not replaced.
@@ -212,14 +212,6 @@ const envSchema = z.object({
   AWS_SECRET_ACCESS_KEY: z.string().trim().optional(),
   // The sender: an address of a domain verified in SES.
   MAIL_FROM: z.string().trim().optional(),
-  // The end-to-end tests and contributors, who have no inbox to read the code from (GitHub issue
-  // #18): every email verification code is this one instead of a random one. Allowed only with
-  // USE_TEST_DATABASE=true (checked below), so production can't run with it.
-  TEST_VERIFICATION_CODE: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'Must be 6 digits')
-    .optional(),
 });
 
 /**
@@ -236,6 +228,11 @@ export type Env = Omit<ParsedEnv, 'USE_TEST_DATABASE' | 'DATABASE_URL'> & {
   /** The connection string the app connects with. */
   databaseUrl: string;
   databaseTarget: DatabaseTarget;
+  /**
+   * On the test database: every email verification code (GitHub issue #18). Undefined on any other
+   * database, production's included: codes are random. Never a setting.
+   */
+  testVerificationCode?: string;
 };
 
 const DATABASE_CHOICE =
@@ -250,7 +247,14 @@ function withDatabase(parsed: ParsedEnv): Env | string {
   if (useTest && DATABASE_URL !== undefined) {
     return `USE_TEST_DATABASE=true and DATABASE_URL are both set. ${DATABASE_CHOICE}`;
   }
-  if (useTest) return { ...rest, databaseUrl: TEST_DB_CONNECTION_URL, databaseTarget: 'test' };
+  if (useTest) {
+    return {
+      ...rest,
+      databaseUrl: TEST_DB_CONNECTION_URL,
+      databaseTarget: 'test',
+      testVerificationCode: TEST_VERIFICATION_CODE,
+    };
+  }
   if (DATABASE_URL !== undefined) {
     return { ...rest, databaseUrl: DATABASE_URL, databaseTarget: 'configured' };
   }
@@ -293,13 +297,6 @@ export function parseEnv(source: NodeJS.ProcessEnv): Readonly<Env> {
   if (resolved.BOT_FAKE_LINE.length > 0 && resolved.BOT_ENGINE !== 'fake') {
     throw new Error(
       'Invalid environment configuration:\n✖ BOT_FAKE_LINE needs BOT_ENGINE=fake (end-to-end tests only).',
-    );
-  }
-  // Everyone would know the code: never on a server with real players.
-  if (resolved.TEST_VERIFICATION_CODE !== undefined && resolved.databaseTarget !== 'test') {
-    throw new Error(
-      'Invalid environment configuration:\n✖ TEST_VERIFICATION_CODE is allowed only with ' +
-        'USE_TEST_DATABASE=true (development and the end-to-end tests).',
     );
   }
   return Object.freeze(resolved);

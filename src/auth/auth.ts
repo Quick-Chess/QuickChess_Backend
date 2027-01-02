@@ -426,8 +426,8 @@ export function createAuth(database: AuthDatabase) {
         otpLength: 6,
         expiresIn: CODE_VALID_MINUTES * 60,
         storeOTP: { hash: hashCode },
-        // The end-to-end tests have no inbox, so their code is fixed. Not set: a random one.
-        generateOTP: () => env.TEST_VERIFICATION_CODE,
+        // Fixed on the test database only (the end-to-end tests have no inbox). Undefined: random.
+        generateOTP: () => env.testVerificationCode,
         // If SES refuses the email, better-auth logs it and answers as usual: the account exists,
         // and Resend sends another.
         sendVerificationOTP: async ({ email, otp }, ctx) => {

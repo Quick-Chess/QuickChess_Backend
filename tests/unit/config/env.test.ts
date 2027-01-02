@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { parseEnv } from '../../../src/config/env.js';
-import { TEST_DB_CONNECTION_URL } from '../../../src/db/test_db.config.js';
+import { TEST_DB_CONNECTION_URL, TEST_VERIFICATION_CODE } from '../../../src/db/test_db.config.js';
 
 /** Run parseEnv and return the thrown message (or fail if it didn't throw). */
 function parseError(source: NodeJS.ProcessEnv): string {
@@ -166,28 +166,23 @@ describe('parseEnv', () => {
     expect(Object.isFrozen(parseEnv({ ...VALID }))).toBe(true);
   });
 
-  describe('TEST_VERIFICATION_CODE (GitHub issue #18)', () => {
+  describe('the verification code of the test database (GitHub issue #18)', () => {
     const { DATABASE_URL, ...withoutDatabase } = VALID;
     void DATABASE_URL;
-    const WITH_TEST_DATABASE = { ...withoutDatabase, USE_TEST_DATABASE: 'true' };
 
-    it('optional; 6 digits, a leading zero kept', () => {
-      expect(parseEnv(WITH_TEST_DATABASE).TEST_VERIFICATION_CODE).toBeUndefined();
-      expect(
-        parseEnv({ ...WITH_TEST_DATABASE, TEST_VERIFICATION_CODE: '012345' })
-          .TEST_VERIFICATION_CODE,
-      ).toBe('012345');
-      for (const bad of ['12345', '1234567', 'abcdef']) {
-        expect(parseError({ ...WITH_TEST_DATABASE, TEST_VERIFICATION_CODE: bad })).toContain(
-          'TEST_VERIFICATION_CODE',
-        );
-      }
+    it('the fixed one with USE_TEST_DATABASE=true', () => {
+      const env = parseEnv({ ...withoutDatabase, USE_TEST_DATABASE: 'true' });
+      expect(env.testVerificationCode).toBe(TEST_VERIFICATION_CODE);
     });
 
-    it('only with the test database: never on a server with real players', () => {
-      expect(parseError({ ...VALID, TEST_VERIFICATION_CODE: '123456' })).toContain(
-        'TEST_VERIFICATION_CODE is allowed only with USE_TEST_DATABASE=true',
-      );
+    it('none with DATABASE_URL, whatever the environment says: codes stay random', () => {
+      expect(parseEnv(VALID).testVerificationCode).toBeUndefined();
+      const env = parseEnv({
+        ...VALID,
+        TEST_VERIFICATION_CODE: '123456',
+        testVerificationCode: '123456',
+      });
+      expect(env.testVerificationCode).toBeUndefined();
     });
   });
 
