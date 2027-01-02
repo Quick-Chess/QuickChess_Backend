@@ -22,14 +22,17 @@ interface LinkParams {
   validForHours: number;
 }
 
-export function buildVerifyEmail({ username, link, validForHours }: LinkParams): EmailContent {
-  return buildEmail('verify-email', 'Confirm your email address', {
-    paragraphs: [
-      `Hi ${username},`,
-      'Confirm your email, so you can recover your account if you ever forget your password.',
-    ],
-    button: { label: 'Confirm my email', link },
-    note: `This link works for ${formatHours(validForHours)}. Didn't sign up? Ignore this email.`,
+/**
+ * The code that verifies an email (GitHub issue #18). It doesn't name the player: anyone can sign up
+ * with someone else's address, and a username may be a link.
+ */
+export function buildVerifyEmail(params: { code: string; validForMinutes: number }): EmailContent {
+  return buildEmail('verify-email', 'Your QuickChess verification code', {
+    paragraphs: ['Hello,', 'Enter this code in QuickChess to verify your email:'],
+    code: params.code,
+    note:
+      `This code works for ${params.validForMinutes} minutes. Don't share it with anyone. ` +
+      "Didn't sign up? Ignore this email.",
   });
 }
 
@@ -80,8 +83,10 @@ export function buildTestEmail(subject: string, message: string): EmailContent {
 
 interface Body {
   paragraphs: string[];
+  /** A code to type in, shown large. */
+  code?: string;
   button?: { label: string; link: string };
-  /** Small print under the button. */
+  /** Small print under the code or button. */
   note?: string;
 }
 
@@ -89,9 +94,10 @@ function buildEmail(type: string, subject: string, body: Body): EmailContent {
   return { type, subject, text: renderText(body), html: renderHtml(body) };
 }
 
-function renderText({ paragraphs, button, note }: Body): string {
+function renderText({ paragraphs, code, button, note }: Body): string {
   return [
     ...paragraphs,
+    ...(code ? [code] : []),
     ...(button ? [`${button.label}: ${button.link}`] : []),
     ...(note ? [note] : []),
     'The QuickChess team',
@@ -99,11 +105,16 @@ function renderText({ paragraphs, button, note }: Body): string {
 }
 
 /** Styles are inline: many mail apps drop <style> blocks. */
-function renderHtml({ paragraphs, button, note }: Body): string {
+function renderHtml({ paragraphs, code, button, note }: Body): string {
   const parts = paragraphs.map(
     // HTML ignores line breaks in text, so they become <br>.
     (text) => `<p>${escapeHtml(text).replace(/\r?\n/g, '<br>')}</p>`,
   );
+  if (code) {
+    parts.push(
+      `<p style="font-size:32px;font-weight:700;letter-spacing:6px">${escapeHtml(code)}</p>`,
+    );
+  }
   if (button) {
     const link = escapeHtml(button.link);
     parts.push(

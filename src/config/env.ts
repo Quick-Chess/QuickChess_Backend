@@ -29,7 +29,7 @@
  */
 import dotenv from 'dotenv';
 import { z } from 'zod';
-import { TEST_DB_CONNECTION_URL } from '../db/test_db.config.js';
+import { TEST_DB_CONNECTION_URL, TEST_VERIFICATION_CODE } from '../db/test_db.config.js';
 
 // ── 1. Load the file ─────────────────────────────────────────────────────────
 // A variable already set (by the shell, the server, or tests/setup-env.ts) is not replaced.
@@ -82,6 +82,9 @@ const envSchema = z.object({
   // address.
   RATE_LIMIT_SIGN_IN: z.coerce.number().int().min(1).default(10),
   RATE_LIMIT_SIGN_UP: z.coerce.number().int().min(1).default(5),
+  // Codes entered to verify an email, right or wrong, per minute (#18). The end-to-end tests verify
+  // every account from one address, so they set it high.
+  RATE_LIMIT_VERIFY_EMAIL: z.coerce.number().int().min(1).default(3),
 
   // The chess engine for bot games (GitHub issue #59, src/engine/). All optional: without
   // STOCKFISH_PATH the engine is unavailable and the server runs as before.
@@ -225,6 +228,11 @@ export type Env = Omit<ParsedEnv, 'USE_TEST_DATABASE' | 'DATABASE_URL'> & {
   /** The connection string the app connects with. */
   databaseUrl: string;
   databaseTarget: DatabaseTarget;
+  /**
+   * On the test database: every email verification code (GitHub issue #18). Undefined on any other
+   * database, production's included: codes are random. Never a setting.
+   */
+  testVerificationCode?: string;
 };
 
 const DATABASE_CHOICE =
@@ -239,7 +247,14 @@ function withDatabase(parsed: ParsedEnv): Env | string {
   if (useTest && DATABASE_URL !== undefined) {
     return `USE_TEST_DATABASE=true and DATABASE_URL are both set. ${DATABASE_CHOICE}`;
   }
-  if (useTest) return { ...rest, databaseUrl: TEST_DB_CONNECTION_URL, databaseTarget: 'test' };
+  if (useTest) {
+    return {
+      ...rest,
+      databaseUrl: TEST_DB_CONNECTION_URL,
+      databaseTarget: 'test',
+      testVerificationCode: TEST_VERIFICATION_CODE,
+    };
+  }
   if (DATABASE_URL !== undefined) {
     return { ...rest, databaseUrl: DATABASE_URL, databaseTarget: 'configured' };
   }

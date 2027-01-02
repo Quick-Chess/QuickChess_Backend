@@ -73,7 +73,8 @@ Things to verify on a production server. Deploys are automatic on every merge to
 ## Email
 
 Emails go out through AWS SES (GitHub issue #134). Without these settings the server runs, and
-emails are logged, not sent.
+emails are logged, not sent: **new players then can't finish signing up**, since each must enter a
+code sent by email (GitHub issue #18).
 
 - [ ] **Domain:** in the SES console, in the region you will use, _Identities_ → _Create
       identity_ → _Domain_ → `<domain>`, with Easy DKIM. Add the three CNAME records it shows

@@ -19,3 +19,10 @@
  */
 export const TEST_DB_CONNECTION_URL =
   'postgresql://user_dev:s61Rjj-S6kGkPPfUZLIDaW734vTC4xrY@ep-little-morning-bilz47y0-pooler.c-5.ap-southeast-1.aws.neon.tech/neondb?sslmode=verify-full';
+
+/**
+ * Every email verification code on the test database (GitHub issue #18): the end-to-end tests and
+ * contributors have no inbox to read one from. Used only with USE_TEST_DATABASE=true
+ * (config/env.ts); any other database, production's included, gets random codes.
+ */
+export const TEST_VERIFICATION_CODE = '123456';

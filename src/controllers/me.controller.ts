@@ -9,7 +9,7 @@ import { gameManager } from '../services/game-manager.js';
 import { gameIdSchema, pastGamesSchema, statsSchema } from '../validators/games.validators.js';
 
 /**
- * GET /me (logged in) → 200 { user: { username, email, createdAt } }
+ * GET /me (logged in) → 200 { user: { username, email, emailVerified, createdAt } }
  * The browser calls it on page load to find out whether it is still logged in (401 → no). The
  * account comes with the session (GitHub issue #131), so no extra read.
  */

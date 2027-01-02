@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { parseEnv } from '../../../src/config/env.js';
-import { TEST_DB_CONNECTION_URL } from '../../../src/db/test_db.config.js';
+import { TEST_DB_CONNECTION_URL, TEST_VERIFICATION_CODE } from '../../../src/db/test_db.config.js';
 
 /** Run parseEnv and return the thrown message (or fail if it didn't throw). */
 function parseError(source: NodeJS.ProcessEnv): string {
@@ -52,6 +52,7 @@ describe('parseEnv', () => {
       MAX_SPECTATORS_PER_GAME: 50,
       RATE_LIMIT_SIGN_IN: 10,
       RATE_LIMIT_SIGN_UP: 5,
+      RATE_LIMIT_VERIFY_EMAIL: 3,
       CORS_ORIGINS: [VALID.CORS_ORIGINS],
       ANDROID_DOWNLOAD_URL:
         'https://github.com/Quick-Chess/QuickChess_Frontend/releases/latest/download/quickchess.apk',
@@ -121,11 +122,12 @@ describe('parseEnv', () => {
     }
   });
 
-  it('the sign-in limits (#5): optional (10, 5); a set value must be a whole number from 1', () => {
-    const keys = ['RATE_LIMIT_SIGN_IN', 'RATE_LIMIT_SIGN_UP'];
+  it('the sign-in limits (#5, #18): optional (10, 5, 3); a set value must be a whole number from 1', () => {
+    const keys = ['RATE_LIMIT_SIGN_IN', 'RATE_LIMIT_SIGN_UP', 'RATE_LIMIT_VERIFY_EMAIL'];
     expect(parseEnv({ ...VALID, RATE_LIMIT_SIGN_IN: ' ' })).toMatchObject({
       RATE_LIMIT_SIGN_IN: 10,
       RATE_LIMIT_SIGN_UP: 5,
+      RATE_LIMIT_VERIFY_EMAIL: 3,
     });
     const high = Object.fromEntries(keys.map((key) => [key, '1000']));
     expect(parseEnv({ ...VALID, ...high })).toMatchObject(
@@ -162,6 +164,26 @@ describe('parseEnv', () => {
 
   it('returns a frozen object', () => {
     expect(Object.isFrozen(parseEnv({ ...VALID }))).toBe(true);
+  });
+
+  describe('the verification code of the test database (GitHub issue #18)', () => {
+    const { DATABASE_URL, ...withoutDatabase } = VALID;
+    void DATABASE_URL;
+
+    it('the fixed one with USE_TEST_DATABASE=true', () => {
+      const env = parseEnv({ ...withoutDatabase, USE_TEST_DATABASE: 'true' });
+      expect(env.testVerificationCode).toBe(TEST_VERIFICATION_CODE);
+    });
+
+    it('none with DATABASE_URL, whatever the environment says: codes stay random', () => {
+      expect(parseEnv(VALID).testVerificationCode).toBeUndefined();
+      const env = parseEnv({
+        ...VALID,
+        TEST_VERIFICATION_CODE: '123456',
+        testVerificationCode: '123456',
+      });
+      expect(env.testVerificationCode).toBeUndefined();
+    });
   });
 
   describe('the bot engine (GitHub issue #59)', () => {

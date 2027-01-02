@@ -29,6 +29,8 @@ export const users = pgTable(
     // is added).
     name: text().notNull().default(''),
     emailVerified: boolean().notNull().default(false),
+    // When the email was verified (GitHub issue #18, auth.ts); null = not yet.
+    verifiedAt: timestamp({ withTimezone: true }),
     image: text(),
     // better-auth's username plugin field for a display form; sign-up sets it to the username.
     // QuickChess shows `username`.

@@ -22,7 +22,12 @@ import {
 } from '../../support/memory-repositories.js';
 import { createTestAdmin, createTestPlayer, type TestPlayer } from '../../support/players.js';
 import { request } from '../../support/request.js';
-import { storedSessions, storedUsers, type StoredUser } from '../../support/test-auth.js';
+import {
+  markEmailVerified,
+  storedSessions,
+  storedUsers,
+  type StoredUser,
+} from '../../support/test-auth.js';
 
 jest.setTimeout(20_000);
 
@@ -61,6 +66,7 @@ async function signUpAndSignIn(username: string, role: 'user' | 'admin' = 'user'
     .post('/api/auth/sign-up/email')
     .send({ username, email: `${username}@example.com`, password: PASSWORD })
     .expect(200);
+  await markEmailVerified(`${username}@example.com`);
   findStoredUser(username).role = role;
   return readCookies(await signIn(username).expect(200));
 }

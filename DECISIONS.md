@@ -3611,3 +3611,52 @@ website's address if they need it); bounces and complaints are only visible in t
 no private data in the logs), `email-templates.test.ts`, the route in `admin.test.ts` and
 `test-email.test.ts`. The test setup
 blanks the four settings, so tests never use a developer's keys.
+
+## Step 126 — New accounts verify their email with a code (GitHub issue #18)
+
+**Context:** anyone could sign up with an address that isn't theirs, and password reset (#20) needs
+addresses that work. Since Step 125 the server can send email.
+
+**Decision:**
+
+- **A 6-digit code, not a link:** it works when the email is opened on another device, and in the
+  Android app. better-auth's email OTP plugin makes, stores and checks it.
+- **The account is created first, without a session.** Verifying the email signs the player in.
+  _Not taken:_ creating the account only after the code: better-auth has no such flow, and the
+  password hash would have to be kept somewhere else meanwhile. The cost: a mistyped address
+  leaves an unverified account, which keeps its username. Accepted, no cleanup.
+- **The server sends the code itself** after sign-up, and after a sign-in with the right password to
+  an unverified account. The page sends one only when Resend is pressed, so reloading it sends
+  nothing.
+- **better-auth's default limits only:** 3 wrong tries per code, 3 Resends a minute per IP address,
+  3 codes entered a minute per IP address. Only the last is a setting (`RATE_LIMIT_VERIFY_EMAIL`):
+  the end-to-end tests verify every account from one address. _Not taken:_ our own counters per
+  account.
+- **The code is stored as an HMAC** with the server's secret: a plain hash of 6 digits is found by
+  trying all million of them.
+- **Resend sends nothing to a verified account:** verifying signs in, so the code would be a way in
+  without the password.
+- **A used email is still refused at sign-up** (`USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL`). With
+  verification required, better-auth would answer as if it had worked, and the player would wait for a
+  code that never comes. The cost: sign-up tells who has an account, as before.
+- **`users.verified_at`** keeps when the email was verified, next to better-auth's
+  `email_verified`, in the same write.
+- **Always on, no switch.** A server without the email settings logs an error at startup. _Not
+  taken:_ requiring it only when those settings are there: one missing key would silently turn it
+  off in production.
+- **On the test database every code is `123456`**, for the end-to-end tests and contributors, who have
+  no inbox. It is a constant next to that database's URL (`src/db/test_db.config.ts`), used only with
+  `USE_TEST_DATABASE=true`; on any other database codes are random. _Not taken:_ an env variable the
+  server refuses to start with outside the test database (set by mistake in production, it would take
+  the site down at the next restart); a fake email server.
+- **Accounts from before this** are deleted from production by the maintainer, by hand, just before
+  the deploy; their players sign up again. The restart creates the default admin again, verified.
+  _Not taken:_ marking them verified, though nobody checked their addresses.
+
+**Not done here:** `scripts/load/create-accounts.ts` can't verify its accounts
+([performance.md](docs/performance.md)); sign-in and sign-up limits still count successes too.
+
+**Tests:** `email-verification.test.ts` (the code read from the email, through the whole app), the
+limits in `auth-rate-limit.test.ts`, the rows on Postgres in `tests/db/better-auth.test.ts`, the
+settings in `env.test.ts`, the email in `email-templates.test.ts`. Tests about other things use
+`markEmailVerified`.

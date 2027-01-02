@@ -47,7 +47,13 @@ describe('ensureDefaultAdmin', () => {
 
     const [user] = storedUsers();
     expect(storedUsers()).toHaveLength(1);
-    expect(user).toMatchObject({ username: 'admin', email: ADMIN.email, role: 'admin' });
+    expect(user).toMatchObject({
+      username: 'admin',
+      email: ADMIN.email,
+      role: 'admin',
+      emailVerified: true, // it could not sign in otherwise (GitHub issue #18)
+      verifiedAt: expect.anything(),
+    });
     const [account] = authStore.account as {
       userId: string;
       providerId: string;

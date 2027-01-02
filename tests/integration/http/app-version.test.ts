@@ -9,6 +9,7 @@ import supertest from 'supertest';
 import { createApp } from '../../../src/app.js';
 import { createTestPlayer } from '../../support/players.js';
 import { TEST_ORIGIN } from '../../support/request.js';
+import { markEmailVerified } from '../../support/test-auth.js';
 
 const app = createApp();
 const DOWNLOAD_URL =
@@ -64,20 +65,23 @@ describe('minimum app version from the User-Agent (#145)', () => {
   });
 
   it('it is NOT a token client: login answers with cookies, never tokens in the body', async () => {
-    const signup = await supertest(app)
-      .post('/api/auth/sign-up/email')
-      .set('Origin', TEST_ORIGIN)
-      .set('User-Agent', UA('2.0.0'))
-      .send({
-        username: 'cookie_app_user',
-        email: 'cookie_app_user@example.com',
-        password: 'a-long-password',
-        name: 'cookie_app_user',
-      });
-    expect(signup.status).toBe(200);
-    expect(signup.body.tokens).toBeUndefined();
-    expect(signup.body.token).toBeUndefined();
-    expect(String(signup.headers['set-cookie'])).toContain('qc.session_token=');
+    const account = { username: 'cookie_app_user', password: 'a-long-password' };
+    const email = 'cookie_app_user@example.com';
+    const post = (path: string, body: object) =>
+      supertest(app)
+        .post(`/api/auth${path}`)
+        .set('Origin', TEST_ORIGIN)
+        .set('User-Agent', UA('2.0.0'))
+        .send(body);
+    await post('/sign-up/email', { ...account, email, name: account.username }).expect(200);
+    await markEmailVerified(email);
+
+    const login = await post('/sign-in/username', account);
+
+    expect(login.status).toBe(200);
+    expect(login.body.tokens).toBeUndefined();
+    expect(login.body.token).toBeUndefined();
+    expect(String(login.headers['set-cookie'])).toContain('qc.session_token=');
   });
 
   it('a browser User-Agent is never affected', async () => {

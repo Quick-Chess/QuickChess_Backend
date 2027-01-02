@@ -18,6 +18,13 @@ const logger = rootLogger.child({ service: 'email' });
 /** The longest one email may take, the SDK's own retries included. */
 const SEND_TIMEOUT_MS = 15_000;
 
+/** Whether the four email settings are there. Without them no player can verify an email (#18). */
+export function isEmailConfigured(): boolean {
+  return Boolean(
+    env.AWS_REGION && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY && env.MAIL_FROM,
+  );
+}
+
 export interface Email extends EmailContent {
   to: string;
   /**

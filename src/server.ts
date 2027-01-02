@@ -24,6 +24,7 @@ import { startEngine, stopEngine } from './engine/index.js';
 import { startBotPlayer } from './services/bot-player.service.js';
 import { startBotHints } from './services/bot-hints.service.js';
 import { ensureDefaultAdmin } from './services/default-admin.service.js';
+import { isEmailConfigured } from './services/email.service.js';
 
 const logger = rootLogger.child({ service: 'server' });
 
@@ -67,6 +68,12 @@ async function start(): Promise<void> {
   });
   // The dashboard's account (ADMIN_* in .env, GitHub issue #133), if it doesn't exist yet.
   await ensureDefaultAdmin();
+  if (!isEmailConfigured() && !env.testVerificationCode) {
+    logger.error(
+      'new players cannot finish signing up: AWS_* or MAIL_FROM missing in .env, so no ' +
+        'verification code is sent',
+    );
+  }
 
   startEventLoopMonitor(); // Insights: how busy the server is (#106)
   startInsightSnapshots(); // Insights: the live numbers every 5 minutes

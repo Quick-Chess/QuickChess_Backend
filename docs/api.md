@@ -9,7 +9,9 @@ The REST endpoints, how sessions work, and the shape of a game. Live play uses t
 | `GET /health`                                        | —                   | `200 { status: "ok", uptimeSeconds }`                                                                                    |
 | `GET /health/ready`                                  | —                   | `200 { status: "ready", engine, engineVersion }`, `503` no DB                                                            |
 | `GET /app/version`                                   | —                   | `200 { android: { minVersion, latestUrl } }`                                                                             |
-| `POST /api/auth/sign-up/email`                       | — (sets it)         | `200 { user }` ([better-auth](#better-auth-apiauth))                                                                     |
+| `POST /api/auth/sign-up/email`                       | —                   | `200 { user }` ([better-auth](#better-auth-apiauth))                                                                     |
+| `POST /api/auth/email-otp/verify-email`              | — (sets it)         | `200 { status: true, user }` ([verifying the email](#verifying-the-email))                                               |
+| `POST /api/auth/email-otp/send-verification-otp`     | —                   | `200 { success: true }`                                                                                                  |
 | `POST /api/auth/sign-in/username`, `/sign-in/email`  | — (sets it)         | `200 { redirect: false, user }`                                                                                          |
 | `POST /api/auth/sign-out`                            | — (removes it)      | `200 { success: true }`                                                                                                  |
 | `POST /api/auth/delete-user`                         | a user (removes it) | `200 { success: true, message: "User deleted" }` ([below](#deleting-an-account)); `403`, `409`                           |
@@ -88,7 +90,7 @@ Every session is a better-auth session since GitHub issue #131. Its routes are b
 with `details: [{ path, message }]`, one per problem), `POST /api/auth/sign-in/username`
 `{ username, password }`, `POST /api/auth/sign-in/email` `{ email, password }`,
 `GET /api/auth/get-session`, `POST /api/auth/sign-out`. Passwords are bcrypt. Sign-up and
-sign-in answer `{ user }` (sign-in also `redirect: false`) and set the cookie; better-auth's
+sign-in answer `{ user }` (sign-in also `redirect: false`); sign-in sets the cookie, sign-up only creates the account ([verifying the email](#verifying-the-email)); better-auth's
 `token` field and `user.id` are removed from these bodies (an after-hook in `auth/auth.ts`), so
 page JavaScript never sees the session token or an id there. `GET /api/auth/get-session` answers `{ session, user }`
 without the session token, the session id and the user id (`session.token`, `session.id`,
@@ -101,6 +103,31 @@ switched off too (404): they answer with session tokens in the body, and nothing
 `GET /api/auth/delete-user/callback` (the link of a deletion confirmed by email) is switched off:
 deletion is confirmed in the app. Its errors have their own shape: see
 [Errors and logs](errors-and-logs.md).
+
+<a id="verifying-the-email"></a>
+
+**Verifying the email (GitHub issue #18)**
+
+A new account has no session until its email is verified.
+
+1. **Sign-up** creates the account (`emailVerified: false`) and the server emails a 6-digit code that
+   works for 10 minutes. If the email can't be sent, sign-up still answers `200`: use Resend.
+2. **`POST /api/auth/email-otp/verify-email`** `{ email, otp }`: the right code verifies the email and
+   signs the player in (`{ status: true, user }` and the cookies). Otherwise:
+   - `400 INVALID_OTP`: a wrong code, one already used, or none was sent;
+   - `400 OTP_EXPIRED`: older than 10 minutes;
+   - `403 TOO_MANY_ATTEMPTS`: after 3 wrong tries the code is used up, and a new one is needed.
+3. **`POST /api/auth/email-otp/send-verification-otp`** `{ email, type: "email-verification" }`
+   (Resend): a new code; the one before stops working. An unknown or already verified email gets
+   the same answer and no code. Any other `type` → `400 VALIDATION_ERROR`.
+
+**Signing in before that** with the right password sends a new code and answers
+`403 EMAIL_NOT_VERIFIED` with `details: { email }`: a player who signed in by username hasn't given
+the email, and the verify page needs it. A wrong password gets the usual `401`.
+
+`GET /me` answers `{ user: { username, email, emailVerified, createdAt } }`. The plugin's other
+routes (signing in, resetting the password or changing the email with a code) and verifying by link
+are switched off (`404`).
 
 **Deleting an account (GitHub issue #17)**
 
@@ -141,6 +168,7 @@ is immediate, with no grace period and no email.
 
 **Limits per IP address** (#5, better-auth's limiter; the address is nginx's `X-Real-IP`):
 `RATE_LIMIT_SIGN_IN` (10) attempts on each sign-in route, `RATE_LIMIT_SIGN_UP` (5) sign-ups,
+`RATE_LIMIT_VERIFY_EMAIL` (3) codes entered and 3 Resends (#18; window 1 minute),
 100 requests on any other `/api/auth` route. A count starts again only after a whole window
 with no request: 15 minutes for sign-in, an hour for sign-up, 10 seconds for the rest (the
 window runs from the last allowed request, not the first). One more before that answers `429` with better-auth's body `{ "message": "Too many requests. Please try again later." }`
@@ -153,7 +181,7 @@ the server's memory: a restart forgets them.
 The website and the **Android app** use the cookies below (see
 [The Android app](#the-android-app)).
 
-- **The session is an httpOnly cookie**, set by sign-up and sign-in, removed by sign-out:
+- **The session is an httpOnly cookie**, set by sign-in and by verifying the email, removed by sign-out:
   `qc.session_token` (the session id, signed; its row is in the `sessions` table) and
   `qc.session_data` (a signed copy of the session for 5 minutes, so most requests skip the
   database). Page JavaScript can't read them; the browser sends them with every request (HTTP
@@ -166,7 +194,7 @@ The website and the **Android app** use the cookies below (see
   To play yourself, use two browsers or a private window.
 - **Passwords:** 8 characters to 72 bytes (bcrypt uses only the first 72 bytes: 72 letters,
   digits or symbols, fewer for other alphabets).
-- **One device per account** (PR #163): signing in or up ends the account's other sessions,
+- **One device per account** (PR #163): signing in (or verifying the email) ends the account's other sessions,
   on any device (website, Home Screen app, Android app). The old device's open game connection
   stays until the new device opens the game, which takes it over (`4410`, #220); a reconnect
   from the old device gets `4409` (`Signed in on another device`), and its next request gets

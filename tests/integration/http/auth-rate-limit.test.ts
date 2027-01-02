@@ -1,7 +1,7 @@
 /**
  * Sign-in and sign-up limits per IP address (GitHub issue #5): better-auth's own limiter, with
- * the default settings (RATE_LIMIT_SIGN_IN 10, RATE_LIMIT_SIGN_UP 5), the address read from
- * X-Real-IP (the header nginx sets).
+ * the default settings (RATE_LIMIT_SIGN_IN 10, RATE_LIMIT_SIGN_UP 5, RATE_LIMIT_VERIFY_EMAIL 3), the
+ * address read from X-Real-IP (the header nginx sets). Resend has better-auth's own limit (#18).
  *
  * The counts live in better-auth's memory for the whole file, so every test uses its own
  * addresses. Sign-ups are sent with an invalid username: the limiter counts them before any
@@ -101,6 +101,27 @@ describe('sign-in: 10 per address and route, the count starting again after 15 m
 
     moveClockBy(15 * MINUTE_MS);
     expect((await signInFrom('203.0.113.2')).status).toBe(401);
+  });
+});
+
+describe('verifying an email (#18): 3 codes and 3 Resends per address and minute', () => {
+  const email = 'nobody@example.com';
+  it.each([
+    ['entering a code', '/api/auth/email-otp/verify-email', { email, otp: '000000' }, 400],
+    [
+      'Resend',
+      '/api/auth/email-otp/send-verification-otp',
+      { email, type: 'email-verification' },
+      200,
+    ],
+  ])('%s: the 4th → 429; a minute later it works again', async (what, path, body, allowed) => {
+    const ip = what === 'Resend' ? '192.0.2.1' : '192.0.2.2';
+    const send = () => request(app).post(path).set('X-Real-IP', ip).send(body);
+
+    expect(await sendTimes(4, send)).toEqual([allowed, allowed, allowed, 429]);
+
+    moveClockBy(MINUTE_MS);
+    expect((await send()).status).toBe(allowed);
   });
 });
 

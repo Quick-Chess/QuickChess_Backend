@@ -9,6 +9,7 @@ import { gameManager } from '../../../src/services/game-manager.js';
 import { clearUsers } from '../../support/memory-repositories.js';
 import { createTestPlayer } from '../../support/players.js';
 import { TEST_ORIGIN } from '../../support/request.js';
+import { markEmailVerified } from '../../support/test-auth.js';
 
 jest.setTimeout(20_000);
 
@@ -28,10 +29,17 @@ const alice = {
 
 describe('login', () => {
   it('sets cookies and puts no tokens in the body', async () => {
-    const res = await supertest(app)
+    await supertest(app)
       .post('/api/auth/sign-up/email')
       .set('Origin', TEST_ORIGIN)
-      .send(alice);
+      .send(alice)
+      .expect(200);
+    await markEmailVerified(alice.email);
+
+    const res = await supertest(app)
+      .post('/api/auth/sign-in/username')
+      .set('Origin', TEST_ORIGIN)
+      .send({ username: alice.username, password: alice.password });
     expect(res.status).toBe(200);
     expect(res.body.tokens).toBeUndefined();
     expect(res.body.token).toBeUndefined();
